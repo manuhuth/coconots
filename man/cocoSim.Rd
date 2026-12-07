@@ -19,10 +19,14 @@ cocoSim(
 \arguments{
 \item{type}{character, either "Poisson" or "GP" indicating the type of the innovation distribution}
 
-\item{order}{integer, either 1 or 2 indicating the order of the model}
+\item{order}{integer, 1, 2, 3 or 4 indicating the order of the model. Orders 3 and 4 are the general
+model with one coefficient per nonempty lag set (see \code{\link{cocoReg}}) and are only available on the RCPP backend. Without covariates and without \code{init} the first \code{order} values are drawn from the exact stationary law of the window, so no burn-in is used.}
 
 \item{par}{numeric vector, the parameters of the model, the number of elements
-in the vector depends on the type and order specified.}
+in the vector depends on the type and order specified. For orders 3 and 4: \code{lambda}, the coefficients
+\code{alpha_1, alpha_2, alpha_3, alpha_12, alpha_13, alpha_23, alpha_123, ...} (7 for order 3, 15 for order 4; ordered by the size of
+the lag set, then lexicographically), and \code{eta} for type "GP"
+(with covariates: the coefficients, \code{eta}, and the regression coefficients, without \code{lambda}).}
 
 \item{length}{integer, the number of observations in the generated time series}
 

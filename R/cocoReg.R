@@ -6,12 +6,20 @@
 #'
 #' Method of moments estimators are used to initialize numerical optimization, though custom starting values can be provided. If \proglang{julia} is installed, users can opt to run the optimization in \proglang{julia} for potentially faster computation and improved numerical stability via automatic differentiation. See below for details on the \proglang{julia} implementation.
 #' @param type character, either "Poisson" or "GP" indicating the type of the innovation distribution
-#' @param order integer, either 1 or 2 indicating the order of the model
+#' @param order integer, 1, 2, 3 or 4 indicating the order of the model. Orders 3 and 4 are the general
+#' window model: independent (Generalized) Poisson components for every nonempty subset of the window
+#' of \code{order + 1} consecutive observations, with one coefficient \code{alpha_L} per nonempty lag set
+#' (7 coefficients for order 3 and 15 for order 4, named by their lags, e.g. \code{alpha_13}). They are estimated by the
+#' RCPP backend only, by box-constrained L-BFGS-B on the fractions of the component rates, lambda, and eta, with the exact gradient and Hessian of the recursion (coefficients estimated at zero are reported with a boundary warning, as for orders 1 and 2); the arguments
+#' \code{constrained.optim}, \code{method_optim}, \code{start.val.adjust}, \code{replace.start.val},
+#' \code{iteration.start.val} and \code{method.hessian} are ignored for orders 3 and 4, and \code{julia = TRUE} is not yet
+#' available. The assessment functions (\code{predict}, \code{cocoPit}, \code{cocoScore}, \code{cocoResid},
+#' \code{cocoBoot}) are not yet available for orders 3 and 4.
 #' @param data time series data to be used in the analysis
 #' @param xreg optional matrix of explanatory variables (without constant term) for use in a regression model
 #' @param constrained.optim logical indicating whether optimization should be constrained, currently only available in the R version
 #' @param b.beta numeric value indicating the lower bound for the parameters of the explanatory variables for the optimization, currently only available in the \proglang{R} version
-#' @param start optional numeric vector of starting values for the optimization, in the order of the fitted parameters: \code{lambda, alpha[, eta]} (order 1), \code{lambda, alpha1, alpha2, alpha3[, eta]} (order 2), or \code{alpha[s][, eta], beta1, ..., betak} with covariates
+#' @param start optional numeric vector of starting values for the optimization, in the order of the fitted parameters: \code{lambda, alpha[, eta]} (order 1), \code{lambda, alpha1, alpha2, alpha3[, eta]} (order 2), \code{lambda, alpha_1, alpha_2, alpha_3, alpha_12, ...[, eta]} (orders 3 and 4, natural parameters), or \code{alpha[s][, eta], beta1, ..., betak} with covariates
 #' @param start.val.adjust logical indicating whether starting values should be adjusted, currently only available in the R version
 #' @param method_optim character string indicating the optimization method to be used, currently only available in the R version. In the \proglang{julia} implementation this is by default the LBFGS algorithm
 #' @param replace.start.val numeric value indicating the value to replace any invalid starting values, currently only available in the \proglang{R} version
@@ -112,9 +120,7 @@ cocoReg <- function(type, order, data, xreg = NULL,
     stop("Option 'type' must be either Poisson or GP")
   }
 
-  if ((order != 1) & (order != 2)) {
-    stop("Option 'order' must be 1 or 2")
-  }
+  coco_check_order(order)
 
   # Input checks shared by both backends: the starting values need the sample
   # variance and the autocorrelation at lag `order`, and the likelihood at
@@ -126,6 +132,14 @@ cocoReg <- function(type, order, data, xreg = NULL,
   coco_check_count_limit(data)
   if (!is.null(xreg)) {
     coco_check_xreg_rank(xreg)
+  }
+
+  if (order > 2) {
+    if (julia) stop("The julia implementation is not yet available for orders 3 and 4.")
+    output <- cocoReg_ho(type = type, order = order, data = data, xreg = xreg, start = start,
+                         b.beta = b.beta, link_function = link_function, cores = cores)
+    class(output) <- "coco"
+    return(output)
   }
 
   if (julia){
@@ -381,6 +395,8 @@ get_coco_param_names <- function(object) {
     } else {
       param_names <- character(0)
     }
+  } else if (object$order > 2) {
+    param_names <- coco_ho_par_names(object$order, object$type == "GP")
   } else if (object$order == 2) {
     if (object$type == "Poisson") {
       param_names <- c("lambda", "alpha1", "alpha2", "alpha3")

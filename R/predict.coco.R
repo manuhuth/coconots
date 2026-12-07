@@ -51,6 +51,7 @@ predict.coco <- function(object, k=1, number_simulations=1000,
                          max=NULL, epsilon=1e-8, xcast=NULL,
                          decimals = 4,
                          julia=FALSE,...) {
+  coco_check_order_supported(object, "predict")
   
   if ((k == 1) & (!is.matrix(xcast)) & (!is.null(xcast))){
     xcast <- matrix(xcast, nrow=1)

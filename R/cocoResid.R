@@ -13,6 +13,7 @@
 #'the Pearson residuals should exhibit mean zero, variance one, and no significant serial correlation. 
 #'@export
 cocoResid <- function(coco, val.num = 1e-10) {
+  coco_check_order_supported(coco, "cocoResid")
   start.time <- Sys.time()
 
   if (val.num <= 0) {

@@ -1,0 +1,81 @@
+# Simulation of the general order-3 and order-4 models (src/higher_order.cpp; internally
+# also at orders 1 and 2):
+# inverse transform of the carried-over part R given the last `order` values,
+# plus a (Generalized) Poisson innovation; same conventions (init, random
+# number order) as cocoSim_base / cocoSim_cov. Without covariates and init the
+# first `order` values are an exact draw from the stationary window law and
+# there is no burn-in; with covariates the behaviour is that of cocoSim_cov.
+
+#' First `p` values from the stationary law of the order-p window model:
+#' X_j = sum of the independent components W_T ~ GP(m_T, eta), T a nonempty
+#' subset of the lags 1..p containing j, m_T = theta_T + theta_{T + {p+1}}
+#' (the rates of the margin of the first p window elements). X_j has the
+#' marginal GP(mu, eta), mu = lambda / (1 - sum(alpha)).
+#' @noRd
+coco_ho_stationary_start <- function(lambda, alpha, eta, p, gp) {
+  top <- 2^p
+  theta <- lambda * ho_rates(alpha, p, TRUE)          # by mask, index mask + 1
+  tt <- seq_len(top - 1L)
+  m <- theta[tt + 1L] + theta[tt + top + 1L]
+  W <- if (gp) rgenpois(n = length(m), m, eta) else stats::rpois(n = length(m), m)
+  vapply(seq_len(p), function(j) sum(W[bitwAnd(tt, bitwShiftL(1L, j - 1L)) > 0]), numeric(1))
+}
+#' @importFrom stats rpois runif
+cocoSim_ho <- function(type, order, par, length, xreg = NULL, init = NULL,
+                       link_function = "log") {
+  p <- as.integer(order)
+  gp <- identical(type, "GP")
+  nU <- 2^p - 1
+  cov <- !is.null(xreg)
+  if (!is.numeric(par)) stop("Option 'par' must be a numeric vector")
+  k <- if (cov) ncol(xreg) else 0L
+  n_expected <- (if (cov) 0L else 1L) + nU + gp + k
+  if (length(par) != n_expected) {
+    stop(sprintf("Number of parameters must equal %d for the %s %d model%s", n_expected, type, p,
+                 if (cov) sprintf(" with %d covariates", k) else ""))
+  }
+  o <- if (cov) 0L else 1L
+  alpha <- par[o + seq_len(nU)]
+  eta <- if (gp) par[o + nU + 1L] else 0
+  if (any(alpha < 0) || any(alpha >= 1)) stop("The alpha parameters must be within the unit interval")
+  if (gp && (eta < 0 || eta >= 1)) stop("eta must be within the unit interval")
+  if (sum(alpha) >= 1) stop("The condition sum(alpha) < 1 is not satisfied")
+  if (any(ho_rates(alpha, p, TRUE)[-1] < -1e-12)) {
+    stop(sprintf(paste("The alpha parameters imply a negative component rate for order %d",
+                       "(they are outside the admissible region)"), p))
+  }
+
+  size <- length + (if (is.null(init)) 0L else p)
+
+  if (!cov) {
+    lambda <- par[1]
+    if (lambda <= 0) stop("lambda must be a positive reel number")
+    data <- coco_ho_stationary_start(lambda, alpha, eta, p, gp)
+    if (!is.null(init)) data <- init[(base::length(init) - p + 1):base::length(init)]
+    data <- c(data, rep(NaN, size - p))
+    innovations <- if (gp) rgenpois(n = size, lambda, eta) else stats::rpois(n = size, lambda)
+    uniform <- stats::runif(n = size, 0, 1)
+    data <- simHO(p, gp, lambda, alpha, eta, size, p, data, uniform, innovations)
+    if (!is.null(init)) data <- data[(p + 1):base::length(data)]
+    return(data[seq_len(length)])
+  }
+
+  xreg <- as.matrix(xreg)
+  beta <- par[-seq_len(nU + gp)]
+  lambdas <- simCovLambdas(xreg, beta, link_function, size, init, p)
+  lam0 <- applyLinkFunctionVec(xreg[seq_len(p), , drop = FALSE] %*% beta, link_function)
+  data <- if (gp) rgenpois(n = p, lam0, eta) else stats::rpois(n = p, lam0)
+  if (!is.null(init)) data <- init[(base::length(init) - p + 1):base::length(init)]
+  data <- c(data, rep(NaN, size - p))
+  innovations <- if (gp) rgenpois(n = base::length(lambdas), lambdas, eta) else
+    stats::rpois(n = base::length(lambdas), lambdas)
+  uniform <- stats::runif(n = size, 0, 1)
+  rows <- simCovRows(size, p, init, xreg)
+  data <- simHOcov(p, gp, alpha, eta, beta, size, p, data, xreg[rows, , drop = FALSE],
+                   uniform, innovations[rows], link_function)
+  if (is.null(init)) {
+    warning("No burn-in period is specified using the init argument. Hence, the resulting simulated time series might not be stationary. You can add a custom burn-in period by passing it to the init argument. This could be, for example, done by simulating a burn-in period with appropriate covariates using cocoSim and passing the resulting time series to the init argument of a new cocoSim run.")
+    return(data)
+  }
+  data[(p + 1):base::length(data)]
+}

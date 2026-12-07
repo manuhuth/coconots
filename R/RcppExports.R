@@ -97,3 +97,31 @@ likelihoodAD <- function(par, order, gp, data, seas1, seas2, xreg = NULL, link_f
     .Call(`_coconots_likelihoodAD`, par, order, gp, data, seas1, seas2, xreg, link_function, deriv)
 }
 
+simHO <- function(p, gp, lambda, alpha, eta, T, N, data, uniform, innovations) {
+    .Call(`_coconots_simHO`, p, gp, lambda, alpha, eta, T, N, data, uniform, innovations)
+}
+
+simHOcov <- function(p, gp, alpha, eta, beta, T, N, data, xreg, uniform, innovations, link_function) {
+    .Call(`_coconots_simHOcov`, p, gp, alpha, eta, beta, T, N, data, xreg, uniform, innovations, link_function)
+}
+
+ho_lagsets <- function(p) {
+    .Call(`_coconots_ho_lagsets`, p)
+}
+
+ho_rates <- function(q, p, nat, box = FALSE) {
+    .Call(`_coconots_ho_rates`, q, p, nat, box)
+}
+
+ho_density <- function(p, theta, eta, gp, hist, xmax) {
+    .Call(`_coconots_ho_density`, p, theta, eta, gp, hist, xmax)
+}
+
+ho_new <- function(data, p) {
+    .Call(`_coconots_ho_new`, data, p)
+}
+
+ho_eval <- function(prob, q, nat, gp, xreg = NULL, link_function = "log", grad = "adjoint", cores = 1L, box = FALSE) {
+    .Call(`_coconots_ho_eval`, prob, q, nat, gp, xreg, link_function, grad, cores, box)
+}
+

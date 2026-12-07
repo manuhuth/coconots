@@ -43,6 +43,7 @@
 #' @export
 
 cocoScore <- function(coco, max_x = 50, julia=FALSE) {
+  coco_check_order_supported(coco, "cocoScore")
   
   # the pmf is evaluated on 0..max(max_x, x_t), so max_x is bounded by the
   # largest supported count; at least one transition must be scored

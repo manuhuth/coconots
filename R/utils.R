@@ -300,7 +300,7 @@ coco_constr_nm_fit <- function(sta, f, gr, ui, ci, mu, outer.it, outer.eps,
 #' The final acceptance test uses `f`.
 #' @noRd
 coco_polish_fit <- function(fit, f, ui, ci, gr = NULL, ..., fg = NULL,
-                            margin = 1e-8) {
+                            margin = 1e-8, lmm = 5L) {
   dots <- list(...)
   f_eval <- function(p) {
     v <- tryCatch(do.call(f, c(list(p), dots)), error = function(e) NA_real_)
@@ -391,7 +391,7 @@ coco_polish_fit <- function(fit, f, ui, ci, gr = NULL, ..., fg = NULL,
     stats::optim(
       par = start, fn = obj, gr = obj_gr, method = "L-BFGS-B",
       lower = lower, upper = upper,
-      control = list(maxit = 1000, factr = 1e5, ndeps = rep(1e-6, n_par))
+      control = list(maxit = 1000, factr = 1e5, ndeps = rep(1e-6, n_par), lmm = lmm)
     ),
     error = function(e) NULL
   )
@@ -448,7 +448,7 @@ coco_polish_fit <- function(fit, f, ui, ci, gr = NULL, ..., fg = NULL,
 coco_fit_lbfgsb_checked <- function(sta, f, gr, fgh, ui, ci, fallback, ...,
                                     fg = NULL, margin = 1e-8, tol_dec = 1e-6,
                                     tol_bound = 1e-7, tol_slack = 1e-6,
-                                    newton_steps = 2L) {
+                                    newton_steps = 2L, lmm = 5L) {
   dots <- list(...)
   f_eval <- function(p) {
     v <- tryCatch(do.call(f, c(list(p), dots)), error = function(e) NA_real_)
@@ -504,7 +504,7 @@ coco_fit_lbfgsb_checked <- function(sta, f, gr, fgh, ui, ci, fallback, ...,
   }
 
   fit <- coco_polish_fit(list(par = sta, value = val_sta), f, ui, ci, gr = gr,
-                         ..., fg = fg, margin = margin)
+                         ..., fg = fg, margin = margin, lmm = lmm)
   p <- as.numeric(unlist(fit$par, use.names = FALSE))
   fp <- f_eval(p)
   if (length(p) != n_par || any(!is.finite(p)) || !feasible(p) || !is.finite(fp)) {
@@ -562,4 +562,27 @@ coco_ad_derivs <- function(par, data, type, order, seasonality, xreg = NULL,
   likelihoodAD(as.numeric(par), as.integer(order), identical(type, "GP"), data,
                as.integer(seasonality[1]), as.integer(seasonality[2]), xreg,
                link_function, as.integer(deriv))
+}
+
+#' Stop for fitted models of order 3 or 4, for which the assessment and
+#' forecast tools are not yet available.
+#' @noRd
+coco_check_order_supported <- function(coco, fun) {
+  if (!is.null(coco$order) && coco$order > 2) {
+    stop(sprintf("%s is not yet available for models of order %d.", fun, coco$order),
+         call. = FALSE)
+  }
+  invisible(NULL)
+}
+
+#' Highest order available to users (orders 3 and 4: the general window model
+#' of src/higher_order.cpp).
+#' @noRd
+coco_max_order <- 4L
+
+#' @noRd
+coco_check_order <- function(order) {
+  if (!(order %in% 1:4)) stop("Option 'order' must be 1, 2, 3 or 4")
+  if (order > coco_max_order) stop(sprintf("Order %d is not yet available. Option 'order' must be 1, 2, 3 or 4.", order))
+  invisible(NULL)
 }

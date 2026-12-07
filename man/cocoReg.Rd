@@ -26,7 +26,15 @@ cocoReg(
 \arguments{
 \item{type}{character, either "Poisson" or "GP" indicating the type of the innovation distribution}
 
-\item{order}{integer, either 1 or 2 indicating the order of the model}
+\item{order}{integer, 1, 2, 3 or 4 indicating the order of the model. Orders 3 and 4 are the general
+window model: independent (Generalized) Poisson components for every nonempty subset of the window
+of \code{order + 1} consecutive observations, with one coefficient \code{alpha_L} per nonempty lag set
+(7 coefficients for order 3 and 15 for order 4, named by their lags, e.g. \code{alpha_13}). They are estimated by the
+RCPP backend only, by box-constrained L-BFGS-B on the fractions of the component rates, lambda, and eta, with the exact gradient and Hessian of the recursion (coefficients estimated at zero are reported with a boundary warning, as for orders 1 and 2); the arguments
+\code{constrained.optim}, \code{method_optim}, \code{start.val.adjust}, \code{replace.start.val},
+\code{iteration.start.val} and \code{method.hessian} are ignored for orders 3 and 4, and \code{julia = TRUE} is not yet
+available. The assessment functions (\code{predict}, \code{cocoPit}, \code{cocoScore}, \code{cocoResid},
+\code{cocoBoot}) are not yet available for orders 3 and 4.}
 
 \item{data}{time series data to be used in the analysis}
 
@@ -36,7 +44,7 @@ cocoReg(
 
 \item{b.beta}{numeric value indicating the lower bound for the parameters of the explanatory variables for the optimization, currently only available in the \proglang{R} version}
 
-\item{start}{optional numeric vector of starting values for the optimization, in the order of the fitted parameters: \code{lambda, alpha[, eta]} (order 1), \code{lambda, alpha1, alpha2, alpha3[, eta]} (order 2), or \code{alpha[s][, eta], beta1, ..., betak} with covariates}
+\item{start}{optional numeric vector of starting values for the optimization, in the order of the fitted parameters: \code{lambda, alpha[, eta]} (order 1), \code{lambda, alpha1, alpha2, alpha3[, eta]} (order 2), \code{lambda, alpha_1, alpha_2, alpha_3, alpha_12, ...[, eta]} (orders 3 and 4, natural parameters), or \code{alpha[s][, eta], beta1, ..., betak} with covariates}
 
 \item{start.val.adjust}{logical indicating whether starting values should be adjusted, currently only available in the R version}
 

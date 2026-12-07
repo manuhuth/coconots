@@ -43,6 +43,7 @@
 #' @export
 
 cocoPit <- function(coco, J = 10, conf.alpha = 0.05, julia=FALSE) {
+  coco_check_order_supported(coco, "cocoPit")
   start.time <- Sys.time()
   # conf.alpha is used directly below: the R branch assigns the model
   # parameter alpha (order 1), which must not replace the confidence level

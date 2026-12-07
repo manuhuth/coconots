@@ -3,9 +3,13 @@
 #'  innovation distribution, sample size, lag order,
 #' and parameter values. 
 #' @param type character, either "Poisson" or "GP" indicating the type of the innovation distribution
-#' @param order integer, either 1 or 2 indicating the order of the model
+#' @param order integer, 1, 2, 3 or 4 indicating the order of the model. Orders 3 and 4 are the general
+#'  model with one coefficient per nonempty lag set (see \code{\link{cocoReg}}) and are only available on the RCPP backend. Without covariates and without \code{init} the first \code{order} values are drawn from the exact stationary law of the window, so no burn-in is used.
 #' @param par numeric vector, the parameters of the model, the number of elements
-#'  in the vector depends on the type and order specified. 
+#'  in the vector depends on the type and order specified. For orders 3 and 4: \code{lambda}, the coefficients
+#'  \code{alpha_1, alpha_2, alpha_3, alpha_12, alpha_13, alpha_23, alpha_123, ...} (7 for order 3, 15 for order 4; ordered by the size of
+#'  the lag set, then lexicographically), and \code{eta} for type "GP"
+#'  (with covariates: the coefficients, \code{eta}, and the regression coefficients, without \code{lambda}). 
 #' @param length integer, the number of observations in the generated time series
 #' @param xreg data frame of control variables (defaul: NULL)
 #' @param init numeric vector, initial data to use (default: NULL). See details
@@ -59,6 +63,12 @@ cocoSim <- function(type, order, par, length, xreg = NULL, init = NULL,
     coco_check_count_limit(init, "initial")
   }
   
+  if (order %in% c(3, 4)) {
+    coco_check_order(order)
+    if (julia) stop("The julia implementation is not yet available for orders 3 and 4.")
+    return(coco_check_simulated(cocoSim_ho(type, order, par, length, xreg, init, link_function)))
+  }
+
   if (is.null(init)) {
     length_burn_in <- 200
     init_add <- 0

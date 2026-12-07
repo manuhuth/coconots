@@ -29,6 +29,7 @@
 cocoBoot <- function(coco, numb.lags = 21, rep.Bootstrap = 1000,
                  conf.alpha = 0.05, julia = FALSE, julia_seed = NULL
                  ) {
+  coco_check_order_supported(coco, "cocoBoot")
   start.time <- Sys.time()
   confidence <- 1 - conf.alpha
   if ((confidence <= 0) | (confidence >= 1)) {
