@@ -5,10 +5,10 @@
 # [1e-8, 1 - 1e-8] of the pattern rates that enter the next observation (one per
 # nonempty lag pattern T), lambda >= 1e-8, eta in [1e-8, 1 - 1e-8]; the
 # regression coefficients beta are free. Box-constrained L-BFGS-B uses the exact
-# gradient of the C++ recursion (adjoint); the fit is certified by the bound-aware
-# check of coco_fit_lbfgsb_checked() (exact forward-over-adjoint Hessian,
-# ho_eval(..., grad = "hessian")). Standard errors come from the exact Hessian in
-# the natural parameters.
+# gradient of the C++ recursion (adjoint); the fit is finished and certified by an
+# active-set Newton method in the natural parameters (coco_ho_newton(); exact
+# forward-over-adjoint Hessian, ho_eval(..., grad = "hessian")). Standard errors
+# come from the exact Hessian in the natural parameters.
 
 # L-BFGS-B memory (optim's default is 5): the likelihood is flat towards the
 # boundary of the admissible set (coefficients near zero); a longer memory needs
@@ -53,7 +53,7 @@ coco_ho_nat_to_z <- function(nat, p, gp, cov, box = FALSE) {
     stop("The alpha parameters of 'start' must be nonnegative with sum below one")
   }
   rates <- ho_rates(alpha, p, TRUE)
-  if (any(rates[-1] < 0)) {
+  if (any(rates[-1] < -1e-12)) {   # tolerance as in ho_check_rates() (simulation)
     stop("The alpha parameters of 'start' imply a negative component rate (outside the admissible region)")
   }
   tt <- seq_len(top - 1L)
@@ -129,6 +129,182 @@ coco_ho_start <- function(y, p, gp, X, link_function, b.beta) {
   c(alpha, if (gp) eta, as.numeric(beta))
 }
 
+#' Admissible set in the natural parameters (layout of coco$par) as linear
+#' constraints A %*% par + b >= 0: the unit rates times 1 - sum(alpha) (affine
+#' in alpha; the rate of the innovation gives 1 - sum(alpha) >= 0), lambda >= 0
+#' (no covariates), 0 <= eta <= 1 (GP). Duplicate rows are dropped.
+#' @noRd
+coco_ho_constraints <- function(p, gp, cov, k = 0L) {
+  nU <- 2^p - 1
+  n_par <- (if (cov) 0L else 1L) + nU + gp + k
+  o <- if (cov) 0L else 1L
+  ar <- function(alpha) (ho_rates(alpha, p, TRUE) * (1 - sum(alpha)))[-1]
+  a0 <- ar(rep(0, nU))
+  B <- vapply(seq_len(nU), function(i) 2 * (ar(replace(rep(0, nU), i, 0.5)) - a0), a0)
+  A <- matrix(0, length(a0), n_par)
+  A[, o + seq_len(nU)] <- B
+  b <- a0
+  e <- function(j, s = 1) replace(numeric(n_par), j, s)
+  if (!cov) { A <- rbind(A, e(1)); b <- c(b, 0) }
+  if (gp) { A <- rbind(A, e(o + nU + 1), e(o + nU + 1, -1)); b <- c(b, 0, 1) }
+  keep <- rowSums(A != 0) > 0 & !duplicated(round(cbind(A, b), 12))
+  list(A = A[keep, , drop = FALSE], b = b[keep])
+}
+
+#' Active-set Newton method in the natural parameters for the constraints
+#' A %*% x + b >= 0 (coco_ho_constraints), with the exact Hessian `fgh(x)`
+#' (list of value, gradient, hessian of the negative log-likelihood) and the
+#' value `f(x)`. Constraints with slack at most `tol_act` are active; the step
+#' is the Newton step on the face they span (null space Z of the active rows,
+#' plus the least-norm move onto the face); an active constraint whose
+#' Lagrange multiplier is below -`tol_lam` is released; steps are cut at the
+#' first inactive constraint they reach (which becomes active) and halved
+#' until `f` decreases. Certified ("ok") when the reduced Hessian Z'HZ is
+#' positive definite, the multipliers are nonnegative and the Newton decrement
+#' on the face is at most `tol_dec`. Returns list(par, derivs (fgh at par),
+#' status ("ok", "not_pd", "no_decrease", "maxit"), active (row indices)).
+#'
+#' After a step cut by a constraint (usually tiny: rates left just above zero
+#' by the box margins), H is kept and the gradient is linearised, g + t H s,
+#' while the total move since the last exact Hessian is at most `tol_move`
+#' (max norm); an exact Hessian is computed after any other step, when the
+#' line search fails with a kept H, and always before the certification.
+#'
+#' Why natural parameters: at a face where a natural coefficient is zero, the
+#' box coordinates (fractions u_T) can be singular (e.g. alpha_12 = 0 at
+#' order 3 is the corner u_6 = 0, u_7 = 1, and alpha_123 is the ratio
+#' u_6 / (1 - u_7)), so that a check in the box coordinates sees curvature of
+#' order 1e12 and fails at valid maxima, or misses directions along the
+#' corner. In the natural parameters the admissible set is a polytope and the
+#' likelihood is smooth up to its faces.
+#' @noRd
+coco_ho_newton <- function(fgh, f, x, A, b, tol_act = 1e-7, tol_lam = 1e-6,
+                           tol_dec = 1e-6, tol_move = 1e-2, maxit = 40L) {
+  slack <- function(x) drop(A %*% x + b)
+  n <- length(x)
+  W <- integer(0)
+  status <- "maxit"
+  fresh <- TRUE   # g, H exact at x
+  for (it in seq_len(maxit)) {
+    W <- union(W, which(slack(x) <= tol_act))
+    if (fresh) {
+      d <- fgh(x)
+      fx <- d$value
+      g <- as.numeric(d$gradient)
+      H <- as.matrix(d$hessian)
+      moved <- 0
+      if (!is.finite(fx) || any(!is.finite(g)) || any(!is.finite(H))) {
+        status <- "no_decrease"
+        break
+      }
+    }
+    repeat {
+      s <- numeric(n)
+      Z <- diag(n)
+      lam <- numeric(0)
+      if (length(W)) {
+        AW <- A[W, , drop = FALSE]
+        qa <- qr(t(AW))
+        Q <- qr.Q(qa, complete = TRUE)
+        Z <- Q[, -seq_len(qa$rank), drop = FALSE]
+        Q1 <- Q[, seq_len(qa$rank), drop = FALSE]
+        s <- drop(Q1 %*% qr.solve(AW %*% Q1, -slack(x)[W]))   # least-norm move onto the face
+      }
+      gz <- drop(crossprod(Z, g + H %*% s))
+      v <- numeric(0)
+      R <- matrix(0, 0, 0)
+      if (ncol(Z)) {
+        R <- tryCatch(chol(crossprod(Z, H %*% Z)), error = function(e) NULL)
+        if (is.null(R)) break
+        v <- -backsolve(R, forwardsolve(t(R), gz))
+        s <- s + drop(Z %*% v)
+      }
+      if (length(W)) {
+        lam <- qr.coef(qa, g + drop(H %*% s))
+        lam[is.na(lam)] <- 0
+        if (min(lam) < -tol_lam) {
+          W <- W[-which.min(lam)]
+          next
+        }
+      }
+      break
+    }
+    if (is.null(R) || -0.5 * sum(gz * v) <= tol_dec) {
+      if (!fresh) {
+        fresh <- TRUE
+        next
+      }
+      if (is.null(R)) {
+        status <- "not_pd"
+        break
+      }
+      return(list(par = x, derivs = d, status = "ok", active = W))
+    }
+    # cut the step at the first inactive constraint it reaches
+    sl <- slack(x)
+    As <- drop(A %*% s)
+    tmax <- 1
+    blk <- NA
+    for (j in setdiff(which(As < -1e-12), W)) {
+      if (-sl[j] / As[j] < tmax) {
+        tmax <- -sl[j] / As[j]
+        blk <- j
+      }
+    }
+    t <- tmax
+    ok <- FALSE
+    for (k in 1:30) {
+      fn <- f(x + t * s)
+      # a step that only reaches a blocking constraint may leave f unchanged
+      if (is.finite(fn) && (fn < fx || (t == tmax && tmax < 1 && fn <= fx + 1e-12 * abs(fx)))) {
+        ok <- TRUE
+        break
+      }
+      t <- t / 2
+    }
+    if (!ok) {
+      if (!fresh) {
+        fresh <- TRUE
+        next
+      }
+      status <- "no_decrease"
+      break
+    }
+    x <- x + t * s
+    blocked <- !is.na(blk) && t == tmax
+    if (blocked) W <- c(W, blk)
+    moved <- moved + max(abs(t * s))
+    fresh <- !blocked || moved > tol_move
+    if (!fresh) {
+      g <- g + t * drop(H %*% s)
+      fx <- fn
+    }
+  }
+  list(par = x, derivs = NULL, status = status, active = W)
+}
+
+#' Covariance of the estimate for the Hessian `H` (natural parameters) restricted
+#' to the face of the active constraint rows `AW` (A %*% par + b = 0): Z (Z'HZ)^-1 Z'
+#' with Z an orthonormal basis of the null space of AW; without active rows,
+#' solve(H). Parameters fixed by the face (zero row of Z) are `pinned`; their rows
+#' and columns are NA.
+#' @noRd
+coco_ho_face_vcov <- function(H, AW) {
+  n <- ncol(H)
+  na <- matrix(NA_real_, n, n)
+  if (!nrow(AW)) {
+    return(list(vcov = tryCatch(solve(H), error = function(e) na), pinned = rep(FALSE, n)))
+  }
+  qa <- qr(t(AW))
+  Z <- qr.Q(qa, complete = TRUE)[, -seq_len(qa$rank), drop = FALSE]
+  pinned <- rowSums(Z^2) < 1e-12
+  V <- if (ncol(Z)) tryCatch(Z %*% solve(crossprod(Z, H %*% Z), t(Z)), error = function(e) na) else na
+  V <- (V + t(V)) / 2
+  V[pinned, ] <- NA
+  V[, pinned] <- NA
+  list(vcov = V, pinned = pinned)
+}
+
 cocoReg_ho <- function(type, order, data, xreg = NULL, start = NULL, b.beta = -10,
                        link_function = "log", cores = 1) {
   start_time <- Sys.time()
@@ -177,89 +353,58 @@ cocoReg_ho <- function(type, order, data, xreg = NULL, start = NULL, b.beta = -1
   }
 
   f <- function(q) eval_b(q, "none")$value
-  fg <- function(q) eval_b(q, "adjoint")
-  gr <- function(q) fg(q)$gradient
-  fgh <- function(q) eval_b(q, "hessian")
-  # simple bounds q >= lo0 (rows e_i, ci = lo0) and q <= up0 (rows -e_i); the
-  # helpers move them inward by margin = 1e-8
+  # simple bounds q >= lo0 (rows e_i, ci = lo0) and q <= up0 (rows -e_i);
+  # coco_polish_fit() moves them inward by margin = 1e-8
   lo0 <- c(if (!cov) 0, rep(0, nU), if (gp) 0, rep(-Inf, k))
   up0 <- c(if (!cov) Inf, rep(1, nU), if (gp) 1, rep(Inf, k))
-  margin <- 1e-8
-  lo <- lo0 + margin
-  up <- up0 - margin
-  # L-BFGS-B and the bound-aware optimality check of coco_fit_lbfgsb_checked()
-  # (KKT conditions on active bounds, positive definite reduced Hessian, Newton
-  # decrement) for the coordinates `free`, the others kept at q[-free]; no
-  # fallback (derivs is NULL if the check failed)
-  fit_box <- function(q, free) {
-    emb <- function(v) { x <- q; x[free] <- v; x }
-    ui <- matrix(0, 0, length(free))
-    ci <- numeric(0)
-    for (i in seq_along(free)) {
-      e <- numeric(length(free))
-      e[i] <- 1
-      if (is.finite(lo0[free[i]])) { ui <- rbind(ui, e); ci <- c(ci, lo0[free[i]]) }
-      if (is.finite(up0[free[i]])) { ui <- rbind(ui, -e); ci <- c(ci, -up0[free[i]]) }
-    }
-    r <- coco_fit_lbfgsb_checked(
-      q[free], function(v) f(emb(v)), function(v) gr(emb(v))[free],
-      function(v) {
-        h <- fgh(emb(v))
-        list(value = h$value, gradient = h$gradient[free], hessian = h$hessian[free, free, drop = FALSE])
-      }, ui, ci, fallback = function() NULL,
-      fg = function(v) { h <- fg(emb(v)); list(value = h$value, gradient = h$gradient[free]) },
-      lmm = coco_ho_lmm)
-    if (!is.null(r$fit)) r$fit$par <- emb(as.numeric(unlist(r$fit$par, use.names = FALSE)))
-    r
+  ui <- rbind(diag(n_par), -diag(n_par))
+  ci <- c(lo0, -up0)
+  ui <- ui[is.finite(ci), , drop = FALSE]
+  ci <- ci[is.finite(ci)]
+  # L-BFGS-B on the box coordinates
+  opt <- coco_polish_fit(list(par = q0, value = f(q0)), f, ui, ci,
+                         gr = function(q) eval_b(q, "adjoint")$gradient,
+                         fg = function(q) eval_b(q, "adjoint"), lmm = coco_ho_lmm)
+  # finished and certified in the natural parameters (coco_ho_newton())
+  con <- coco_ho_constraints(p, gp, cov, k)
+  f_nat <- function(par) {
+    v <- tryCatch(eval_nat(par, "none")$value, error = function(e) NA_real_)
+    if (is.finite(v)) v else Inf
   }
-  opt <- fit_box(q0, seq_len(n_par))
-  if (is.null(opt$fit)) stop("The optimisation failed to evaluate the likelihood")
-  q <- opt$fit$par
-  certified <- !is.null(opt$derivs)
-  # Bound polish: coordinates within 1e-6 of a bound whose gradient points out
-  # of the box are put on the bound and the free coordinates are re-optimised
-  # (L-BFGS-B can stop just short of a bound); kept if not worse and the KKT
-  # signs of the fixed coordinates still hold.
-  g <- gr(q)
-  act <- ((q - lo <= 1e-6) & (g > 0)) | ((up - q <= 1e-6) & (g < 0))
-  if (any(act) && any(q[act] != ifelse(g[act] > 0, lo[act], up[act]))) {
-    q2 <- q
-    q2[act] <- ifelse(g[act] > 0, lo[act], up[act])
-    ok2 <- TRUE
-    if (!all(act)) {
-      opt2 <- fit_box(q2, which(!act))
-      ok2 <- !is.null(opt2$fit) && !is.null(opt2$derivs)
-      if (!is.null(opt2$fit)) q2 <- opt2$fit$par
-    }
-    g2 <- gr(q2)
-    kkt <- all(g2[act & (q2 - lo <= 1e-6)] >= 0) && all(g2[act & (up - q2 <= 1e-6)] <= 0)
-    f2 <- f(q2)
-    if (kkt && is.finite(f2) && f2 <= f(q) + 1e-8) {
-      q <- q2
-      certified <- ok2
-    }
+  nt <- coco_ho_newton(function(par) eval_nat(par, "hessian"), f_nat,
+                       coco_ho_z_to_nat(as.numeric(opt$par), p, gp, cov, box = TRUE), con$A, con$b)
+  if (nt$status != "ok") {
+    warning(paste("The optimality check (KKT conditions on the active constraints, positive definite",
+                  "reduced Hessian and Newton decrement, in the natural parameters) failed; the",
+                  "estimate may not be a local maximum of the likelihood."))
   }
-  if (!certified) {
-    warning(paste("The optimality check (KKT conditions on active bounds, positive definite",
-                  "reduced Hessian and Newton decrement) failed; the estimate may not be a",
-                  "local maximum of the likelihood."))
-  }
-  pars <- coco_ho_z_to_nat(q, p, gp, cov, box = TRUE)
+  pars <- nt$par
   names(pars) <- coco_ho_par_names(p, gp, k)
 
-  fit_nat <- eval_nat(pars, "hessian")
+  fit_nat <- if (is.null(nt$derivs)) eval_nat(pars, "hessian") else nt$derivs
   hes <- fit_nat$hessian
-  inv_hes <- tryCatch(solve(hes), error = function(e) matrix(NA_real_, n_par, n_par))
+  vc <- coco_ho_face_vcov(hes, con$A[nt$active, , drop = FALSE])
+  inv_hes <- vc$vcov
   se <- suppressWarnings(sqrt(diag(inv_hes)))
-  if (any(!is.finite(se))) {
+  if (any(!is.finite(se) & !vc$pinned)) {
     warning("The Hessian at the estimate is not invertible; standard errors are not available.")
   }
-  # as for orders 1 and 2: standard errors of the full natural-parameter Hessian,
-  # with a warning for coefficients at the boundary of their range
+  # with active constraints: standard errors of the model restricted to the active
+  # face (the boundary coefficients fixed), with a warning for coefficients at the
+  # boundary of their range
+  warned <- FALSE
   for (nm in names(pars)[seq_len(nU + gp) + (if (cov) 0L else 1L)]) {
     if (pars[[nm]] < 1e-5 || pars[[nm]] > 1 - 1e-5) {
-      warning(sprintf("The estimate of %s is close to the boundary. Standard errors might not be valid.", nm))
+      warned <- TRUE
+      warning(sprintf("The estimate of %s is close to the boundary. %s", nm, if (length(nt$active)) {
+        paste("Standard errors are those of the model restricted to the active boundary face",
+              "(boundary coefficients fixed) and are conditional on it.")
+      } else "Standard errors might not be valid."))
     }
+  }
+  if (length(nt$active) && !warned) {
+    warning(paste("Constraints on the component rates are active at the estimate. Standard errors are",
+                  "those of the model restricted to the active boundary face and are conditional on it."))
   }
   dimnames(hes) <- dimnames(inv_hes) <- list(names(pars), names(pars))
   names(se) <- names(pars)

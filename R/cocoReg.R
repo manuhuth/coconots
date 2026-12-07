@@ -10,11 +10,18 @@
 #' window model: independent (Generalized) Poisson components for every nonempty subset of the window
 #' of \code{order + 1} consecutive observations, with one coefficient \code{alpha_L} per nonempty lag set
 #' (7 coefficients for order 3 and 15 for order 4, named by their lags, e.g. \code{alpha_13}). They are estimated by the
-#' RCPP backend only, by box-constrained L-BFGS-B on the fractions of the component rates, lambda, and eta, with the exact gradient and Hessian of the recursion (coefficients estimated at zero are reported with a boundary warning, as for orders 1 and 2); the arguments
+#' RCPP backend only. The likelihood is first maximised by box-constrained L-BFGS-B over the fractions of the
+#' component rates, lambda, and eta, with the exact gradient of the recursion. An active-set Newton method in the
+#' natural parameters (the coefficients, lambda, eta and beta), with the exact Hessian, then finishes the fit and
+#' checks optimality (multipliers of the active constraints, positive definite reduced Hessian, Newton decrement);
+#' if this check fails, a warning is issued. If constraints of the admissible set are active at the estimate, the
+#' standard errors are those of the model restricted to the active face; coefficients fixed by the face get
+#' \code{NA} standard errors, and a warning is issued. With covariates, \code{b.beta} is used only for the starting
+#' values of the covariate coefficients; the coefficients are not bounded. The arguments
 #' \code{constrained.optim}, \code{method_optim}, \code{start.val.adjust}, \code{replace.start.val},
-#' \code{iteration.start.val} and \code{method.hessian} are ignored for orders 3 and 4, and \code{julia = TRUE} is not yet
-#' available. The assessment functions (\code{predict}, \code{cocoPit}, \code{cocoScore}, \code{cocoResid},
-#' \code{cocoBoot}) are not yet available for orders 3 and 4.
+#' \code{iteration.start.val}, \code{method.hessian} and \code{julia_installed} are ignored for orders 3 and 4, and
+#' \code{julia = TRUE} is not yet available. The assessment functions (\code{predict}, \code{cocoPit},
+#' \code{cocoScore}, \code{cocoResid}, \code{cocoBoot}) are not yet available for orders 3 and 4.
 #' @param data time series data to be used in the analysis
 #' @param xreg optional matrix of explanatory variables (without constant term) for use in a regression model
 #' @param constrained.optim logical indicating whether optimization should be constrained, currently only available in the R version
@@ -25,7 +32,7 @@
 #' @param replace.start.val numeric value indicating the value to replace any invalid starting values, currently only available in the \proglang{R} version
 #' @param iteration.start.val numeric value indicating the proportion of the interval to use as the new starting value, currently only available in the \proglang{R} version
 #' @param method.hessian deprecated and ignored. On both backends the gradient and the Hessian of the log-likelihood are computed by forward-mode automatic differentiation (dual numbers in the \proglang{R}/C++ version, ForwardDiff in the \proglang{julia} version).
-#' @param cores numeric indicating the number of threads used to evaluate the order-2 likelihood on the RCPP backend. Defaults to the number of physical cores minus one (capped at 2 while \code{_R_CHECK_LIMIT_CORES_} is set, e.g. during CRAN checks). Has no effect on order-1 models or the Julia backend. Results are identical for any number of threads.
+#' @param cores numeric indicating the number of threads used to evaluate the likelihood of order-2, order-3 and order-4 models on the RCPP backend. Defaults to the number of physical cores minus one (capped at 2 while \code{_R_CHECK_LIMIT_CORES_} is set, e.g. during CRAN checks). Has no effect on order-1 models or the Julia backend. Results are identical for any number of threads.
 #' @param julia if TRUE, the model is estimated with \proglang{julia}. This can improve computational speed significantly since \proglang{julia} makes use of derivatives using autodiff. In this case, only \code{type}, \code{order}, \code{data}, \code{xreg}, and \code{start} are used as other inputs (default: FALSE).
 #' @param julia_installed if TRUE, the model \proglang{R} output will contain a \proglang{julia} compatible output element.
 #' @param link_function Specifies the link function for the conditional mean of the innovation (\eqn{\lambda}). The default is `log`, but other available options include `identity`, `relu`, and `softplus`. This parameter is applicable only when covariates are used. Note that using the `identity` link function may result in \eqn{\lambda} becoming negative. To prevent this, ensure all covariates are positive and restrict the parameter \eqn{\beta} to positive values by setting `b.beta` to a small positive value.
@@ -216,38 +223,8 @@ print.summary.coco <- function(x, ...) {
                    "Std. Error" = se_values,
                    "t" = t_values)
   
-  # Generate parameter names based on model order and type
-  if (coco$order == 1) {
-    if (coco$type == "Poisson") {
-      param_names <- c("lambda", "alpha")
-    } else if (coco$type == "GP") {
-      param_names <- c("lambda", "alpha", "eta")
-    } else {
-      param_names <- character(0)
-    }
-  } else if (coco$order == 2) {
-    if (coco$type == "Poisson") {
-      param_names <- c("lambda", "alpha1", "alpha2", "alpha3")
-    } else if (coco$type == "GP") {
-      param_names <- c("lambda", "alpha1", "alpha2", "alpha3", "eta")
-    } else {
-      param_names <- character(0)
-    }
-  } else {
-    param_names <- character(0)
-  }
-  
-  # Append covariate names if they exist
-  if (!is.null(coco$cov)) {
-    if (is.null(colnames(coco$cov))) {
-      colnames(coco$cov) <- paste0("X", seq_len(ncol(coco$cov)))
-    }
-    # Remove "lambda" from the initial parameters and add covariate names
-    param_names <- c(param_names[param_names != "lambda"], colnames(coco$cov))
-  }
-  
-  # Set the row names of the coefficients dataframe
-  rownames(df) <- param_names
+  # Parameter names (model order and type; covariate names instead of lambda)
+  rownames(df) <- get_coco_param_names(coco)
   
   cat("Coefficients:\n")
   print(df, print.gap = 3, quote = FALSE, na.print = "")

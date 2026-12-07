@@ -20,7 +20,7 @@ cocoSim(
 \item{type}{character, either "Poisson" or "GP" indicating the type of the innovation distribution}
 
 \item{order}{integer, 1, 2, 3 or 4 indicating the order of the model. Orders 3 and 4 are the general
-model with one coefficient per nonempty lag set (see \code{\link{cocoReg}}) and are only available on the RCPP backend. Without covariates and without \code{init} the first \code{order} values are drawn from the exact stationary law of the window, so no burn-in is used.}
+model with one coefficient per nonempty lag set (see \code{\link{cocoReg}}) and are only available on the RCPP backend. Without covariates and without \code{init} the first \code{order} values are drawn from the exact stationary law of the window, so no burn-in is used. With \code{init}, which must contain at least \code{order} values, the last \code{order} values of \code{init} start the series. With covariates and without \code{init}, no burn-in is used and a warning is issued, as for orders 1 and 2. The alpha parameters must be nonnegative with sum below one and must imply nonnegative component rates; \code{eta} must lie in [0, 1) and \code{lambda} must be positive.}
 
 \item{par}{numeric vector, the parameters of the model, the number of elements
 in the vector depends on the type and order specified. For orders 3 and 4: \code{lambda}, the coefficients
@@ -39,7 +39,7 @@ for more information on the usage.}
 
 \item{julia_seed}{Seed for the \proglang{julia} implementation. Only used if \proglang{julia} equals TRUE.}
 
-\item{link_function}{Specifies the link function for the conditional mean of the innovation (\eqn{\lambda}). The default is \code{log}, but other available options include \code{identity} and \code{relu}. This parameter is applicable only when covariates are used. Note that using the \code{identity} link function may result in \eqn{\lambda} becoming negative. To prevent this, ensure all covariates are positive and restrict the parameter \eqn{\beta} to positive values.}
+\item{link_function}{Specifies the link function for the conditional mean of the innovation (\eqn{\lambda}). The default is \code{log}, but other available options include \code{identity}, \code{relu}, and \code{softplus}. This parameter is applicable only when covariates are used. Note that using the \code{identity} link function may result in \eqn{\lambda} becoming negative. To prevent this, ensure all covariates are positive and restrict the parameter \eqn{\beta} to positive values.}
 }
 \value{
 a vector of the simulated time series

@@ -30,11 +30,18 @@ cocoReg(
 window model: independent (Generalized) Poisson components for every nonempty subset of the window
 of \code{order + 1} consecutive observations, with one coefficient \code{alpha_L} per nonempty lag set
 (7 coefficients for order 3 and 15 for order 4, named by their lags, e.g. \code{alpha_13}). They are estimated by the
-RCPP backend only, by box-constrained L-BFGS-B on the fractions of the component rates, lambda, and eta, with the exact gradient and Hessian of the recursion (coefficients estimated at zero are reported with a boundary warning, as for orders 1 and 2); the arguments
+RCPP backend only. The likelihood is first maximised by box-constrained L-BFGS-B over the fractions of the
+component rates, lambda, and eta, with the exact gradient of the recursion. An active-set Newton method in the
+natural parameters (the coefficients, lambda, eta and beta), with the exact Hessian, then finishes the fit and
+checks optimality (multipliers of the active constraints, positive definite reduced Hessian, Newton decrement);
+if this check fails, a warning is issued. If constraints of the admissible set are active at the estimate, the
+standard errors are those of the model restricted to the active face; coefficients fixed by the face get
+\code{NA} standard errors, and a warning is issued. With covariates, \code{b.beta} is used only for the starting
+values of the covariate coefficients; the coefficients are not bounded. The arguments
 \code{constrained.optim}, \code{method_optim}, \code{start.val.adjust}, \code{replace.start.val},
-\code{iteration.start.val} and \code{method.hessian} are ignored for orders 3 and 4, and \code{julia = TRUE} is not yet
-available. The assessment functions (\code{predict}, \code{cocoPit}, \code{cocoScore}, \code{cocoResid},
-\code{cocoBoot}) are not yet available for orders 3 and 4.}
+\code{iteration.start.val}, \code{method.hessian} and \code{julia_installed} are ignored for orders 3 and 4, and
+\code{julia = TRUE} is not yet available. The assessment functions (\code{predict}, \code{cocoPit},
+\code{cocoScore}, \code{cocoResid}, \code{cocoBoot}) are not yet available for orders 3 and 4.}
 
 \item{data}{time series data to be used in the analysis}
 
@@ -56,7 +63,7 @@ available. The assessment functions (\code{predict}, \code{cocoPit}, \code{cocoS
 
 \item{method.hessian}{deprecated and ignored. On both backends the gradient and the Hessian of the log-likelihood are computed by forward-mode automatic differentiation (dual numbers in the \proglang{R}/C++ version, ForwardDiff in the \proglang{julia} version).}
 
-\item{cores}{numeric indicating the number of threads used to evaluate the order-2 likelihood on the RCPP backend. Defaults to the number of physical cores minus one (capped at 2 while \code{_R_CHECK_LIMIT_CORES_} is set, e.g. during CRAN checks). Has no effect on order-1 models or the Julia backend. Results are identical for any number of threads.}
+\item{cores}{numeric indicating the number of threads used to evaluate the likelihood of order-2, order-3 and order-4 models on the RCPP backend. Defaults to the number of physical cores minus one (capped at 2 while \code{_R_CHECK_LIMIT_CORES_} is set, e.g. during CRAN checks). Has no effect on order-1 models or the Julia backend. Results are identical for any number of threads.}
 
 \item{julia}{if TRUE, the model is estimated with \proglang{julia}. This can improve computational speed significantly since \proglang{julia} makes use of derivatives using autodiff. In this case, only \code{type}, \code{order}, \code{data}, \code{xreg}, and \code{start} are used as other inputs (default: FALSE).}
 

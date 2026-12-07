@@ -1,6 +1,5 @@
 # Orders 3 and 4 (general window models, src/higher_order.cpp); RCPP backend only.
-# Order 4 is disabled in cocoReg()/cocoSim() (coco_max_order); its tests call the
-# internal functions (ho_*, cocoSim_ho, cocoReg_ho) directly.
+# Thread counts above 2 (not allowed on CRAN) are tested only when NOT_CRAN is set.
 
 # natural parameters of the order-p model -> component rates by mask
 ho_theta <- function(lambda, alpha, p) lambda * ho_rates(alpha, p, TRUE)
@@ -109,7 +108,7 @@ test_that("closure evaluation equals the full lower-set evaluation (stored resul
     p <- as.integer(strsplit(nm, " ")[[1]][1])
     gp <- strsplit(nm, " ")[[1]][2] == "TRUE"
     pr <- ho_new(as.integer(r$x), p)
-    for (cores in c(1L, 3L)) {
+    for (cores in c(1L, 2L, if (isTRUE(as.logical(Sys.getenv("NOT_CRAN")))) 3L)) {
       h <- ho_eval(pr, r$q, TRUE, gp, r$X, "log", "hessian", cores)
       expect_equal(h$value, r$h$value, tolerance = 1e-12)
       expect_equal(h$gradient, r$h$gradient, tolerance = 1e-11)
@@ -192,7 +191,7 @@ test_that("results do not depend on the number of threads", {
     z <- if (cov) c(rep(-1, 7), -1.5, 0, 0.1) else c(0, rep(-1, 7), -1.5)
     for (grad in c("adjoint", "hessian")) {
       a <- ho_eval(pr, z, FALSE, TRUE, if (cov) X, "log", grad, 1L)
-      for (cores in c(2L, 4L)) {
+      for (cores in c(2L, if (isTRUE(as.logical(Sys.getenv("NOT_CRAN")))) 4L)) {
         b <- ho_eval(pr, z, FALSE, TRUE, if (cov) X, "log", grad, cores)
         expect_identical(a, b)
       }
@@ -255,6 +254,8 @@ test_that("box-constrained fit of order 3: interior optimum, certified", {
   expect_true(is.finite(fit$likelihood))
   expect_equal(unname(coef(fit)), unname(fit$par))
   expect_equal(dim(vcov(fit)), c(8, 8))
+  # no active constraint: the covariance is the inverse of the full Hessian
+  expect_identical(unname(fit[["inv hessian"]]), solve(unname(fit$hessian)))
   # interior optimum: the gradient vanishes (certified stationarity)
   expect_lt(max(abs(fit$gradient)), 1e-2)
   expect_error(cocoScore(fit), "not yet available")
@@ -311,6 +312,34 @@ test_that("fit with alphas at zero ends on the bound, passes the check and beats
   expect_gte(fit$likelihood, fit0$likelihood - 1e-6)
 })
 
+test_that("fits at a singular corner of the box coordinates are finished in the natural parameters", {
+  # two smoke-run series (Poisson, order 3, T = 1000) on which L-BFGS-B stops near the
+  # corner u_6 = 0, u_7 = 1 of the box (the face alpha_12 = 0, where alpha_123 is the
+  # ratio u_6 / (1 - u_7)); the former check in the box coordinates failed on both and
+  # the estimate was 0.84 and 0.57 log-likelihood units below the maximum
+  ref <- readRDS(test_path("fixtures", "ho_corner.rds"))
+  for (r in ref) {
+    w <- character()
+    fit <- withCallingHandlers(cocoReg(type = "Poisson", order = 3, data = r$x, cores = 1),
+                               warning = function(c) { w <<- c(w, conditionMessage(c)); invokeRestart("muffleWarning") })
+    expect_false(any(grepl("optimality check", w)))
+    expect_equal(fit$likelihood, r$loglik_new, tolerance = 1e-4 / 2700)
+    expect_true(all(fit$par >= 0))
+    # face-restricted standard errors: coefficients fixed by the face are NA, the
+    # others finite and below those of the full Hessian; the covariance is PSD
+    expect_true(any(grepl("restricted to the active boundary face", w)))
+    pinned <- is.na(fit$se)
+    expect_true(any(pinned) && !all(pinned))
+    expect_true(all(fit$par[pinned] < 1e-6))
+    se_full <- sqrt(diag(solve(fit$hessian)))
+    expect_true(all(is.finite(fit$se[!pinned])))
+    expect_true(all(fit$se[!pinned] < se_full[!pinned]))
+    V <- vcov(fit)[!pinned, !pinned]
+    expect_gt(min(eigen(V, symmetric = TRUE, only.values = TRUE)$values), -1e-10)
+    expect_true(all(is.na(vcov(fit)[pinned, ])))
+  }
+})
+
 test_that("counts and memory limits stop with clear errors on the main thread", {
   expect_error(ho_new(c(1L, 200L, 3L, 4L, 5L), 3L), "counts above 170")
   expect_error(ho_new(c(1L, -1L, 3L, 4L, 5L), 3L), "negative")
@@ -322,6 +351,6 @@ test_that("counts and memory limits stop with clear errors on the main thread", 
   expect_error(ho_eval(pr, c(1, rep(0.05, 7), 0.2), TRUE, TRUE), "above the cap|memory cap")
   # covariates, the closure of one window: refused (not allocated) when it does not fit
   pr <- ho_new(sample(0:170, 12, TRUE), 4L)
-  expect_error(ho_eval(pr, c(rep(0.05, 15), 0, 0), TRUE, FALSE, cbind(1, rep(0, 12)), "log", "adjoint", 4L),
+  expect_error(ho_eval(pr, c(rep(0.05, 15), 0, 0), TRUE, FALSE, cbind(1, rep(0, 12)), "log", "adjoint", 2L),
                "above the cap|memory cap")
 })

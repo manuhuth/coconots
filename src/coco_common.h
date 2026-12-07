@@ -152,7 +152,9 @@ void parallel_for(int n, int nthreads, F f) {
   };
   std::vector<std::thread> pool;
   pool.reserve(nthreads - 1);
-  for (int k = 1; k < nthreads; ++k) pool.emplace_back(work, k);
+  try {
+    for (int k = 1; k < nthreads; ++k) pool.emplace_back(work, k);
+  } catch (...) {}   // a thread that cannot be started: the others take its items
   work(0);
   for (std::size_t k = 0; k < pool.size(); ++k) pool[k].join();
   if (failed.load()) {

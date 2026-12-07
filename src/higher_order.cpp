@@ -30,6 +30,7 @@
 # include "coco_common.h"
 # include <cstdint>
 # include <cstring>
+# include <unordered_map>
 
 // [[Rcpp::depends(Rcpp)]]
 
@@ -38,6 +39,7 @@ namespace {
 const double HO_MEM_CAP = 2e9;     // bytes allowed for everything one evaluation allocates
 const int HO_MAX_D = 5;            // window length p + 1 <= 5
 const int HO_CHUNK_CELLS = 1024;   // cells per work item of a wavefront level
+const int HO_DENSE_INDEX = 1 << 24; // prefix offset spaces up to this size get a dense index (else hashed)
 
 inline int ho_ctz(unsigned x) { return __builtin_ctz(x); }
 
@@ -69,32 +71,81 @@ inline int ho_rule(const int* c, int pd, int rule) {
 // covariate path (shortest weight sums), first nonzero for the shared table.
 inline int ho_rule_for(int K, bool single) { return K == 1 ? 1 : (single ? 2 : 0); }
 
+// Prefix index of a closure whose offset space is too large for a dense array:
+// open addressing (linear probing, load <= 1/2) from the prefix offset to its
+// run (start, length); size proportional to the closure.
+struct HoIndex {
+  struct Slot { int32_t key, start; uint8_t len; };
+  std::vector<Slot> s;
+  int bits = 0, n = 0;
+  double bytes() const { return sizeof(Slot) * static_cast<double>(s.size()); }
+  uint32_t home(int32_t k) const {
+    return static_cast<uint32_t>((static_cast<uint64_t>(static_cast<uint32_t>(k)) * 0x9E3779B97F4A7C15ull) >> (64 - bits));
+  }
+  void reset(int b) { bits = b; n = 0; s.assign(std::size_t(1) << b, Slot{-1, -1, 0}); }
+  const Slot* find(int32_t k) const {
+    const uint32_t mask = static_cast<uint32_t>(s.size()) - 1;
+    for (uint32_t i = home(k);; i = (i + 1) & mask) {
+      if (s[i].key == k) return &s[i];
+      if (s[i].key < 0) return 0;
+    }
+  }
+  // run length of prefix k, inserted with length 0 if absent
+  uint8_t& at(int32_t k) {
+    if (2 * (static_cast<std::size_t>(n) + 1) > s.size()) {
+      if (2.0 * bytes() > HO_MEM_CAP) ho_error("the index of the recursion exceeds the memory cap");
+      std::vector<Slot> old;
+      old.swap(s);
+      reset(bits + 1);
+      for (std::size_t i = 0; i < old.size(); ++i) if (old[i].key >= 0) *slot(old[i].key) = old[i];
+    }
+    Slot* q = slot(k);
+    if (q->key < 0) { q->key = k; ++n; }
+    return q->len;
+  }
+  Slot* slot(int32_t k) {   // slot of k or the empty slot where it goes
+    const uint32_t mask = static_cast<uint32_t>(s.size()) - 1;
+    uint32_t i = home(k);
+    while (s[i].key >= 0 && s[i].key != k) i = (i + 1) & mask;
+    return &s[i];
+  }
+};
+
+// run lengths by dense offset (the single-window scratch arrays)
+struct HoDenseLen {
+  std::vector<uint8_t>& v;
+  uint8_t& at(int32_t k) { return v[k]; }
+};
+
 // Dependency closure of observed prefixes: the prefixes needed are those reachable
 // from the observed ones by y -> y - k 1_S', S' ⊆ prefix coordinates, j(y) ∈ S'.
 // The run of a parent is as long as the longest run of its children (the sets
-// with the last coordinate need less). plen (size npref, zero on entry) gets the
-// run lengths, lv[l] the needed prefixes with coordinate sum l (ascending
-// offsets). K: largest weight index used (1 for Poisson).
+// with the last coordinate need less). plen (run length by prefix offset, zero
+// for absent prefixes on entry; HoDenseLen or HoIndex) gets the run lengths,
+// lv[l] the needed prefixes with coordinate sum l (ascending offsets). K:
+// largest weight index used (1 for Poisson).
+template <class M>
 void ho_close(int pd, const int* ext, const int* pstr, int K, int rule, const int32_t* opo, const int* olen,
-              std::size_t n, std::vector<uint8_t>& plen, std::vector<std::vector<int32_t> >& lv) {
+              std::size_t n, M& plen, std::vector<std::vector<int32_t> >& lv) {
   int maxlev = 0;
   for (int j = 0; j < pd; ++j) maxlev += ext[j] - 1;
   lv.assign(maxlev + 1, std::vector<int32_t>());
   int c[HO_MAX_D];
   for (std::size_t i = 0; i < n; ++i) {
     const int po = opo[i];
-    if (!plen[po]) {
+    uint8_t& lp = plen.at(po);
+    if (!lp) {
       int r = po, s = 0;
       for (int j = 0; j < pd; ++j) { s += r / pstr[j]; r %= pstr[j]; }
       lv[s].push_back(po);
     }
-    plen[po] = static_cast<uint8_t>(std::max<int>(plen[po], olen[i]));
+    lp = static_cast<uint8_t>(std::max<int>(lp, olen[i]));
   }
   for (int l = maxlev; l >= 1; --l) {
     const std::vector<int32_t>& cur = lv[l];
     for (std::size_t q = 0; q < cur.size(); ++q) {
       const int po = cur[q];
-      const uint8_t len = plen[po];
+      const uint8_t len = plen.at(po);
       int r = po;
       for (int i = 0; i < pd; ++i) { c[i] = r / pstr[i]; r %= pstr[i]; }
       const int j = ho_rule(c, pd, rule);
@@ -107,8 +158,9 @@ void ho_close(int pd, const int* ext, const int* pstr, int K, int rule, const in
         const int m = std::min(mn, K);
         for (int k = 1; k <= m; ++k) {
           const int par = po - k * ss;
-          if (!plen[par]) lv[l - k * cnt].push_back(par);
-          if (plen[par] < len) plen[par] = len;
+          uint8_t& lq = plen.at(par);
+          if (!lq) lv[l - k * cnt].push_back(par);
+          if (lq < len) lq = len;
         }
       }
     }
@@ -119,24 +171,35 @@ void ho_close(int pd, const int* ext, const int* pstr, int K, int rule, const in
 struct Layout {
   int d = 0, pd = 0, rl = 0, maxlen = 0, npref = 0;
   bool dense = false;                 // box [0, ext): runs of equal length, no maps (simulators)
+  bool hashed = false;                // general: prefix index in hx instead of pstart/plen
   int rule = 0;                       // rule of ho_rule
   int ext[HO_MAX_D] = {0}, pstr[HO_MAX_D] = {0};
   int32_t ncells = 0;
   std::vector<int32_t> pstart, pref;  // general: run start per prefix offset; needed prefixes by level
   std::vector<uint8_t> plen;          // general: run length (0 = prefix not needed)
+  HoIndex hx;
   std::vector<int> cpos, clev;        // chunk c = prefix positions cpos[c]..cpos[c+1]-1; level l = chunks clev[l]..
   std::vector<int32_t> wcell, wcnt;   // distinct windows (cell, multiplicity), ascending
 
   int poff(int pos) const { return dense ? pos : pref[pos]; }
+  // run start and length of prefix po (length 0: not in the closure); H = hashed
+  // (a template parameter of the recursions, so the dense lookup has no extra branch)
+  template <bool H> void runh(int po, int32_t& st, int& len) const {
+    if (H) {
+      const HoIndex::Slot* q = hx.find(po);
+      if (q) { st = q->start; len = q->len; } else { st = -1; len = 0; }
+    } else if (dense) { st = po * rl; len = rl; }
+    else { st = pstart[po]; len = plen[po]; }
+  }
   void run(int po, int32_t& st, int& len) const {
-    if (dense) { st = po * rl; len = rl; } else { st = pstart[po]; len = plen[po]; }
+    if (hashed) runh<true>(po, st, len); else runh<false>(po, st, len);
   }
   void decode(int po, int* c) const {
     for (int j = 0; j < pd; ++j) { c[j] = po / pstr[j]; po -= c[j] * pstr[j]; }
   }
   double bytes() const {
     return 4.0 * (pstart.size() + pref.size() + wcell.size() + wcnt.size() + cpos.size() + clev.size()) +
-      plen.size();
+      plen.size() + hx.bytes();
   }
   int nchunks() const { return static_cast<int>(cpos.size()) - 1; }
 
@@ -157,7 +220,7 @@ struct Layout {
     for (int j = 0; j < d; ++j) { ext[j] = e[j]; cells *= e[j]; }
     if (cells * 8.0 > HO_MEM_CAP) ho_error("the table of one window exceeds the memory cap");
     strides();
-    dense = true;
+    dense = true; hashed = false;
     ncells = static_cast<int32_t>(cells);
     maxlen = rl;
     cpos.assign(2, 0); cpos[1] = npref;
@@ -169,7 +232,7 @@ struct Layout {
   // the tables of one window of the covariate path: needed prefixes po[0..n) (by level) with
   // run lengths len; the scratch arrays pstart/plen are reused (plen is zero between windows)
   void set_window(int d_, const int* win, const int32_t* po, const uint8_t* len, std::size_t n, int maxnpref, int K) {
-    d = d_; dense = false; rule = ho_rule_for(K, true);
+    d = d_; dense = false; hashed = false; rule = ho_rule_for(K, true);
     for (int j = 0; j < d; ++j) ext[j] = win[j] + 1;
     strides();
     if (static_cast<int>(plen.size()) < maxnpref) { plen.assign(maxnpref, 0); pstart.assign(maxnpref, 0); }
@@ -190,9 +253,12 @@ struct Layout {
   }
   void clear_window() { for (std::size_t k = 0; k < pref.size(); ++k) plen[pref[k]] = 0; }
 
-  // closure of nw observed windows of length d_ (row-major); K as in ho_close
-  void build(int d_, const int* win, std::size_t nw, int K) {
-    d = d_; dense = false; rule = ho_rule_for(K, false);
+  // closure of nw observed windows of length d_ (row-major) of the order-ord
+  // model; K as in ho_close; single: rule of the single windows (simulators). The prefix index is dense
+  // while that is small, else hashed (size proportional to the closure). extra:
+  // bytes already held by the caller, counted against the memory cap.
+  void build(int d_, const int* win, std::size_t nw, int K, int ord, bool single = false, double extra = 0.0) {
+    d = d_; dense = false; rule = ho_rule_for(K, single);
     for (int j = 0; j < d; ++j) ext[j] = 1;
     for (std::size_t i = 0; i < nw; ++i)
       for (int j = 0; j < d; ++j) {
@@ -202,8 +268,7 @@ struct Layout {
         ext[j] = std::max(ext[j], v + 1);
       }
     strides();
-    if (static_cast<double>(npref) * 10.0 > HO_MEM_CAP) ho_error("the index map of the recursion exceeds the memory cap");
-    plen.assign(npref, 0);
+    hashed = npref > HO_DENSE_INDEX;
     std::vector<int32_t> key(nw);   // offset of the window prefix
     std::vector<int> olen(nw);
     for (std::size_t i = 0; i < nw; ++i) {
@@ -213,35 +278,59 @@ struct Layout {
       olen[i] = win[i * d + pd] + 1;
     }
     std::vector<std::vector<int32_t> > lv;
-    ho_close(pd, ext, pstr, K, rule, key.data(), olen.data(), nw, plen, lv);
+    if (hashed) {
+      plen.clear(); pstart.clear();
+      hx.reset(10);
+      ho_close(pd, ext, pstr, K, rule, key.data(), olen.data(), nw, hx, lv);
+    } else {
+      hx = HoIndex();
+      plen.assign(npref, 0);
+      HoDenseLen m{plen};
+      ho_close(pd, ext, pstr, K, rule, key.data(), olen.data(), nw, m, lv);
+    }
     pref.clear();
     double cells = 0;
     maxlen = 0;
     for (std::size_t l = 0; l < lv.size(); ++l)
       for (std::size_t k = 0; k < lv[l].size(); ++k) {
         pref.push_back(lv[l][k]);
-        cells += plen[lv[l][k]];
-        maxlen = std::max<int>(maxlen, plen[lv[l][k]]);
+        const int len = hashed ? hx.find(lv[l][k])->len : plen[lv[l][k]];   // (no run starts yet)
+        cells += len;
+        maxlen = std::max(maxlen, len);
       }
-    if (cells * 8.0 > HO_MEM_CAP) ho_error("the table of the recursion exceeds the memory cap");
+    // everything this layout and one table of doubles on it need, before allocating them
+    ho_check_mem(extra + bytes() + 4.0 * (hashed ? 0.0 : npref) + 8.0 * (cells + nw) + 8.0 * pref.size(), ord);
     ncells = static_cast<int32_t>(cells);
-    pstart.assign(npref, -1);
     int32_t at = 0;
-    for (std::size_t k = 0; k < pref.size(); ++k) { pstart[pref[k]] = at; at += plen[pref[k]]; }
+    if (hashed) {
+      for (std::size_t k = 0; k < pref.size(); ++k) {
+        HoIndex::Slot* q = hx.slot(pref[k]);
+        q->start = at; at += q->len;
+      }
+    } else {
+      pstart.assign(npref, -1);
+      for (std::size_t k = 0; k < pref.size(); ++k) { pstart[pref[k]] = at; at += plen[pref[k]]; }
+    }
     // chunks of about HO_CHUNK_CELLS cells inside every level
     cpos.assign(1, 0); clev.assign(1, 0);
     std::size_t k = 0;
     for (std::size_t l = 0; l < lv.size(); ++l) {
       int cum = 0;
       for (std::size_t i = 0; i < lv[l].size(); ++i, ++k) {
-        cum += plen[pref[k]];
+        int32_t st; int len;
+        run(pref[k], st, len);
+        cum += len;
         if (cum >= HO_CHUNK_CELLS || i + 1 == lv[l].size()) { cpos.push_back(static_cast<int>(k) + 1); cum = 0; }
       }
       clev.push_back(static_cast<int>(cpos.size()) - 1);
     }
     // distinct windows with multiplicities
     std::vector<int32_t> cell(nw);
-    for (std::size_t i = 0; i < nw; ++i) cell[i] = pstart[key[i]] + win[i * d + pd];
+    for (std::size_t i = 0; i < nw; ++i) {
+      int32_t st; int len;
+      run(key[i], st, len);
+      cell[i] = st + win[i * d + pd];
+    }
     std::sort(cell.begin(), cell.end());
     wcell.clear(); wcnt.clear();
     for (std::size_t i = 0; i < nw; ) {
@@ -275,6 +364,7 @@ struct WinSet {
       maxnpref = std::max(maxnpref, static_cast<int>(np));
     }
     std::vector<uint8_t> plen(maxnpref, 0);
+    HoDenseLen pm{plen};
     std::vector<std::vector<int32_t> > lv;
     int ext[HO_MAX_D], pstr[HO_MAX_D];
     for (int i = 0; i < nw; ++i) {
@@ -284,7 +374,7 @@ struct WinSet {
       int key = 0;
       for (int j = 0; j < pd; ++j) key += w[j] * pstr[j];
       const int olen = w[pd] + 1;
-      ho_close(pd, ext, pstr, K, ho_rule_for(K, true), &key, &olen, 1, plen, lv);
+      ho_close(pd, ext, pstr, K, ho_rule_for(K, true), &key, &olen, 1, pm, lv);
       double cells = 0;
       for (std::size_t l = 0; l < lv.size(); ++l)
         for (std::size_t k = 0; k < lv[l].size(); ++k) {
@@ -306,9 +396,12 @@ struct WinSet {
 // nthreads = 1 run in order. The threads live for the whole pass and meet at
 // a spinning barrier after every level; errors are re-raised on the caller.
 template <class F>
-void ho_waves(const Layout& L, bool rev, int nthreads, F body) {
+void ho_waves(const Layout& L, bool rev, int cores, F body) {
   const int nlev = static_cast<int>(L.clev.size()) - 1;
-  if (L.dense || nthreads <= 1) {
+  int maxch = 1;   // more threads than chunks in the widest level would only spin
+  for (int s = 0; s < nlev; ++s) maxch = std::max(maxch, L.clev[s + 1] - L.clev[s]);
+  const int nthreads = L.dense ? 1 : resolve_threads(maxch, cores);
+  if (nthreads <= 1) {
     for (int s = 0; s < nlev; ++s) {
       const int lv = rev ? nlev - 1 - s : s;
       for (int ch = L.clev[lv]; ch < L.clev[lv + 1]; ++ch) body(ch);
@@ -317,7 +410,7 @@ void ho_waves(const Layout& L, bool rev, int nthreads, F body) {
   }
   std::vector<std::atomic<int> > nxt(nlev);
   for (int s = 0; s < nlev; ++s) nxt[s].store(0);
-  std::atomic<int> arrived(0);
+  std::atomic<int> arrived(0), nt(nthreads);   // nt: threads taking part (fewer if one cannot be started)
   std::atomic<bool> failed(false);
   std::mutex mtx;
   std::string msg;
@@ -334,12 +427,16 @@ void ho_waves(const Layout& L, bool rev, int nthreads, F body) {
         failed.store(true);
       } catch (...) { failed.store(true); }
       arrived.fetch_add(1);
-      const int target = nthreads * (s + 1);
-      for (int spin = 0; arrived.load() < target; ++spin) if (spin > 4000) std::this_thread::yield();
+      for (int spin = 0; arrived.load() < nt.load() * (s + 1); ++spin) if (spin > 4000) std::this_thread::yield();
     }
   };
   std::vector<std::thread> pool;
-  for (int k = 1; k < nthreads; ++k) pool.emplace_back(work, k);
+  pool.reserve(nthreads - 1);
+  try {
+    for (int k = 1; k < nthreads; ++k) pool.emplace_back(work, k);
+  } catch (...) {
+    nt.store(1 + static_cast<int>(pool.size()));   // no worker passes the first barrier before work(0) arrives
+  }
   work(0);
   for (std::size_t k = 0; k < pool.size(); ++k) pool[k].join();
   if (failed.load()) ho_error(msg.empty() ? "a worker thread failed" : msg);
@@ -349,13 +446,13 @@ void ho_waves(const Layout& L, bool rev, int nthreads, F body) {
 // Forward: the run of prefix po. Coordinate j = ho_rule(prefix); sets S = {j} ∪ sub
 // (sub ⊆ the other prefix coordinates), with and without the last coordinate.
 // acc has room for the run.
-template <class S>
+template <class S, bool H>
 void ho_fwd_run(const Layout& L, int po, const S* th, const S* w, int K, S* P, S* acc) {
   const int pd = L.pd;
   int c[HO_MAX_D];
   L.decode(po, c);
   int32_t st; int len;
-  L.run(po, st, len);
+  L.template runh<H>(po, st, len);
   S* out = P + st;
   const int j = ho_rule(c, pd, L.rule);
   if (j == pd) {                       // zero prefix: one-dimensional recursion
@@ -391,7 +488,7 @@ void ho_fwd_run(const Layout& L, int po, const S* th, const S* w, int K, S* P, S
     const int m = std::min(mn[sub], K);
     for (int k = 1; k <= m; ++k) {
       int32_t rs; int rlen;
-      L.run(po - k * ss[sub], rs, rlen);
+      L.template runh<H>(po - k * ss[sub], rs, rlen);
       const S* R = P + rs;
       const S a0 = th[mask0] * w[k], a1 = th[mask1] * w[k];
       for (int x = 0; x < len; ++x) acc[x] = acc[x] + a0 * R[x];
@@ -407,14 +504,14 @@ void ho_fwd_run(const Layout& L, int po, const S* th, const S* w, int K, S* P, S
 // and whose rule coordinate lies in S. P holds forward values and is overwritten
 // by the adjoints (children are final). acc = [d/d theta_mask (2^d) | d/d w_k
 // (k = 0..K)]; sign weights the seed (+1 numerator table, -1 denominator table).
-template <class S>
+template <class S, bool H>
 void ho_bwd_run(const Layout& L, int po, const S* th, const S* w, int K, S* P, S* bar, S* acc,
                 double sign) {
   const int pd = L.pd, nth = 1 << L.d;
   int c[HO_MAX_D];
   L.decode(po, c);
   int32_t st; int len;
-  L.run(po, st, len);
+  L.template runh<H>(po, st, len);
   S* Py = P + st;
   for (int x = 0; x < len; ++x) bar[x] = S(0.0);
   std::size_t wi = std::lower_bound(L.wcell.begin(), L.wcell.end(), st) - L.wcell.begin();
@@ -432,7 +529,7 @@ void ho_bwd_run(const Layout& L, int po, const S* th, const S* w, int K, S* P, S
     const int mask0 = sm, mask1 = sm | (1 << pd);
     for (int k = 1; k <= rm; ++k) {
       int32_t ys; int ylen;
-      L.run(po + k * ss, ys, ylen);
+      L.template runh<H>(po + k * ss, ys, ylen);
       if (ylen == 0) continue;           // child prefix not in the closure
       int xc[HO_MAX_D];
       for (int i = 0; i < pd; ++i) xc[i] = c[i] + (((sm >> i) & 1) ? k : 0);
@@ -471,7 +568,9 @@ template <class S>
 void ho_fill(const Layout& L, const S* th, const S* w, int K, S* P, int nthreads) {
   ho_waves(L, false, nthreads, [&](int ch) {
     std::vector<S> acc(L.maxlen);
-    for (int k = L.cpos[ch]; k < L.cpos[ch + 1]; ++k) ho_fwd_run<S>(L, L.poff(k), th, w, K, P, acc.data());
+    for (int k = L.cpos[ch]; k < L.cpos[ch + 1]; ++k)
+      if (L.hashed) ho_fwd_run<S, true>(L, L.poff(k), th, w, K, P, acc.data());
+      else ho_fwd_run<S, false>(L, L.poff(k), th, w, K, P, acc.data());
   });
 }
 
@@ -487,7 +586,8 @@ void ho_backward(const Layout& L, const S* th, const S* w, int K, S* P, double s
     std::vector<S> bar(L.maxlen);
     S* acc = &part[static_cast<std::size_t>(ch) * nacc];
     for (int k = L.cpos[ch + 1] - 1; k >= L.cpos[ch]; --k)   // children (larger offsets) first
-      ho_bwd_run<S>(L, L.poff(k), th, w, K, P, bar.data(), acc, sign);
+      if (L.hashed) ho_bwd_run<S, true>(L, L.poff(k), th, w, K, P, bar.data(), acc, sign);
+      else ho_bwd_run<S, false>(L, L.poff(k), th, w, K, P, bar.data(), acc, sign);
   });
   g.assign(nacc, S(0.0));
   for (int ch = 0; ch < L.nchunks(); ++ch)
@@ -617,7 +717,18 @@ void ho_rates_flow(int p, const S* z, std::vector<S>& c, bool logistic) {
 template <class S>
 void ho_borel(const S& eta, int K, bool gp, std::vector<S>& w) {
   w.assign(std::max(K, 1) + 1, S(0.0));
-  if (!gp || is_zero_value(eta)) { w[1] = S(1.0); return; }
+  if (!gp) { w[1] = S(1.0); return; }
+  if (is_zero_value(eta)) {
+    // the log form is singular at eta = 0: w_k = k^(k-1) / (k-1)! eta^(k-1) exp(-k eta) by products
+    // (values w_1 = 1, w_k = 0 otherwise; the derivatives in eta are exact)
+    S pw = S(1.0);
+    for (int k = 1; k <= K; ++k) {
+      w[k] = std::exp((k - 1) * std::log(static_cast<double>(k)) - std::lgamma(static_cast<double>(k))) *
+        (pw * exp(eta * (-static_cast<double>(k))));
+      pw = pw * eta;
+    }
+    return;
+  }
   for (int k = 1; k <= K; ++k) {
     const S t = eta * static_cast<double>(k);
     w[k] = exp(-t + static_cast<double>(k - 1) * log(t) - std::lgamma(static_cast<double>(k)));
@@ -641,10 +752,10 @@ struct HOProblem {
   std::vector<int> win, lag;           // nterms windows (p+1) and lag windows (p), row-major
   Layout L1, L0;                       // constant-rate closures (built at the first use)
   WinSet W1, W0;                       // covariate path: closure of every window (built at the first use)
-  int built, builtw;                   // weight index K of the structures built (0: not built)
+  int built, builtw;                   // weight index K of the structures built (-1: not built)
   std::vector<std::vector<double> > dbuf;   // value buffers reused between double evaluations
 
-  HOProblem(const std::vector<int>& data, int p_) : p(p_), built(0), builtw(0) {
+  HOProblem(const std::vector<int>& data, int p_) : p(p_), built(-1), builtw(-1) {
     const int T = static_cast<int>(data.size());
     nterms = T - p;
     K = 0;
@@ -663,12 +774,14 @@ struct HOProblem {
   }
   void ensure_shared(int Ke) {
     if (built == Ke) return;
-    L1.build(p + 1, win.data(), nterms, Ke);
-    L0.build(p, lag.data(), nterms, Ke);
+    built = -1;
+    L1.build(p + 1, win.data(), nterms, Ke, p);
+    L0.build(p, lag.data(), nterms, Ke, p, false, L1.bytes() + 8.0 * L1.ncells);
     built = Ke;
   }
   void ensure_windows(int Ke) {
     if (builtw == Ke) return;
+    builtw = -1;
     W1.build(p + 1, win.data(), nterms, Ke);
     W0.build(p, lag.data(), nterms, Ke);
     builtw = Ke;
@@ -743,7 +856,7 @@ S ho_negloglik(HOProblem& pr, const HOSpec& sp, const std::vector<S>& q, std::ve
   const int o_eta = o;
   if (sp.gp) { eta = sp.mode == 1 ? 1.0 / (1.0 + exp(-q[o])) : q[o]; ++o; }
   const int o_beta = o;
-  const int Ke = sp.gp ? pr.K : 1;
+  const int Ke = sp.gp ? std::max(pr.K, 1) : 1;   // weight range (>= 1: an all-zero series has K = 0)
   std::vector<S> w(Ke + 1, S(0.0)), dw(Ke + 1, S(0.0));
   {
     typedef coco_ad::Dual<S, 1> D;
@@ -846,9 +959,13 @@ S ho_negloglik(HOProblem& pr, const HOSpec& sp, const std::vector<S>& q, std::ve
 }
 
 // ------------------------------------------------------------- simulation
-// Dense box tables of the window (h, 0..rmax) with rates th (by mask) and of
-// the lags h with the margin rates; g(r | h) = P~^R(h, r) / P~_p(h) is the law
-// of the carried-over part R (th without the singleton {p+1}), r <= sum(h).
+// Law of the carried-over part R given the history h = (x_{t-p}, ..., x_{t-1}):
+// g(r | h) = P~^R(h, r) / P~_p(h), r <= sum(h), with the rates th (by mask) of
+// the window without the singleton {p+1} (th[top] = 0) and the margin rates
+// for the lags. Both table layouts below give the same values (same rule and
+// weight range; a cell does not depend on the extent of the table).
+
+// Dense box tables of all windows (h', 0..rmax), h' < h + 1 coordinatewise.
 struct BoxPair {
   Layout l1, l0;
   std::vector<double> p1, p0;
@@ -871,6 +988,45 @@ void ho_box_fill(BoxPair& B, int p, const double* th, const double* w, int Ke, c
   ho_fill<double>(B.l0, m.data(), w, Ke, B.p0.data(), 1);
 }
 
+// Tables of the single window (h, rmax) on its closure: run = P~(h, 0..rmax) of
+// the window table (rates th), returns P~_p(h) of the lag table (margin rates).
+// Runs inside the filled box B (same rates), if given, are copied from it.
+double ho_cond(int p, const double* th, const double* w, int Ke, const int* h, int rmax, std::vector<double>& run,
+               const BoxPair* B = 0) {
+  const int top = 1 << p;
+  std::vector<int> win(h, h + p);
+  win.push_back(rmax);
+  Layout l1, l0;
+  l1.build(p + 1, win.data(), 1, Ke, p, true);
+  l0.build(p, h, 1, Ke, p, true, l1.bytes() + 8.0 * l1.ncells);
+  std::vector<double> m(top, 0.0), p1(l1.ncells), p0(l0.ncells);
+  for (int T = 1; T < top; ++T) m[T] = th[T] + th[T | top];
+  // the runs in level order (as ho_fill, one thread)
+  auto fill = [&](const Layout& L, const double* rates, double* P, const Layout* bl, const double* bp) {
+    std::vector<double> acc(L.maxlen);
+    int c[HO_MAX_D];
+    for (std::size_t k = 0; k < L.pref.size(); ++k) {
+      const int po = L.pref[k];
+      int32_t st; int len;
+      L.run(po, st, len);
+      if (bl) {
+        L.decode(po, c);
+        bool in = len <= bl->rl;
+        long long bo = 0;
+        for (int j = 0; j < L.pd && in; ++j) { in = c[j] < bl->ext[j]; bo += static_cast<long long>(c[j]) * bl->pstr[j]; }
+        if (in) { std::copy(bp + bo * bl->rl, bp + bo * bl->rl + len, P + st); continue; }
+      }
+      if (L.hashed) ho_fwd_run<double, true>(L, po, rates, w, Ke, P, acc.data());
+      else ho_fwd_run<double, false>(L, po, rates, w, Ke, P, acc.data());
+    }
+  };
+  fill(l1, th, p1.data(), B ? &B->l1 : 0, B ? B->p1.data() : 0);
+  fill(l0, m.data(), p0.data(), B ? &B->l0 : 0, B ? B->p0.data() : 0);
+  const double* row = &p1[l1.wcell[0] - rmax];
+  run.assign(row, row + rmax + 1);
+  return p0[l0.wcell[0]];
+}
+
 // smallest x with P(GP(theta, eta) > x) <= tail
 int ho_gp_quantile(double theta, double eta, bool gp, double tail) {
   if (!(theta > 0)) return 0;
@@ -885,20 +1041,28 @@ int ho_gp_quantile(double theta, double eta, bool gp, double tail) {
   return MAX_COUNT;
 }
 
-// r with sum_{r' < r} g <= unif < sum_{r' <= r} g (same stopping rule as before);
-// -1 if the table up to rmax does not reach unif.
-inline int ho_draw_r(const double* g, int rmax, double unif) {
+// Inverse transform with one uniform per draw: the r <= rm with
+// sum_{r' < r} run/den <= unif < sum_{r' <= r} run/den; -1 if not reached.
+inline int ho_draw_r(const double* run, double den, int rm, double unif) {
   double nain = 0.0;
-  for (int r = 0; r <= rmax; ++r) { nain += g[r]; if (nain > unif) return r; }
+  for (int r = 0; r <= rm; ++r) { nain += run[r] / den; if (nain > unif) return r; }
   return -1;
 }
+
+const double HO_SIM_BOX = 2.56e8;    // bytes of the dense box of simHO; larger: tables per history
+const double HO_SIM_CACHE = 2.56e8;  // bytes of the per-history cache of simHO
 
 } // namespace
 
 
-// Constant innovation rate: one shared box table of the window
-// (history, carried-over part) for the parameter value, grown (and refilled)
-// when a history value or the draw leaves it; every step is a run lookup.
+// Constant innovation rate. A dense box table of the windows (history,
+// carried-over part) for the parameter value, at most HO_SIM_BOX bytes: grown
+// (and refilled) when a history value or the draw leaves it, while it fits;
+// a step inside the box is a run lookup. Histories outside the box use the
+// tables of their window on its closure, cached per history (up to
+// HO_SIM_CACHE bytes). R is drawn from 0..rmax (rmax from the tail of its
+// marginal), rmax grows until the draw is inside; both tables give the same
+// values, hence the same path.
 // [[Rcpp::export]]
 std::vector<int> simHO(int p, bool gp, double lambda, NumericVector alpha, double eta, int T, int N,
                        std::vector<int> data, const std::vector<double>& uniform,
@@ -916,41 +1080,71 @@ std::vector<int> simHO(int p, bool gp, double lambda, NumericVector alpha, doubl
   th = theta;
   th[top] = 0.0;                      // carried-over part: no singleton {p+1}
   ho_borel<double>(eta, MAX_COUNT, gp, w);
+  // box extents: histories < eh coordinatewise, carried-over part < er
+  auto box_ok = [p](int e_h, int e_r) { return 8.0 * std::pow(static_cast<double>(e_h), p) * (e_r + 1.0) <= HO_SIM_BOX; };
   int eh = ho_gp_quantile(mu, eta, gp, 1e-4) + 1, er = ho_gp_quantile(mu - lambda, eta, gp, 1e-4) + 1;
   er = std::min(er, MAX_COUNT + 1);
   for (int j = 0; j < p; ++j) eh = std::max(eh, data[N - p + j] + 1);   // initial values (if given)
+  while (eh > 1 && !box_ok(eh, er)) --eh;
   BoxPair B;
   bool filled = false;
   int fh = 0, fr = 0;
+  struct Cond { std::vector<double> run; double den; };
+  std::unordered_map<uint32_t, Cond> cache;
+  double cache_bytes = 0.0;
+  Cond tmp;
   std::vector<int> h(p);
   for (int t = N + 1; t <= T; ++t) {
-    int hsum = 0;
+    int hsum = 0, hmax = 0;
+    uint32_t key = 0;
     for (int j = 0; j < p; ++j) {
       h[j] = data[t - p - 1 + j];
       if (h[j] < 0) stop("coconots: negative or missing counts in the simulation history");
       if (h[j] > MAX_COUNT) count_limit_error(h[j]);
       hsum += h[j];
-      if (h[j] + 1 > eh) eh = std::min(MAX_COUNT + 1, std::max(h[j] + 1, eh + eh / 4 + 1));
+      hmax = std::max(hmax, h[j]);
+      key = (key << 8) | static_cast<uint32_t>(h[j]);
     }
+    if (hmax + 1 > eh) {
+      int ne = std::min(MAX_COUNT + 1, std::max(hmax + 1, eh + eh / 4 + 1));
+      if (!box_ok(ne, er)) ne = hmax + 1;
+      if (box_ok(ne, er)) eh = ne;
+    }
+    const double u = uniform[t - 1];
     int r = -1;
     for (;;) {
-      if (!filled || eh != fh || er != fr) {
-        // box (eh^p x er) of the shared table
-        std::vector<int> hh(p, eh - 1);
-        ho_box_fill(B, p, th.data(), w.data(), Ke, hh.data(), er - 1);
-        fh = eh; fr = er; filled = true;
-      }
-      long long po = 0, po0 = 0;
-      for (int j = 0; j < p; ++j) po += static_cast<long long>(h[j]) * B.l1.pstr[j];
-      for (int j = 0; j < p - 1; ++j) po0 += static_cast<long long>(h[j]) * B.l0.pstr[j];
-      const double den = B.p0[po0 * B.l0.rl + h[p - 1]];
       const int rm = std::min(er - 1, hsum);
-      const double* row = &B.p1[po * B.l1.rl];
-      double nain = 0.0;
-      for (int rr = 0; rr <= rm; ++rr) { nain += row[rr] / den; if (nain > uniform[t - 1]) { r = rr; break; } }
+      int got = rm;
+      if (hmax < eh) {
+        if (!filled || eh != fh || er != fr) {
+          std::vector<int> hh(p, eh - 1);
+          ho_box_fill(B, p, th.data(), w.data(), Ke, hh.data(), er - 1);
+          fh = eh; fr = er; filled = true;
+        }
+        long long po = 0, po0 = 0;
+        for (int j = 0; j < p; ++j) po += static_cast<long long>(h[j]) * B.l1.pstr[j];
+        for (int j = 0; j < p - 1; ++j) po0 += static_cast<long long>(h[j]) * B.l0.pstr[j];
+        r = ho_draw_r(&B.p1[po * B.l1.rl], B.p0[po0 * B.l0.rl + h[p - 1]], rm, u);
+      } else {
+        std::unordered_map<uint32_t, Cond>::iterator it = cache.find(key);
+        const Cond* e = &tmp;
+        if (it != cache.end() && static_cast<int>(it->second.run.size()) > rm) e = &it->second;
+        else {
+          if (it != cache.end()) { cache_bytes -= 8.0 * it->second.run.size() + 64.0; cache.erase(it); }
+          tmp.den = ho_cond(p, th.data(), w.data(), Ke, h.data(), rm, tmp.run, filled ? &B : 0);
+          if (cache_bytes < HO_SIM_CACHE) {
+            cache_bytes += 8.0 * tmp.run.size() + 64.0;
+            e = &(cache[key] = tmp);
+          }
+        }
+        got = static_cast<int>(e->run.size()) - 1;
+        r = ho_draw_r(e->run.data(), e->den, got, u);
+      }
       if (r >= 0) break;
-      if (er - 1 >= hsum) { r = hsum; break; }
+      if (got >= hsum) { r = hsum; break; }
+      if (er > MAX_COUNT) count_limit_error(er);   // R would exceed the largest supported count
       er = std::min(MAX_COUNT + 1, er + er / 2 + 1);
+      while (eh > 1 && !box_ok(eh, er)) --eh;       // the box keeps within HO_SIM_BOX
     }
     data[t - 1] = r + innovations[t - 1];
     checkUserInterrupt();
@@ -961,8 +1155,8 @@ std::vector<int> simHO(int p, bool gp, double lambda, NumericVector alpha, doubl
 
 // With covariates: lambda_t = link(x_t' beta); time t uses xreg row t - N - 1,
 // uniform t - N - 1 and innovation t - N - 1, as simGP2cov. The rates change
-// with t, so a small dense box table of (history, 0..rmax) is filled per step
-// (rmax grows until the draw is inside).
+// with t, so the tables of the window (history, 0..rmax) are filled per step on
+// its closure (rmax grows until the draw is inside).
 // [[Rcpp::export]]
 std::vector<int> simHOcov(int p, bool gp, NumericVector alpha, double eta, NumericVector beta,
                           int T, int N, std::vector<int> data, NumericMatrix xreg,
@@ -976,9 +1170,8 @@ std::vector<int> simHOcov(int p, bool gp, NumericVector alpha, double eta, Numer
   ho_rates_alpha<double>(p, a.data(), c);
   ho_check_rates(p, a, c);
   const int nth = 1 << (p + 1), top = 1 << p, Ke = gp ? MAX_COUNT : 1;
-  std::vector<double> th(nth, 0.0), w;
+  std::vector<double> th(nth, 0.0), w, run;
   ho_borel<double>(eta, MAX_COUNT, gp, w);
-  BoxPair B;
   for (int t = N + 1; t <= T; ++t) {
     const double lam = applyLink(rowInnerProduct(xreg, t - N - 1, beta), link);
     check_sim_lambda(lam);
@@ -994,11 +1187,8 @@ std::vector<int> simHOcov(int p, bool gp, NumericVector alpha, double eta, Numer
     }
     int rmax = std::min(hsum, ho_gp_quantile(mu - lam, eta, gp, 1e-3)), r;
     for (;;) {
-      ho_box_fill(B, p, th.data(), w.data(), Ke, h, rmax);
-      const double den = B.p0[B.l0.ncells - 1];
-      std::vector<double> g(rmax + 1);
-      for (int rr = 0; rr <= rmax; ++rr) g[rr] = B.p1[B.l1.ncells - B.l1.rl + rr] / den;
-      r = ho_draw_r(g.data(), rmax, uniform[t - N - 1]);
+      const double den = ho_cond(p, th.data(), w.data(), Ke, h, rmax, run);
+      r = ho_draw_r(run.data(), den, rmax, uniform[t - N - 1]);
       if (r >= 0) break;
       if (rmax >= hsum) { r = hsum; break; }
       rmax = std::min(hsum, 2 * rmax + 2);
@@ -1043,13 +1233,11 @@ std::vector<double> ho_density(int p, std::vector<double> theta, double eta, boo
   int K = xmax;
   for (int j = 0; j < p; ++j) K = std::max(K, hist[j]);
   const int Ke = gp ? K : 1;
-  std::vector<double> w;
+  std::vector<double> w, run;
   ho_borel<double>(eta, Ke, gp, w);
-  BoxPair B;
-  ho_box_fill(B, p, theta.data(), w.data(), Ke, hist.data(), xmax);
+  const double den = ho_cond(p, theta.data(), w.data(), Ke, hist.data(), xmax, run), pre = std::exp(-theta[1 << p]);
   std::vector<double> out(xmax + 1);
-  const double den = B.p0[B.l0.ncells - 1], pre = std::exp(-theta[1 << p]);
-  for (int x = 0; x <= xmax; ++x) out[x] = pre * B.p1[B.l1.ncells - B.l1.rl + x] / den;
+  for (int x = 0; x <= xmax; ++x) out[x] = pre * run[x] / den;
   return out;
 }
 

@@ -4,7 +4,7 @@
 #' and parameter values. 
 #' @param type character, either "Poisson" or "GP" indicating the type of the innovation distribution
 #' @param order integer, 1, 2, 3 or 4 indicating the order of the model. Orders 3 and 4 are the general
-#'  model with one coefficient per nonempty lag set (see \code{\link{cocoReg}}) and are only available on the RCPP backend. Without covariates and without \code{init} the first \code{order} values are drawn from the exact stationary law of the window, so no burn-in is used.
+#'  model with one coefficient per nonempty lag set (see \code{\link{cocoReg}}) and are only available on the RCPP backend. Without covariates and without \code{init} the first \code{order} values are drawn from the exact stationary law of the window, so no burn-in is used. With \code{init}, which must contain at least \code{order} values, the last \code{order} values of \code{init} start the series. With covariates and without \code{init}, no burn-in is used and a warning is issued, as for orders 1 and 2. The alpha parameters must be nonnegative with sum below one and must imply nonnegative component rates; \code{eta} must lie in [0, 1) and \code{lambda} must be positive.
 #' @param par numeric vector, the parameters of the model, the number of elements
 #'  in the vector depends on the type and order specified. For orders 3 and 4: \code{lambda}, the coefficients
 #'  \code{alpha_1, alpha_2, alpha_3, alpha_12, alpha_13, alpha_23, alpha_123, ...} (7 for order 3, 15 for order 4; ordered by the size of
@@ -15,7 +15,7 @@
 #' @param init numeric vector, initial data to use (default: NULL). See details
 #' for more information on the usage.
 #' @param julia If TRUE, the \proglang{julia} implementation is used. In this case, init is ignored but it might be faster (default: FALSE).
-#' @param link_function Specifies the link function for the conditional mean of the innovation (\eqn{\lambda}). The default is `log`, but other available options include `identity` and `relu`. This parameter is applicable only when covariates are used. Note that using the `identity` link function may result in \eqn{\lambda} becoming negative. To prevent this, ensure all covariates are positive and restrict the parameter \eqn{\beta} to positive values.
+#' @param link_function Specifies the link function for the conditional mean of the innovation (\eqn{\lambda}). The default is `log`, but other available options include `identity`, `relu`, and `softplus`. This parameter is applicable only when covariates are used. Note that using the `identity` link function may result in \eqn{\lambda} becoming negative. To prevent this, ensure all covariates are positive and restrict the parameter \eqn{\beta} to positive values.
 #' @param julia_seed Seed for the \proglang{julia} implementation. Only used if \proglang{julia} equals TRUE.
 #' @return a vector of the simulated time series 
 #' @details The function checks for valid input of the type, order, parameters, and initial data

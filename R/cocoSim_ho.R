@@ -17,13 +17,25 @@ coco_ho_stationary_start <- function(lambda, alpha, eta, p, gp) {
   theta <- lambda * ho_rates(alpha, p, TRUE)          # by mask, index mask + 1
   tt <- seq_len(top - 1L)
   m <- theta[tt + 1L] + theta[tt + top + 1L]
-  W <- if (gp) rgenpois(n = length(m), m, eta) else stats::rpois(n = length(m), m)
+  W <- numeric(length(m))                              # W_T = 0 for m_T = 0 (no draw)
+  pos <- m > 0
+  W[pos] <- if (gp) rgenpois(n = sum(pos), m[pos], eta) else stats::rpois(n = sum(pos), m[pos])
   vapply(seq_len(p), function(j) sum(W[bitwAnd(tt, bitwShiftL(1L, j - 1L)) > 0]), numeric(1))
 }
 #' @importFrom stats rpois runif
 cocoSim_ho <- function(type, order, par, length, xreg = NULL, init = NULL,
                        link_function = "log") {
   p <- as.integer(order)
+  if (!(identical(type, "Poisson") || identical(type, "GP"))) {
+    stop("Option 'type' must be either Poisson or GP")
+  }
+  if (!is.numeric(length) || base::length(length) != 1 || is.na(length) ||
+      length != round(length) || length < 1) {
+    stop("The value of 'length' must be a positive integer value")
+  }
+  if (!is.null(init) && base::length(init) < p) {
+    stop(sprintf("Option 'init' must contain at least %d values (the order of the model)", p))
+  }
   gp <- identical(type, "GP")
   nU <- 2^p - 1
   cov <- !is.null(xreg)
@@ -45,13 +57,14 @@ cocoSim_ho <- function(type, order, par, length, xreg = NULL, init = NULL,
                        "(they are outside the admissible region)"), p))
   }
 
-  size <- length + (if (is.null(init)) 0L else p)
+  # simulated positions: the p start values (or the last p values of init), then the rest
+  size <- max(length + (if (is.null(init)) 0L else p), p)
+  start <- if (!is.null(init)) init[(base::length(init) - p + 1):base::length(init)]
 
   if (!cov) {
     lambda <- par[1]
     if (lambda <= 0) stop("lambda must be a positive reel number")
-    data <- coco_ho_stationary_start(lambda, alpha, eta, p, gp)
-    if (!is.null(init)) data <- init[(base::length(init) - p + 1):base::length(init)]
+    data <- if (is.null(start)) coco_ho_stationary_start(lambda, alpha, eta, p, gp) else start
     data <- c(data, rep(NaN, size - p))
     innovations <- if (gp) rgenpois(n = size, lambda, eta) else stats::rpois(n = size, lambda)
     uniform <- stats::runif(n = size, 0, 1)
@@ -63,9 +76,11 @@ cocoSim_ho <- function(type, order, par, length, xreg = NULL, init = NULL,
   xreg <- as.matrix(xreg)
   beta <- par[-seq_len(nU + gp)]
   lambdas <- simCovLambdas(xreg, beta, link_function, size, init, p)
-  lam0 <- applyLinkFunctionVec(xreg[seq_len(p), , drop = FALSE] %*% beta, link_function)
-  data <- if (gp) rgenpois(n = p, lam0, eta) else stats::rpois(n = p, lam0)
-  if (!is.null(init)) data <- init[(base::length(init) - p + 1):base::length(init)]
+  data <- start
+  if (is.null(data)) {
+    lam0 <- applyLinkFunctionVec(xreg[seq_len(p), , drop = FALSE] %*% beta, link_function)
+    data <- if (gp) rgenpois(n = p, lam0, eta) else stats::rpois(n = p, lam0)
+  }
   data <- c(data, rep(NaN, size - p))
   innovations <- if (gp) rgenpois(n = base::length(lambdas), lambdas, eta) else
     stats::rpois(n = base::length(lambdas), lambdas)
@@ -75,7 +90,7 @@ cocoSim_ho <- function(type, order, par, length, xreg = NULL, init = NULL,
                    uniform, innovations[rows], link_function)
   if (is.null(init)) {
     warning("No burn-in period is specified using the init argument. Hence, the resulting simulated time series might not be stationary. You can add a custom burn-in period by passing it to the init argument. This could be, for example, done by simulating a burn-in period with appropriate covariates using cocoSim and passing the resulting time series to the init argument of a new cocoSim run.")
-    return(data)
+    return(data[seq_len(length)])
   }
   data[(p + 1):base::length(data)]
 }

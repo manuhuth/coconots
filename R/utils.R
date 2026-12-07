@@ -575,14 +575,8 @@ coco_check_order_supported <- function(coco, fun) {
   invisible(NULL)
 }
 
-#' Highest order available to users (orders 3 and 4: the general window model
-#' of src/higher_order.cpp).
-#' @noRd
-coco_max_order <- 4L
-
 #' @noRd
 coco_check_order <- function(order) {
   if (!(order %in% 1:4)) stop("Option 'order' must be 1, 2, 3 or 4")
-  if (order > coco_max_order) stop(sprintf("Order %d is not yet available. Option 'order' must be 1, 2, 3 or 4.", order))
   invisible(NULL)
 }
