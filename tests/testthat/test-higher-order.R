@@ -325,6 +325,7 @@ test_that("fits at a singular corner of the box coordinates are finished in the 
     expect_false(any(grepl("optimality check", w)))
     expect_equal(fit$likelihood, r$loglik_new, tolerance = 1e-4 / 2700)
     expect_true(all(fit$par >= 0))
+    expect_silent(cocoSim("Poisson", 3, fit$par, 50))   # every fitted vector is admissible
     # face-restricted standard errors: coefficients fixed by the face are NA, the
     # others finite and below those of the full Hessian; the covariance is PSD
     expect_true(any(grepl("restricted to the active boundary face", w)))
@@ -340,6 +341,31 @@ test_that("fits at a singular corner of the box coordinates are finished in the 
   }
 })
 
+test_that("the active-set Newton method does not cycle at a degenerate vertex", {
+  # quadratic model (value, gradient, exact Hessian) of the PAR4 likelihood at the
+  # L-BFGS-B point of a benchmark series (T = 1000): 12 constraints active up to the
+  # box margins, of rank 10. Releasing all negative multipliers at once gave a step
+  # blocked at length zero by the first released constraint, which was released again
+  # (40 iterations without progress, failed optimality check, 0.03 below the maximum)
+  q <- readRDS(test_path("fixtures", "ho_newton_degenerate.rds"))
+  con <- coco_ho_constraints(4L, FALSE, FALSE)
+  fq <- function(x) sum(q$g * (x - q$x0)) + 0.5 * sum((x - q$x0) * (q$H %*% (x - q$x0)))
+  nt <- coco_ho_newton(function(x) list(value = fq(x), gradient = q$g + drop(q$H %*% (x - q$x0)),
+                                        hessian = q$H), fq, q$x0, con$A, con$b)
+  expect_equal(nt$status, "ok")
+  expect_lt(fq(nt$par), -0.03)
+  sl <- drop(con$A %*% nt$par + con$b)
+  expect_gt(min(sl), -1e-12)
+  # KKT, checked independently: gradient = A_act' lambda with lambda >= 0 (strictly
+  # convex QP, so this is its unique minimiser)
+  act <- which(sl < 1e-9)
+  gr <- q$g + drop(q$H %*% (nt$par - q$x0))
+  qa <- qr(t(con$A[act, , drop = FALSE]))
+  lam <- qr.coef(qa, gr)
+  expect_gt(min(lam, na.rm = TRUE), -1e-6)
+  expect_lt(max(abs(qr.resid(qa, gr))), 1e-6)
+})
+
 test_that("counts and memory limits stop with clear errors on the main thread", {
   expect_error(ho_new(c(1L, 200L, 3L, 4L, 5L), 3L), "counts above 170")
   expect_error(ho_new(c(1L, -1L, 3L, 4L, 5L), 3L), "negative")
@@ -347,7 +373,7 @@ test_that("counts and memory limits stop with clear errors on the main thread", 
   set.seed(1)
   pr <- ho_new(sample(0:100, 100, TRUE), 4L)
   expect_error(ho_eval(pr, c(1, rep(0.05, 15)), TRUE, FALSE), "above the cap|memory cap")
-  pr <- ho_new(sample(0:170, 60, TRUE), 3L)
+  pr <- ho_new(sample(0:170, 70, TRUE), 3L)
   expect_error(ho_eval(pr, c(1, rep(0.05, 7), 0.2), TRUE, TRUE), "above the cap|memory cap")
   # covariates, the closure of one window: refused (not allocated) when it does not fit
   pr <- ho_new(sample(0:170, 12, TRUE), 4L)

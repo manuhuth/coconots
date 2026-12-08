@@ -40,6 +40,26 @@ test_that("an order-4 fit works with one count of 150 in a low-count series", {
   expect_true(is.finite(fit$likelihood))
 })
 
+test_that("results are identical for any thread count (wavefront, Hessian columns, covariates)", {
+  skip_on_cran()   # up to 8 threads
+  a <- c(0.12, 0.12, 0.12, 0.03, 0.03, 0.03, 0.015)
+  set.seed(6)
+  y3 <- cocoSim("GP", 3, c(15 * (1 - sum(a)) * 0.9, a, 0.1), 300)   # levels shared by the threads
+  set.seed(7)
+  y4 <- rpois(200, 6)
+  y4[100] <- 120L                                                   # order 4, hashed prefix index
+  cases <- list(list(y3, 3L, c(15 * (1 - sum(a)) * 0.9, a, 0.1), TRUE, NULL),
+                list(y4, 4L, c(2, rep(0.03, 15)), FALSE, NULL),
+                list(y3[1:120], 3L, c(a, 0.1, 1.5), TRUE, cbind(1 + sin(1:120) / 4)))
+  for (cs in cases) {
+    pr <- ho_new(as.integer(cs[[1]]), cs[[2]])
+    e <- lapply(c(1L, 2L, 3L, 8L), function(k)
+      ho_eval(pr, cs[[3]], TRUE, cs[[4]], xreg = cs[[5]], grad = "hessian", cores = k))
+    expect_true(all(is.finite(e[[1]]$hessian)))
+    for (k in 2:4) expect_identical(e[[k]], e[[1]])
+  }
+})
+
 test_that("summary of order-3 fits prints, with and without covariates", {
   set.seed(2)
   y <- cocoSim("Poisson", 3, c(1, 0.2, 0.1, 0.05, 0.02, 0.02, 0.02, 0.01), 80)

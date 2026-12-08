@@ -31,6 +31,8 @@
 # include <cstdint>
 # include <cstring>
 # include <unordered_map>
+# include <chrono>
+# include <condition_variable>
 
 // [[Rcpp::depends(Rcpp)]]
 
@@ -38,10 +40,22 @@ namespace {
 
 const double HO_MEM_CAP = 2e9;     // bytes allowed for everything one evaluation allocates
 const int HO_MAX_D = 5;            // window length p + 1 <= 5
-const int HO_CHUNK_CELLS = 1024;   // cells per work item of a wavefront level
+const double HO_CHUNK_WORK = 2e4;  // inner-loop terms per work item of a wavefront level (see ho_run_work)
+const double HO_LEVEL_CHUNKS = 128; // chunks per level at most (about)
+const double HO_THREAD_WORK = 2e6; // terms of a pass per thread at least (smaller passes use fewer threads)
+const double HO_HESS_MEM = 2.56e8;  // bytes of the tables of the Hessian columns evaluated at the same time
+const long HO_SPIN_NS = 50000;      // barrier: spin this long (ns), then sleep
 const int HO_DENSE_INDEX = 1 << 24; // prefix offset spaces up to this size get a dense index (else hashed)
 
 inline int ho_ctz(unsigned x) { return __builtin_ctz(x); }
+
+inline void ho_cpu_relax() {   // spin-wait hint (lets an SMT sibling run)
+#if defined(__x86_64__) || defined(__i386__)
+  __builtin_ia32_pause();
+#elif defined(__aarch64__)
+  __asm__ __volatile__("yield");
+#endif
+}
 
 [[noreturn]] inline void ho_error(const std::string& msg) { throw std::runtime_error("coconots: " + msg); }
 
@@ -70,6 +84,21 @@ inline int ho_rule(const int* c, int pd, int rule) {
 // Poisson (K = 1): largest; GP: smallest positive for the single windows of the
 // covariate path (shortest weight sums), first nonzero for the shared table.
 inline int ho_rule_for(int K, bool single) { return K == 1 ? 1 : (single ? 2 : 0); }
+
+// Inner-loop terms of the forward recursion (ho_fwd_run) at the run of length
+// len of prefix c: the work estimate by which the levels are cut into work items.
+inline double ho_run_work(const int* c, int pd, int rule, int K, int len) {
+  const int j = ho_rule(c, pd, rule);
+  if (j == pd) return static_cast<double>(len) * std::min(len, K);
+  double t = 1.0;
+  for (int sub = 0; sub < (1 << (pd - 1)); ++sub) {
+    int mn = c[j];
+    for (int i = 0, b = 0; i < pd; ++i)
+      if (i != j) { if ((sub >> b) & 1) mn = std::min(mn, c[i]); ++b; }
+    t += 2.0 * std::min(mn, K);
+  }
+  return len * t;
+}
 
 // Prefix index of a closure whose offset space is too large for a dense array:
 // open addressing (linear probing, load <= 1/2) from the prefix offset to its
@@ -175,10 +204,12 @@ struct Layout {
   int rule = 0;                       // rule of ho_rule
   int ext[HO_MAX_D] = {0}, pstr[HO_MAX_D] = {0};
   int32_t ncells = 0;
+  double work = 0;                    // terms of one pass (ho_run_work; general layouts)
   std::vector<int32_t> pstart, pref;  // general: run start per prefix offset; needed prefixes by level
   std::vector<uint8_t> plen;          // general: run length (0 = prefix not needed)
   HoIndex hx;
   std::vector<int> cpos, clev;        // chunk c = prefix positions cpos[c]..cpos[c+1]-1; level l = chunks clev[l]..
+                                      // (a chunk is a work item: about HO_CHUNK_WORK terms, whatever the thread count)
   std::vector<int32_t> wcell, wcnt;   // distinct windows (cell, multiplicity), ascending
 
   int poff(int pos) const { return dense ? pos : pref[pos]; }
@@ -311,16 +342,27 @@ struct Layout {
       pstart.assign(npref, -1);
       for (std::size_t k = 0; k < pref.size(); ++k) { pstart[pref[k]] = at; at += plen[pref[k]]; }
     }
-    // chunks of about HO_CHUNK_CELLS cells inside every level
+    // chunks of about HO_CHUNK_WORK terms inside every level, at most about
+    // HO_LEVEL_CHUNKS per level (the gradient keeps one accumulator per chunk)
+    std::vector<double> wk(pref.size());
+    int c[HO_MAX_D];
+    work = 0;
+    for (std::size_t k = 0; k < pref.size(); ++k) {
+      int32_t st; int len;
+      run(pref[k], st, len);
+      decode(pref[k], c);
+      wk[k] = ho_run_work(c, pd, rule, K, len);
+      work += wk[k];
+    }
     cpos.assign(1, 0); clev.assign(1, 0);
     std::size_t k = 0;
     for (std::size_t l = 0; l < lv.size(); ++l) {
-      int cum = 0;
+      double cw = 0, cum = 0;
+      for (std::size_t i = 0; i < lv[l].size(); ++i) cw += wk[k + i];
+      cw = std::max(HO_CHUNK_WORK, cw / HO_LEVEL_CHUNKS);
       for (std::size_t i = 0; i < lv[l].size(); ++i, ++k) {
-        int32_t st; int len;
-        run(pref[k], st, len);
-        cum += len;
-        if (cum >= HO_CHUNK_CELLS || i + 1 == lv[l].size()) { cpos.push_back(static_cast<int>(k) + 1); cum = 0; }
+        cum += wk[k];
+        if (cum >= cw || i + 1 == lv[l].size()) { cpos.push_back(static_cast<int>(k) + 1); cum = 0; }
       }
       clev.push_back(static_cast<int>(cpos.size()) - 1);
     }
@@ -392,42 +434,70 @@ struct WinSet {
 
 // ------------------------------------------------------- wavefront driver
 // body(chunk) for all chunks of level 0, then level 1, ... (reverse: from the
-// top level down); the chunks of one level are independent. Dense layouts and
-// nthreads = 1 run in order. The threads live for the whole pass and meet at
-// a spinning barrier after every level; errors are re-raised on the caller.
+// top level down); the chunks of one level are independent. A level with
+// several chunks is shared by the threads; a run of levels with at most one
+// chunk each is one item for one thread (no barrier inside). Threads: at most
+// the largest number of chunks of a level and one per HO_THREAD_WORK terms of
+// the pass, so small problems run on the calling thread. Dense layouts run in order.
+// The threads live for the whole pass and meet at a barrier after every step
+// (spinning about HO_SPIN_NS, then sleeping, so that waiting threads do not take
+// the processors of working ones when there are more threads than free
+// processors); errors are re-raised on the caller.
 template <class F>
 void ho_waves(const Layout& L, bool rev, int cores, F body) {
   const int nlev = static_cast<int>(L.clev.size()) - 1;
-  int maxch = 1;   // more threads than chunks in the widest level would only spin
-  for (int s = 0; s < nlev; ++s) maxch = std::max(maxch, L.clev[s + 1] - L.clev[s]);
-  const int nthreads = L.dense ? 1 : resolve_threads(maxch, cores);
+  auto lev = [&](int s) { return rev ? nlev - 1 - s : s; };
+  auto nch = [&](int s) { return L.clev[lev(s) + 1] - L.clev[lev(s)]; };
+  int maxch = 1;
+  for (int s = 0; s < nlev; ++s) maxch = std::max(maxch, nch(s));
+  const int nthreads = L.dense ? 1 : resolve_threads(static_cast<int>(std::min<double>(maxch, L.work / HO_THREAD_WORK)), cores);
   if (nthreads <= 1) {
-    for (int s = 0; s < nlev; ++s) {
-      const int lv = rev ? nlev - 1 - s : s;
-      for (int ch = L.clev[lv]; ch < L.clev[lv + 1]; ++ch) body(ch);
-    }
+    for (int s = 0; s < nlev; ++s)
+      for (int ch = L.clev[lev(s)]; ch < L.clev[lev(s) + 1]; ++ch) body(ch);
     return;
   }
-  std::vector<std::atomic<int> > nxt(nlev);
-  for (int s = 0; s < nlev; ++s) nxt[s].store(0);
+  std::vector<int> stp;   // step k: levels (in pass order) stp[k]..stp[k+1]-1
+  for (int s = 0; s < nlev; ++s) if (s == 0 || nch(s) > 1 || nch(s - 1) > 1) stp.push_back(s);
+  stp.push_back(nlev);
+  const int nst = static_cast<int>(stp.size()) - 1;
+  std::vector<std::atomic<int> > nxt(nst);
+  for (int k = 0; k < nst; ++k) nxt[k].store(0);
   std::atomic<int> arrived(0), nt(nthreads);   // nt: threads taking part (fewer if one cannot be started)
   std::atomic<bool> failed(false);
-  std::mutex mtx;
+  std::mutex mtx, bm;
+  std::condition_variable bcv;
   std::string msg;
   auto work = [&](int) {
-    for (int s = 0; s < nlev; ++s) {
-      const int lv = rev ? nlev - 1 - s : s;
-      const int a = L.clev[lv], n = L.clev[lv + 1] - a;
+    for (int k = 0; k < nst; ++k) {
+      const int s0 = stp[k], n = nch(s0) > 1 ? nch(s0) : 1;
       try {
         int i;
-        while (!failed.load() && (i = nxt[s].fetch_add(1)) < n) body(a + i);
+        while (!failed.load() && (i = nxt[k].fetch_add(1)) < n) {
+          if (n > 1) body(L.clev[lev(s0)] + i);
+          else for (int s = s0; s < stp[k + 1]; ++s)
+            for (int ch = L.clev[lev(s)]; ch < L.clev[lev(s) + 1]; ++ch) body(ch);
+        }
       } catch (const std::exception& e) {
         std::lock_guard<std::mutex> lock(mtx);
         if (msg.empty()) msg = e.what();
         failed.store(true);
       } catch (...) { failed.store(true); }
-      arrived.fetch_add(1);
-      for (int spin = 0; arrived.load() < nt.load() * (s + 1); ++spin) if (spin > 4000) std::this_thread::yield();
+      if (k + 1 == nst) break;   // the join is the last barrier
+      if (arrived.fetch_add(1) + 1 == nt.load() * (k + 1)) {   // last one: wake the sleepers
+        std::lock_guard<std::mutex> lock(bm);
+        bcv.notify_all();
+        continue;
+      }
+      auto done = [&] { return arrived.load() >= nt.load() * (k + 1); };
+      const auto t0 = std::chrono::steady_clock::now();
+      for (int spin = 1; !done(); ++spin) {
+        ho_cpu_relax();
+        if (!(spin & 63) && std::chrono::steady_clock::now() - t0 > std::chrono::nanoseconds(HO_SPIN_NS)) {
+          std::unique_lock<std::mutex> lock(bm);
+          bcv.wait(lock, done);
+          break;
+        }
+      }
     }
   };
   std::vector<std::thread> pool;
@@ -583,11 +653,11 @@ void ho_backward(const Layout& L, const S* th, const S* w, int K, S* P, double s
   const int nacc = (1 << L.d) + K + 1;
   std::vector<S> part(static_cast<std::size_t>(L.nchunks()) * nacc);
   ho_waves(L, true, nthreads, [&](int ch) {
-    std::vector<S> bar(L.maxlen);
-    S* acc = &part[static_cast<std::size_t>(ch) * nacc];
+    std::vector<S> bar(L.maxlen), acc(nacc, S(0.0));   // acc local: no false sharing between chunks
     for (int k = L.cpos[ch + 1] - 1; k >= L.cpos[ch]; --k)   // children (larger offsets) first
-      if (L.hashed) ho_bwd_run<S, true>(L, L.poff(k), th, w, K, P, bar.data(), acc, sign);
-      else ho_bwd_run<S, false>(L, L.poff(k), th, w, K, P, bar.data(), acc, sign);
+      if (L.hashed) ho_bwd_run<S, true>(L, L.poff(k), th, w, K, P, bar.data(), acc.data(), sign);
+      else ho_bwd_run<S, false>(L, L.poff(k), th, w, K, P, bar.data(), acc.data(), sign);
+    std::copy(acc.begin(), acc.end(), part.begin() + static_cast<std::ptrdiff_t>(ch) * nacc);
   });
   g.assign(nacc, S(0.0));
   for (int ch = 0; ch < L.nchunks(); ++ch)
@@ -1286,18 +1356,28 @@ List ho_eval(SEXP prob, NumericVector q, bool nat, bool gp, SEXP xreg = R_NilVal
     return List::create(_["value"] = val, _["gradient"] = NumericVector(g.begin(), g.end()));
   if (grad != "hessian") stop("grad must be \"adjoint\", \"hessian\" or \"none\"");
   // column b of the Hessian: tangent e_b through the adjoint (values of the
-  // double evaluation are released first, the tangent tables are larger)
+  // double evaluation are released first, the tangent tables are larger). Without
+  // covariates the columns run in parallel while their tables fit in HO_HESS_MEM
+  // (each column on its own tables; the threads left over work inside a column),
+  // so small problems, whose levels are too small to share, use the threads too.
   pr->dbuf.clear();
   pr->dbuf.shrink_to_fit();
   typedef coco_ad::Dual<double, 1> D;
   const int n = static_cast<int>(qv.size());
-  NumericMatrix H(n, n);
-  std::vector<D> qd(n), gd;
-  for (int b = 0; b < n; ++b) {
+  const double colb = sizeof(D) * (static_cast<double>(pr->L1.ncells) + pr->L0.ncells);
+  const int tc = cov ? 1 : resolve_threads(n, static_cast<int>(std::min<double>(cores, HO_HESS_MEM / colb)));
+  std::vector<double> Hc(static_cast<std::size_t>(n) * n);
+  parallel_for(n, tc, [&](int tid, int b) {
+    HOSpec spc = sp;   // the cores split over the column threads
+    spc.cores = std::max(1, cores / tc + (tid < cores % tc ? 1 : 0));
+    std::vector<D> qd(n), gd;
     for (int k = 0; k < n; ++k) { qd[k] = D(qv[k]); qd[k].d[0] = (k == b) ? 1.0 : 0.0; }
-    ho_negloglik<D>(*pr, sp, qd, &gd);
-    for (int k = 0; k < n; ++k) H(k, b) = gd[k].d[0];
-  }
+    ho_negloglik<D>(*pr, spc, qd, &gd);
+    for (int k = 0; k < n; ++k) Hc[static_cast<std::size_t>(b) * n + k] = gd[k].d[0];
+  });
+  NumericMatrix H(n, n);
+  for (int b = 0; b < n; ++b)
+    for (int k = 0; k < n; ++k) H(k, b) = Hc[static_cast<std::size_t>(b) * n + k];
   for (int i = 0; i < n; ++i)
     for (int j = 0; j < i; ++j) { const double s = 0.5 * (H(i, j) + H(j, i)); H(i, j) = H(j, i) = s; }
   return List::create(_["value"] = val, _["gradient"] = NumericVector(g.begin(), g.end()),

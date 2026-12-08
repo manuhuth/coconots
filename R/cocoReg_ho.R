@@ -154,12 +154,17 @@ coco_ho_constraints <- function(p, gp, cov, k = 0L) {
 #' Active-set Newton method in the natural parameters for the constraints
 #' A %*% x + b >= 0 (coco_ho_constraints), with the exact Hessian `fgh(x)`
 #' (list of value, gradient, hessian of the negative log-likelihood) and the
-#' value `f(x)`. Constraints with slack at most `tol_act` are active; the step
+#' value `f(x)`. Constraints with slack at most `tol_act` at the start are
+#' active (afterwards a constraint becomes active only by blocking a step); the step
 #' is the Newton step on the face they span (null space Z of the active rows,
 #' plus the least-norm move onto the face); an active constraint whose
-#' Lagrange multiplier is below -`tol_lam` is released; steps are cut at the
-#' first inactive constraint they reach (which becomes active) and halved
-#' until `f` decreases. Certified ("ok") when the reduced Hessian Z'HZ is
+#' Lagrange multiplier is below -`tol_lam` is released, one per step (a
+#' further one only while the step on the face is negligible: releasing several
+#' at once can give a step that leaves the polytope through an earlier released
+#' constraint, which then blocks it at length zero and is released again, a
+#' cycle at degenerate vertices); steps are cut at the first inactive
+#' constraint they reach (which becomes active) and halved until `f`
+#' decreases. Certified ("ok") when the reduced Hessian Z'HZ is
 #' positive definite, the multipliers are nonnegative and the Newton decrement
 #' on the face is at most `tol_dec`. Returns list(par, derivs (fgh at par),
 #' status ("ok", "not_pd", "no_decrease", "maxit"), active (row indices)).
@@ -182,11 +187,10 @@ coco_ho_newton <- function(fgh, f, x, A, b, tol_act = 1e-7, tol_lam = 1e-6,
                            tol_dec = 1e-6, tol_move = 1e-2, maxit = 40L) {
   slack <- function(x) drop(A %*% x + b)
   n <- length(x)
-  W <- integer(0)
+  W <- which(slack(x) <= tol_act)
   status <- "maxit"
   fresh <- TRUE   # g, H exact at x
   for (it in seq_len(maxit)) {
-    W <- union(W, which(slack(x) <= tol_act))
     if (fresh) {
       d <- fgh(x)
       fx <- d$value
@@ -198,6 +202,7 @@ coco_ho_newton <- function(fgh, f, x, A, b, tol_act = 1e-7, tol_lam = 1e-6,
         break
       }
     }
+    released <- FALSE
     repeat {
       s <- numeric(n)
       Z <- diag(n)
@@ -222,8 +227,10 @@ coco_ho_newton <- function(fgh, f, x, A, b, tol_act = 1e-7, tol_lam = 1e-6,
       if (length(W)) {
         lam <- qr.coef(qa, g + drop(H %*% s))
         lam[is.na(lam)] <- 0
-        if (min(lam) < -tol_lam) {
+        # one release per step, unless the step on the face is negligible
+        if (min(lam) < -tol_lam && (!released || -0.5 * sum(gz * v) <= tol_dec)) {
           W <- W[-which.min(lam)]
+          released <- TRUE
           next
         }
       }
@@ -378,10 +385,25 @@ cocoReg_ho <- function(type, order, data, xreg = NULL, start = NULL, b.beta = -1
                   "reduced Hessian and Newton decrement, in the natural parameters) failed; the",
                   "estimate may not be a local maximum of the likelihood."))
   }
+  # coefficients with an active bound (alpha >= 0, lambda >= 0, 0 <= eta <= 1), or within
+  # rounding of it, exactly on the face; constraints on combinations of the alphas are
+  # left as they are (a derived rate of -1e-12 is tolerated, as in cocoSim)
   pars <- nt$par
+  for (j in which(rowSums(con$A != 0) == 1)) {
+    i <- which(con$A[j, ] != 0)
+    sl <- con$A[j, i] * pars[i] + con$b[j]
+    if (j %in% nt$active || (sl < 0 && sl >= -1e-12)) pars[i] <- -con$b[j] / con$A[j, i]
+  }
+  fit_nat <- nt$derivs
+  if (is.null(fit_nat) || any(pars != nt$par)) {
+    fit_nat <- tryCatch(eval_nat(pars, "hessian"), error = function(e) NULL)
+    if (is.null(fit_nat) || !is.finite(fit_nat$value)) {   # keep the Newton point
+      pars <- nt$par
+      fit_nat <- if (is.null(nt$derivs)) eval_nat(pars, "hessian") else nt$derivs
+    }
+  }
   names(pars) <- coco_ho_par_names(p, gp, k)
 
-  fit_nat <- if (is.null(nt$derivs)) eval_nat(pars, "hessian") else nt$derivs
   hes <- fit_nat$hessian
   vc <- coco_ho_face_vcov(hes, con$A[nt$active, , drop = FALSE])
   inv_hes <- vc$vcov
