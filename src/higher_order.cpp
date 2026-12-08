@@ -55,6 +55,31 @@ const double HO_HESS_MEM = 2.56e8;  // bytes of the tables of the Hessian column
 const long HO_SPIN_NS = 50000;      // barrier: spin this long (ns), then sleep
 const int HO_DENSE_INDEX = 1 << 24; // prefix offset spaces up to this size get a dense index (else hashed)
 
+// Scalar with an unbounded exponent range (value m 2^e, m in [0.5, 1) or 0): the tables of the recursion
+// underflow in double for large counts at small rates (th^x / x! below 1e-308). Only the fallback of
+// ho_cond / ho_pmf instantiates the recursion with it; just the operations the recursion uses.
+struct XD {
+  double m; int e;
+  XD() : m(0.0), e(0) {}
+  XD(double x) : m(0.0), e(0) { if (x != 0.0) m = std::frexp(x, &e); }
+  XD(double mm, int ee) : m(mm), e(ee) { if (m != 0.0) { int k; m = std::frexp(m, &k); e += k; } else e = 0; }
+};
+inline XD operator*(const XD& a, const XD& b) { return XD(a.m * b.m, a.e + b.e); }
+inline XD operator*(const XD& a, double b) { return a * XD(b); }
+inline XD operator+(const XD& a, const XD& b) {
+  if (a.m == 0.0) return b;
+  if (b.m == 0.0) return a;
+  const XD &hi = a.e >= b.e ? a : b, &lo = a.e >= b.e ? b : a;
+  const int d = hi.e - lo.e;
+  return d > 64 ? hi : XD(hi.m + std::ldexp(lo.m, -d), hi.e);
+}
+inline bool is_exact_zero(const XD& x) { return x.m == 0.0; }
+const double HO_XD_LO = 1e-270, HO_XD_HI = 1e270;   // tables outside this range are redone in XD
+// ratio a / b as a double (b > 0)
+inline double xd_ratio(const XD& a, const XD& b) {
+  return a.m == 0.0 ? 0.0 : std::ldexp(a.m / b.m, std::max(std::min(a.e - b.e, 5000), -5000));
+}
+
 inline int ho_ctz(unsigned x) { return __builtin_ctz(x); }
 
 inline void ho_cpu_relax() {   // spin-wait hint (lets an SMT sibling run)
@@ -1265,6 +1290,7 @@ inline void ho_return_memory() {
 #endif
 }
 
+inline int ho_draw_r(const double* run, double den, int rm, double unif);
 const int HO_DRAW_BLOCK = 8;   // columns per block of the early-stopping draw of ho_cond
 
 // Workspace of one worker for ho_cond: the layouts and tables are reused from history to history
@@ -1287,6 +1313,33 @@ void ho_cond_layouts(int p, const int* h, int rmax, int Ke, Layout& l1, Layout& 
   win[p] = rmax;
   l1.build(p + 1, win, 1, Ke, p, true);
   l0.build(p, h, 1, Ke, p, true, l1.bytes() + 8.0 * l1.ncells);
+}
+
+
+// ho_cond in the extended-range scalar XD (no box, no workspace reuse; 16 bytes per cell). Returns run / den
+// with den = 1.
+void ho_cond_xd(int p, const double* th, const double* w, int Ke, const int* h, int rmax, std::vector<double>& run) {
+  const int top = 1 << p;
+  Layout l1, l0;
+  ho_cond_layouts(p, h, rmax, Ke, l1, l0);
+  ho_check_mem(16.0 * (static_cast<double>(l1.ncells) + l0.ncells), p);
+  std::vector<XD> t1(top * 2), m(top, XD(0.0)), w1(Ke + 1);
+  for (int i = 0; i < 2 * top; ++i) t1[i] = XD(th[i]);
+  for (int T = 1; T < top; ++T) m[T] = XD(th[T] + th[T | top]);
+  for (int k = 0; k <= Ke; ++k) w1[k] = XD(w[k]);
+  std::vector<XD> p1(l1.ncells), p0(l0.ncells), acc;
+  auto fill = [&](const Layout& L, const XD* rates, XD* P) {
+    if (static_cast<int>(acc.size()) < L.maxlen) acc.resize(L.maxlen);
+    for (std::size_t k = 0; k < L.pref.size(); ++k) {
+      if (L.hashed) ho_fwd_run<XD, true>(L, L.pref[k], rates, w1.data(), Ke, P, acc.data());
+      else ho_fwd_run<XD, false>(L, L.pref[k], rates, w1.data(), Ke, P, acc.data());
+    }
+  };
+  fill(l1, t1.data(), p1.data());
+  fill(l0, m.data(), p0.data());
+  const XD den = p0[l0.wcell[0]];
+  run.resize(rmax + 1);
+  for (int r = 0; r <= rmax; ++r) run[r] = xd_ratio(p1[l1.wcell[0] - rmax + r], den);
 }
 
 // Tables of the single window (h, rmax) on its closure: run = P~(h, 0..rmax) of
@@ -1364,18 +1417,27 @@ double ho_cond(int p, const double* th, const double* w, int Ke, const int* h, i
   fill(l0, m, p0.data(), B ? &B->l0 : 0, B ? B->p0.data() : 0);
   const double res = p0[l0.wcell[0]];
   const double* row = &p1[l1.wcell[0] - rmax];
+  double mx = 0.0;   // largest table value read (the whole run, or the part scanned by the draw)
   if (udraw) {   // (not with a box)
     double nain = 0.0;
     int r = -1;
     for (int xa = 0; xa <= rmax && r < 0; xa += HO_DRAW_BLOCK) {
       const int xb = std::min(rmax + 1, xa + HO_DRAW_BLOCK);
       fill(l1, th, p1.data(), 0, 0, xa, xb, true);
-      for (int x = xa; x < xb; ++x) { nain += row[x] / res; if (nain > *udraw) { r = x; break; } }
+      for (int x = xa; x < xb; ++x) { mx = std::max(mx, row[x]); nain += row[x] / res; if (nain > *udraw) { r = x; break; } }
     }
     *rdraw = r;
   } else {
     fill(l1, th, p1.data(), B ? &B->l1 : 0, B ? B->p1.data() : 0);
     run.assign(row, row + rmax + 1);
+    for (int r = 0; r <= rmax; ++r) mx = std::max(mx, run[r]);
+  }
+  // tables near the range of double (tiny rates, large counts): redo in extended range, run / den unchanged
+  // (the draw is then made from the full run)
+  if (!(res > HO_XD_LO && res < HO_XD_HI && mx > HO_XD_LO && mx < HO_XD_HI)) {
+    ho_cond_xd(p, th, w, Ke, h, rmax, run);
+    if (udraw) *rdraw = ho_draw_r(run.data(), 1.0, rmax, *udraw);
+    return 1.0;
   }
   // a workspace much larger than this call needed is given back if a worker waits (the next histories are smaller)
   if (charge && gate->waiting > 0) {
@@ -1927,10 +1989,24 @@ std::vector<double> ho_pmf(int p, const double* theta, double eta, bool gp, cons
     ho_pan1<double>(theta[2], w.data(), Ke, xmax, D.data());
     ho_pan1<double>(theta[1] + theta[3], w.data(), Ke, y, M.data());
     const double pre = std::exp(-theta[2]) / M[y];
+    double mx = 0.0;
     for (int x = 0; x <= xmax; ++x) {
       double s = 0.0;
       for (int r = 0; r <= std::min(x, y); ++r) s += A[y - r] * B[r] * D[x - r];
       out[x] = pre * s;
+      mx = std::max(mx, s);
+    }
+    if (M[y] > HO_XD_LO && M[y] < HO_XD_HI && mx > HO_XD_LO && mx < HO_XD_HI) return out;
+    // tables outside the range of double: the same sums in extended range
+    std::vector<XD> xA(y + 1), xB(m + 1), xD(xmax + 1), xM(y + 1), xw(w.begin(), w.end());
+    ho_pan1<XD>(XD(theta[1]), xw.data(), Ke, y, xA.data());
+    ho_pan1<XD>(XD(theta[3]), xw.data(), Ke, m, xB.data());
+    ho_pan1<XD>(XD(theta[2]), xw.data(), Ke, xmax, xD.data());
+    ho_pan1<XD>(XD(theta[1] + theta[3]), xw.data(), Ke, y, xM.data());
+    for (int x = 0; x <= xmax; ++x) {
+      XD s;
+      for (int r = 0; r <= std::min(x, y); ++r) s = s + xA[y - r] * xB[r] * xD[x - r];
+      out[x] = std::exp(-theta[2]) * xd_ratio(s, xM[y]);
     }
     return out;
   }
