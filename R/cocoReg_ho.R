@@ -61,13 +61,8 @@ coco_ho_nat_to_z <- function(nat, p, gp, cov, box = FALSE) {
   top <- 2^p
   o <- if (cov) 0L else 1L
   alpha <- nat[o + seq_len(nU)]
-  if (any(alpha < 0) || sum(alpha) >= 1) {
-    stop("The alpha parameters of 'start' must be nonnegative with sum below one")
-  }
+  alpha <- coco_ho_check_par(alpha, 0, FALSE, p)$alpha   # the admissible set of the regression
   rates <- ho_rates(alpha, p, TRUE)
-  if (any(rates[-1] < -1e-12)) {   # tolerance as in ho_check_rates() (simulation)
-    stop("The alpha parameters of 'start' imply a negative component rate (outside the admissible region)")
-  }
   tt <- seq_len(top - 1L)
   u <- rates[tt + top + 1L] / (rates[tt + 1L] + rates[tt + top + 1L])
   u[!is.finite(u)] <- 0.5   # both rates of the pair are zero
@@ -423,6 +418,10 @@ cocoReg_ho <- function(type, order, data, xreg = NULL, start = NULL, b.beta = -1
     }
   }
   names(pars) <- if (p <= 2L) coco_ho_par_names_12(p, gp, k) else coco_ho_par_names(p, gp, k)
+  # the estimate lies in the admissible set that every consumer checks
+  oo <- if (cov) 0L else 1L
+  coco_ho_check_par(pars[oo + seq_len(nU)], if (gp) pars[oo + nU + 1L] else 0, gp, p,
+                    if (!cov) pars[1])
 
   hes <- fit_nat$hessian
   vc <- coco_ho_face_vcov(hes, con$A[act, , drop = FALSE])

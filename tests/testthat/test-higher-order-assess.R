@@ -200,7 +200,7 @@ test_that("fitted order 3 estimates are exactly admissible and usable by the ass
   fits <- c(list(soc$fits$PAR3), list(suppressWarnings(cocoReg("GP", 3, x, cores = 1))))
   for (fit in fits) {
     a <- unname(coef(fit)[seq_len(7) + 1])
-    expect_gte(min(ho_rates(a, 3L, TRUE)), -1e-12)   # tolerance of ho_check_rates()
+    expect_gte(min(ho_rates(a, 3L, TRUE)), -1e-12)   # stricter than the tolerance of coco_ho_check_par()
     expect_true(all(a >= 0) && all(unname(coef(fit)) >= 0) && is.finite(fit$likelihood))
     sim <- cocoSim(order = 3, type = fit$type, par = unname(coef(fit)), length = 20)
     expect_length(sim, 20)

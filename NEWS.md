@@ -11,6 +11,8 @@
 
 ## Changes in behaviour
 
+* One admissible parameter set for all generic computations (orders 1 to 4, default `legacy = FALSE`): the set of the regression (`lambda > 0`, `0 <= alpha <= 1`, `sum(alpha) <= 1`, component rates nonnegative up to rounding, `0 <= eta <= 1`), checked by one function with one set of messages in `cocoReg` (estimate and `start`), `cocoSim`, `cocoBoot`, `predict`, `cocoScore`, `cocoPit`, `cocoResid`, `dGP` and `pGP`. Every estimate of a generic fit, including fits on the boundary, passes all of them. Formerly the simulation required `alpha < 1`, `sum(alpha) < 1`, `eta < 1` and unit rates `>= -1e-12`, with messages differing from those of the assessment functions. `legacy = TRUE` keeps its checks.
+
 * `cocoReg()` fits models of all orders (1 to 4) by the generic implementation by default
   (new argument `legacy = FALSE`): box-constrained L-BFGS-B with the exact gradient, followed
   by an active-set Newton method with the exact Hessian. The estimates for orders 1 and 2

@@ -258,7 +258,7 @@ cocoSim_cov <- function(type, order, par, size, xreg, seasonality = c(1, 2), ini
 # simulation, one per row). Simulation needs them finite and positive; the
 # identity link gives lambda_t <= 0 for x_t' beta <= 0. Also checks that xreg
 # has a row for every simulated observation (see simCovRows).
-simCovLambdas <- function(xreg, vec_lambda, link_function, T, init, order) {
+simCovLambdas <- function(xreg, vec_lambda, link_function, T, init, order, check = TRUE) {
   n_needed <- if (is.null(init)) T else T - order
   if (nrow(xreg) < n_needed) {
     stop(paste("xreg must have one row per simulated observation, i.e. at least",
@@ -266,7 +266,7 @@ simCovLambdas <- function(xreg, vec_lambda, link_function, T, init, order) {
   }
   lambdas <- applyLinkFunctionVec(xreg %*% vec_lambda, link_function)
   bad <- which(!is.finite(lambdas) | lambdas <= 0)
-  if (length(bad) > 0) {
+  if (check && length(bad) > 0) {
     stop(sprintf(paste(
       "The innovation mean lambda_t = link(x_t' beta) must be finite and positive",
       "for every t, but lambda_t = %g at t = %d. With the identity link choose",

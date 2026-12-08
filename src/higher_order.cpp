@@ -892,17 +892,6 @@ void ho_borel(const S& eta, int K, bool gp, std::vector<S>& w) {
   }
 }
 
-// Unit rates must be nonnegative and sum(alpha) < 1 (simulation input check).
-void ho_check_rates(int p, const std::vector<double>& alpha, const std::vector<double>& c) {
-  double s = 0.0;
-  for (std::size_t i = 0; i < alpha.size(); ++i) s += alpha[i];
-  if (!(s < 1.0)) stop("1 - sum(alpha) must be positive");
-  for (std::size_t m = 1; m < c.size(); ++m)
-    if (!(c[m] >= -1e-12))
-      stop("The alpha parameters imply a negative component rate for order %d "
-           "(they are outside the admissible region)", p);
-}
-
 // ------------------------------------------------------------ the problem
 struct HOProblem {
   int p, nterms, K;
@@ -1329,7 +1318,6 @@ IntegerMatrix simHOmulti(int p, bool gp, double lambda, NumericVector alpha, dou
   if (static_cast<int>(alpha.size()) != (1 << p) - 1) stop("wrong number of alpha parameters");
   std::vector<double> a(alpha.begin(), alpha.end()), c;
   ho_rates_alpha<double>(p, a.data(), c);
-  ho_check_rates(p, a, c);
   const int nth = 1 << (p + 1), top = 1 << p, Ke = gp ? MAX_COUNT : 1;
   std::vector<double> theta(nth, 0.0), w, th(nth, 0.0);
   double mu = 0.0;
@@ -1443,7 +1431,6 @@ IntegerMatrix simHOcovmulti(int p, bool gp, NumericVector alpha, double eta, Num
   const LinkFunction link = parseLinkFunction(link_function);
   std::vector<double> a(alpha.begin(), alpha.end()), c;
   ho_rates_alpha<double>(p, a.data(), c);
-  ho_check_rates(p, a, c);
   const int nth = 1 << (p + 1), top = 1 << p, Ke = gp ? MAX_COUNT : 1, nrep = data.nrow();
   std::vector<double> th(nth, 0.0), w;
   ho_borel<double>(eta, MAX_COUNT, gp, w);

@@ -30,6 +30,36 @@ applyLinkFunctionVec <- function(x, link_function) {
   }
 }
 
+#' The admissible parameter set of the generic models (orders 1 to 4), defined once and
+#' applied by the fit (final estimate and start values), the simulation, the assessment
+#' functions (`coco_ho_assess`), the one-step forecast and `dGP`/`pGP` (`coco_ho_pmf`).
+#' It is the set of the regression (`coco_ho_constraints`): `lambda > 0` (given as a vector
+#' for time-varying rates), `0 <= alpha <= 1`, `0 <= eta <= 1` (GP), `sum(alpha) <= 1`, and
+#' the component rates times `1 - sum(alpha)` nonnegative up to rounding (`-1e-12`).
+#' Returns the coefficients to compute with: on the boundary `sum(alpha) = 1` or `eta = 1`
+#' the kernels are singular, so the limit from the inside (`1 - 1e-12`) is used.
+#' @noRd
+coco_ho_check_par <- function(alpha, eta, gp, p, lambda = NULL) {
+  if (!is.null(lambda) && (any(!is.finite(lambda)) || any(lambda <= 0))) {
+    stop(paste("The innovation rate lambda must be finite and positive",
+               "(with covariates lambda_t = link(x_t' beta) at every t)"))
+  }
+  if (any(!is.finite(c(alpha, eta))) || any(alpha < 0) || any(alpha > 1) ||
+      (gp && (eta < 0 || eta > 1))) {
+    stop("alpha and eta must be between or equal to zero and one")
+  }
+  if (sum(alpha) > 1) stop("The condition sum(alpha) <= 1 is not satisfied")
+  lim <- 1 - 1e-12
+  s <- sum(alpha)
+  if (s > lim) alpha <- alpha * (lim / s)
+  eta <- min(eta, lim)
+  if (any((ho_rates(alpha, p, TRUE) * (1 - sum(alpha)))[-1] < -1e-12)) {
+    stop(sprintf(paste("The alpha parameters imply a negative component rate for order %d",
+                       "(they are outside the admissible region)"), p))
+  }
+  list(alpha = alpha, eta = eta)
+}
+
 #' Parameter checks matching the stops in dGP1()/pGP1() and dGP2()/pGP2(),
 #' applied once instead of on every scalar density call.
 #' @noRd

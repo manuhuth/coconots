@@ -25,20 +25,6 @@ coco_ho_stationary_start <- function(lambda, alpha, eta, p, gp, n = 1L) {
   matrix(vapply(seq_len(p), function(j) rowSums(W[, bitwAnd(tt, bitwShiftL(1L, j - 1L)) > 0, drop = FALSE]),
                 numeric(n)), n, p)
 }
-#' Error unless alpha (lag-set coefficients) and eta are admissible for the order-p
-#' model: in [0, 1), sum(alpha) < 1, nonnegative component rates (up to rounding, 1e-12).
-#' @noRd
-coco_ho_check_par <- function(alpha, eta, gp, p) {
-  if (any(alpha < 0) || any(alpha >= 1)) stop("The alpha parameters must be within the unit interval")
-  if (gp && (eta < 0 || eta >= 1)) stop("eta must be within the unit interval")
-  if (sum(alpha) >= 1) stop("The condition sum(alpha) < 1 is not satisfied")
-  if (any(ho_rates(alpha, p, TRUE)[-1] < -1e-12)) {
-    stop(sprintf(paste("The alpha parameters imply a negative component rate for order %d",
-                       "(they are outside the admissible region)"), p))
-  }
-  invisible(NULL)
-}
-
 #' @importFrom stats rpois runif
 cocoSim_ho <- function(type, order, par, length, xreg = NULL, init = NULL,
                        link_function = "log", nrep = NULL) {
@@ -70,7 +56,11 @@ cocoSim_ho <- function(type, order, par, length, xreg = NULL, init = NULL,
   o <- if (cov) 0L else 1L
   alpha <- par[o + seq_len(nU)]
   eta <- if (gp) par[o + nU + 1L] else 0
-  coco_ho_check_par(alpha, eta, gp, p)
+  if (!cov) {
+    ok <- coco_ho_check_par(alpha, eta, gp, p, par[1])
+    alpha <- ok$alpha
+    eta <- ok$eta
+  }
 
   # simulated positions: the p start values (or the last p values of init), then the rest
   size <- max(length + (if (is.null(init)) 0L else p), p)
@@ -78,9 +68,9 @@ cocoSim_ho <- function(type, order, par, length, xreg = NULL, init = NULL,
 
   if (!cov) {
     lambda <- par[1]
-    if (lambda <= 0) stop("lambda must be a positive reel number")
     data <- if (is.null(start)) coco_ho_stationary_start(lambda, alpha, eta, p, gp, n) else
       matrix(start, n, p, byrow = TRUE)
+    coco_check_count_limit(data, "simulated")   # stationary mean lambda / (1 - sum(alpha)) too large
     data <- cbind(data, matrix(NA_real_, n, size - p))
     innovations <- if (gp) rgenpois(n = n * size, lambda, eta) else stats::rpois(n = n * size, lambda)
     uniform <- matrix(stats::runif(n = n * size, 0, 1), n, size)
@@ -93,7 +83,10 @@ cocoSim_ho <- function(type, order, par, length, xreg = NULL, init = NULL,
 
   xreg <- as.matrix(xreg)
   beta <- par[-seq_len(nU + gp)]
-  lambdas <- simCovLambdas(xreg, beta, link_function, size, init, p)
+  lambdas <- simCovLambdas(xreg, beta, link_function, size, init, p, check = FALSE)
+  ok <- coco_ho_check_par(alpha, eta, gp, p, lambdas)
+  alpha <- ok$alpha
+  eta <- ok$eta
   data <- if (is.null(start)) {
     lam0 <- rep(applyLinkFunctionVec(xreg[seq_len(p), , drop = FALSE] %*% beta, link_function), each = n)
     matrix(if (gp) rgenpois(n = n * p, lam0, eta) else stats::rpois(n = n * p, lam0), n, p)

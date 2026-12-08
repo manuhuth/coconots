@@ -4,7 +4,7 @@
 #' and parameter values. 
 #' @param type character, either "Poisson" or "GP" indicating the type of the innovation distribution
 #' @param order integer, 1, 2, 3 or 4 indicating the order of the model. Orders 3 and 4 are the general
-#'  model with one coefficient per nonempty lag set (see \code{\link{cocoReg}}) and are only available on the RCPP backend. Without covariates and without \code{init} the first \code{order} values are drawn from the exact stationary law of the window, so no burn-in is used. With \code{init}, which must contain at least \code{order} values, the last \code{order} values of \code{init} start the series. With covariates and without \code{init}, no burn-in is used and a warning is issued, as for orders 1 and 2. The alpha parameters must be nonnegative with sum below one and must imply nonnegative component rates; \code{eta} must lie in [0, 1) and \code{lambda} must be positive.
+#'  model with one coefficient per nonempty lag set (see \code{\link{cocoReg}}) and are only available on the RCPP backend. Without covariates and without \code{init} the first \code{order} values are drawn from the exact stationary law of the window, so no burn-in is used. With \code{init}, which must contain at least \code{order} values, the last \code{order} values of \code{init} start the series. With covariates and without \code{init}, no burn-in is used and a warning is issued, as for orders 1 and 2. With the generic simulator (all orders, \code{legacy = FALSE}) the parameters must lie in the admissible set of \code{\link{cocoReg}}, which is the one checked by every generic function (simulation, \code{cocoBoot}, \code{predict}, \code{cocoScore}, \code{cocoPit}, \code{cocoResid}, \code{dGP}, \code{pGP}) with the same messages: \code{lambda} (or \code{lambda_t}) positive, 0 <= alpha <= 1, sum(alpha) <= 1, nonnegative component rates (up to rounding, 1e-12) and 0 <= eta <= 1. On the boundary sum(alpha) = 1 or eta = 1 the limit from the inside is used; a series without \code{init} then fails with the count-limit error, because the stationary mean is not finite.
 #' @param par numeric vector, the parameters of the model, the number of elements
 #'  in the vector depends on the type and order specified. For orders 3 and 4: \code{lambda}, the coefficients
 #'  \code{alpha_1, alpha_2, alpha_3, alpha_12, alpha_13, alpha_23, alpha_123, ...} (7 for order 3, 15 for order 4; ordered by the size of
@@ -71,6 +71,10 @@ cocoSim <- function(type, order, par, length, xreg = NULL, init = NULL,
     return(coco_check_simulated(cocoSim_ho(type, order, par, length, xreg, init, link_function)))
   }
 
+  if (!legacy && !julia) {   # generic kernels: parameter checks of coco_ho_check_par()
+    return(coco_check_simulated(cocoSim_ho(type, order, par, length, xreg, init, link_function)))
+  }
+
   if (is.null(init)) {
     length_burn_in <- 200
     init_add <- 0
@@ -111,10 +115,6 @@ cocoSim <- function(type, order, par, length, xreg = NULL, init = NULL,
       }
       return(coco_check_simulated(cocoSimJulia(type, order, par, length, xreg, link_function)))
     }
-    if (!legacy) {
-      return(coco_check_simulated(cocoSim_ho(type, order, par, length, xreg, init, link_function)))
-    }
-    
     size <- length + length_burn_in + init_add
     output <- cocoSim_base(type = type, order = order, par = par, size = size,
                            seasonality = seasonality, init = init)
@@ -146,9 +146,6 @@ cocoSim <- function(type, order, par, length, xreg = NULL, init = NULL,
     if (julia){
       setJuliaSeed(julia_seed)
       return(coco_check_simulated(cocoSimJulia(type, order, par, length, xreg, link_function)))
-    }
-    if (!legacy) {
-      return(coco_check_simulated(cocoSim_ho(type, order, par, length, xreg, init, link_function)))
     }
     size <- length + init_add
     output <- cocoSim_cov(

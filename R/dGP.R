@@ -62,9 +62,8 @@ coco_ho_pmf <- function(past, par, xmax) {
   }
   par <- unname(par)
   if (length(par) == nU + 1) par <- c(par, 0)
-  if (!is.finite(par[1]) || par[1] <= 0) stop("lambda must be greater than zero")
-  alpha <- par[1 + seq_len(nU)]
-  eta <- par[nU + 2]
-  coco_ho_check_par(alpha, eta, TRUE, p)
-  ho_density(p, par[1] * ho_rates(alpha, p, TRUE), eta, eta != 0, as.integer(past), as.integer(xmax))
+  ok <- coco_ho_check_par(par[1 + seq_len(nU)], par[nU + 2], TRUE, p, par[1])
+  alpha <- ok$alpha
+  eta <- ok$eta
+  ho_density(p, par[1] * ho_rates(alpha, p, TRUE), eta, par[nU + 2] != 0, as.integer(past), as.integer(xmax))
 }
