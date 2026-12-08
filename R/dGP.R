@@ -65,5 +65,5 @@ coco_ho_pmf <- function(past, par, xmax) {
   ok <- coco_ho_check_par(par[1 + seq_len(nU)], par[nU + 2], TRUE, p, par[1])
   alpha <- ok$alpha
   eta <- ok$eta
-  ho_density(p, par[1] * ho_rates(alpha, p, TRUE), eta, par[nU + 2] != 0, as.integer(past), as.integer(xmax))
+  ho_density(p, pmax(par[1] * ho_rates(alpha, p, TRUE), 0), eta, par[nU + 2] != 0, as.integer(past), as.integer(xmax))
 }

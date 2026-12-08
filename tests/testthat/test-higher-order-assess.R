@@ -503,3 +503,16 @@ test_that("conditional moments stay finite when the window pmf underflows (alpha
   expect_equal(A[1, 6], ref[1] + 0.25, tolerance = 1e-8)
   expect_equal(A[1, 7], ref[2] + 0.25, tolerance = 1e-8)
 })
+
+test_that("pmf is nonnegative when rounding makes component rates slightly negative (order 4, alpha sum near 1)", {
+  par <- c(0.17391297720721358, 2.9075028297337633e-11, 7.1856243303811896e-19,
+           0, 1.6658924516564557e-11, 1.5055798075156459e-10, 1.2536335933339008e-11,
+           1.214829527449843e-10, 1.1437485553609095e-17, 1.5419206457539256e-11,
+           1.2148295542158093e-10, 1.9782193348101044e-09, 1.8276613726259059e-09,
+           1.8916623387583636e-09, 1.9332736692503807e-09, 0.99999999188955391,
+           1.8567364322785794e-09)
+  expect_lt(min(ho_rates(par[2:16], 4L, TRUE)), 0)   # the rounding in the rates
+  d <- dGP(0:12, c(8, 8, 8, 9), par)
+  expect_true(all(d >= 0))
+  expect_equal(sum(d), 1, tolerance = 1e-3)
+})

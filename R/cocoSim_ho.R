@@ -14,7 +14,7 @@
 #' @noRd
 coco_ho_stationary_start <- function(lambda, alpha, eta, p, gp, n = 1L) {
   top <- 2^p
-  theta <- lambda * ho_rates(alpha, p, TRUE)          # by mask, index mask + 1
+  theta <- pmax(lambda * ho_rates(alpha, p, TRUE), 0)          # by mask, index mask + 1
   tt <- seq_len(top - 1L)
   m <- theta[tt + 1L] + theta[tt + top + 1L]
   W <- matrix(0, n, length(m))                         # W_T = 0 for m_T = 0 (no draw)

@@ -932,6 +932,13 @@ void ho_rates_alpha(int p, const S* alpha, std::vector<S>& c) {
   for (int T = top - 1; T >= 1; --T) c[T] = c[T << 1] + c[(T << 1) | 1] - c[T | top];
 }
 
+// Unit rates for the density and the simulators: rounding in the differences of ho_rates_alpha can leave rates
+// that are 0 in exact arithmetic slightly negative (alpha sum near 1, coefficients on the boundary); the admissibility
+// check accepts them, a negative Poisson/GP rate in the recursion gives negative probabilities, so they are set to 0.
+inline void ho_clamp_rates(std::vector<double>& c) {
+  for (std::size_t i = 0; i < c.size(); ++i) if (c[i] < 0.0) c[i] = 0.0;
+}
+
 // Unit rates from the fractions u_T, T = 1..2^p-1 (flow system
 // m = (I - K(u))^{-1} e_{p}, theta_{T+} = u_T m_T, theta_T = (1-u_T) m_T);
 // u_T = expit(z_T) if logistic, else u_T = z_T.
@@ -1612,7 +1619,7 @@ IntegerMatrix simHOmulti(int p, bool gp, double lambda, NumericVector alpha, dou
   if (p < 1 || p > 4) stop("order must be between 1 and 4");
   if (static_cast<int>(alpha.size()) != (1 << p) - 1) stop("wrong number of alpha parameters");
   std::vector<double> a(alpha.begin(), alpha.end()), c;
-  ho_rates_alpha<double>(p, a.data(), c);
+  ho_rates_alpha<double>(p, a.data(), c); ho_clamp_rates(c);
   const int nth = 1 << (p + 1), top = 1 << p, Ke = gp ? MAX_COUNT : 1;
   std::vector<double> theta(nth, 0.0), w, th(nth, 0.0);
   double mu = 0.0;
@@ -1725,7 +1732,7 @@ IntegerMatrix simHOcovmulti(int p, bool gp, NumericVector alpha, double eta, Num
   if (static_cast<int>(alpha.size()) != (1 << p) - 1) stop("wrong number of alpha parameters");
   const LinkFunction link = parseLinkFunction(link_function);
   std::vector<double> a(alpha.begin(), alpha.end()), c;
-  ho_rates_alpha<double>(p, a.data(), c);
+  ho_rates_alpha<double>(p, a.data(), c); ho_clamp_rates(c);
   const int nth = 1 << (p + 1), top = 1 << p, Ke = gp ? MAX_COUNT : 1, nrep = data.nrow();
   std::vector<double> th(nth, 0.0), w;
   ho_borel<double>(eta, MAX_COUNT, gp, w);
@@ -2241,7 +2248,7 @@ NumericMatrix ho_assess(int p, bool gp, NumericVector lambda, NumericVector alph
     if (data[t] == NA_INTEGER || data[t] < 0 || data[t] > MAX_COUNT)
       stop("counts must be integers between 0 and %d", MAX_COUNT);
   std::vector<double> unit;
-  ho_rates_alpha<double>(p, &alpha[0], unit);
+  ho_rates_alpha<double>(p, &alpha[0], unit); ho_clamp_rates(unit);
   const std::vector<int> x(data.begin(), data.end());
 
   // rows with the same pmf: the same history (constant rate) or one row each
