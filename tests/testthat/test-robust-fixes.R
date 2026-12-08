@@ -87,3 +87,14 @@ test_that("generic order-2 fit near the unit root is not worse than the dedicate
   v <- coconots:::ho_eval(coconots:::ho_new(as.integer(y), 2L), g$par, TRUE, TRUE, NULL, "log", "none", 1L)$value
   expect_equal(g$likelihood, -v)
 })
+
+test_that("the simulators raise the memory limit of one evaluation and restore it", {
+  expect_equal(coconots:::ho_mem_limit(2e9), 2e9)
+  raised <- coconots:::ho_mem_limit(8e9)
+  expect_equal(raised, 2e9)
+  expect_gte(coconots:::ho_mem_limit(2e9), 2e9)
+  set.seed(1)
+  x <- cocoSim("GP", 3, c(0.5, rep(0.05, 7), 0.2), 50)
+  expect_length(x, 50)
+  expect_equal(coconots:::ho_mem_limit(2e9), 2e9)
+})

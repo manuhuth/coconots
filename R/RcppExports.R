@@ -125,6 +125,10 @@ ho_lagsets <- function(p) {
     .Call(`_coconots_ho_lagsets`, p)
 }
 
+ho_mem_limit <- function(bytes) {
+    .Call(`_coconots_ho_mem_limit`, bytes)
+}
+
 ho_rates <- function(q, p, nat, box = FALSE) {
     .Call(`_coconots_ho_rates`, q, p, nat, box)
 }

@@ -2,12 +2,26 @@
 
 ## Bug fixes
 
+* `dGP()`, `pGP()` and the assessment functions of the generic implementation returned `Inf` or `NaN` for large past counts at small rates (the recursion tables underflow in double precision). The tables are now recomputed in an extended exponent range when they leave the range of double; results inside the range are unchanged.
+
+* `cocoReg()` validates `data` (numeric, finite, non-negative integers) and `xreg` (numeric, finite, one row per observation) at entry on all paths, with messages. A plain vector as `xreg` (also `xcast` of `predict()` and `xreg` of `cocoSim()`) is a one-column matrix, so `coef()`, `vcov()`, `predict()` and `cocoBoot()` work on such fits.
+
+* Series with a count of 170 can be scored, resolved and forecast at orders 2 to 4: the carried-over part of a history is limited to the count cap (counts above it are outside the model) instead of raising a count error from a history sum above 170. The predictive pmf is then truncated, with the existing warning.
+
+* Identity link: the generic likelihood is infinite where some `lambda_t = x_t' beta` is not positive, so the optimiser can no longer leave the admissible region (a fit with `beta` of order 1e15 and negative `lambda_t` is no longer returned); `cocoReg()` stops with a message if `lambda_t` is not positive at the starting values.
+
+* Generic fit near the unit root: the projection onto the active face moved estimates by O(1) in the likelihood; the Newton step handles an indefinite reduced Hessian by a damped step, and after a failed certificate the fit restarts at most twice from starting values with shrunk alphas and keeps the better result.
+
 * `cocoResid()` (affecting `cond.var`, Pearson residuals, `rstandard()`, `plot()` and
   `autoplot()`): the conditional variance of order-1 Generalized-Poisson models used the
   binomial-thinning formula, which is too small for `eta > 0` (in versions up to and including 2.0.5). The conditional mean and variance
   of all orders now come from the one-step predictive distribution (the same exact
   computation as for orders 3 and 4); the order-2 moments are summed over the whole finite
   support instead of up to a mass of `1 - val.num`. `val.num` is no longer used. Poisson order 1 is unchanged.
+
+* `cocoSim()`, `cocoBoot()` and `predict()` (k > 1) at orders 3 and 4 no longer stop with "above the cap of 2 GB" when a rare history of large counts needs a larger table for one draw: the simulators allow up to 8 GB or 40 percent of the physical memory (whichever is smaller) for one evaluation. The draws are the same as with an unlimited cap. Assessment and likelihood keep the cap of 2 GB.
+
+* A failed optimality check in the generic fit states the reason (iteration limit, indefinite Hessian, no decrease). The restarts after a failed check are made only when the tables are small (mean over t of prod(window + 1) at most 5000).
 
 ## Changes in behaviour
 

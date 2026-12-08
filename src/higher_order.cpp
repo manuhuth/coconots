@@ -33,6 +33,7 @@
 # include <cstring>
 # include <unordered_map>
 # include <chrono>
+# include <unistd.h>
 # include <condition_variable>
 
 // [[Rcpp::depends(Rcpp)]]
@@ -92,11 +93,13 @@ inline void ho_cpu_relax() {   // spin-wait hint (lets an SMT sibling run)
 
 [[noreturn]] inline void ho_error(const std::string& msg) { throw std::runtime_error("coconots: " + msg); }
 
+double HO_MEM_LIMIT = HO_MEM_CAP;   // the limit ho_check_mem applies (raised by the simulators, see ho_mem_limit)
+
 inline void ho_check_mem(double bytes, int p) {
-  if (bytes > HO_MEM_CAP)
+  if (bytes > HO_MEM_LIMIT)
     ho_error("the order-" + std::to_string(p) + " recursion needs about " +
              std::to_string(bytes / 1e9) + " GB for one evaluation, above the cap of " +
-             std::to_string(HO_MEM_CAP / 1e9) + " GB (the counts are too large for this order)");
+             std::to_string(HO_MEM_LIMIT / 1e9) + " GB (the counts are too large for this order)");
 }
 
 // --------------------------------------------------------------- layout
@@ -155,7 +158,7 @@ struct HoIndex {
   // run length of prefix k, inserted with length 0 if absent
   uint8_t& at(int32_t k) {
     if (2 * (static_cast<std::size_t>(n) + 1) > s.size()) {
-      if (2.0 * bytes() > HO_MEM_CAP) ho_error("the index of the recursion exceeds the memory cap");
+      if (2.0 * bytes() > HO_MEM_LIMIT) ho_error("the index of the recursion exceeds the memory cap");
       std::vector<Slot> old;
       old.swap(s);
       reset(bits + 1);
@@ -303,7 +306,7 @@ struct Layout {
     d = d_;
     double cells = 1.0;
     for (int j = 0; j < d; ++j) { ext[j] = e[j]; cells *= e[j]; }
-    if (cells * 8.0 > HO_MEM_CAP) ho_error("the table of one window exceeds the memory cap");
+    if (cells * 8.0 > HO_MEM_LIMIT) ho_error("the table of one window exceeds the memory cap");
     strides();
     dense = true; hashed = false;
     ncells = static_cast<int32_t>(cells);
@@ -465,7 +468,7 @@ struct WinSet {
     for (int i = 0; i < nw; ++i) {
       double np = 1.0;
       for (int j = 0; j < pd; ++j) np *= win[i * d + j] + 1.0;
-      if (np * 5.0 > HO_MEM_CAP) ho_error("the index map of one window exceeds the memory cap");
+      if (np * 5.0 > HO_MEM_LIMIT) ho_error("the index map of one window exceeds the memory cap");
       maxnpref = std::max(maxnpref, static_cast<int>(np));
     }
     std::vector<uint8_t> plen(maxnpref, 0);
@@ -487,9 +490,9 @@ struct WinSet {
           cells += plen[lv[l][k]];
           plen[lv[l][k]] = 0;
         }
-      if (cells * 8.0 > HO_MEM_CAP) ho_error("the table of one window exceeds the memory cap");
+      if (cells * 8.0 > HO_MEM_LIMIT) ho_error("the table of one window exceeds the memory cap");
       maxcells = std::max(maxcells, static_cast<int>(cells));
-      if (static_cast<double>(po.size()) * 5.0 > HO_MEM_CAP) ho_error("the index structure of the windows exceeds the memory cap");
+      if (static_cast<double>(po.size()) * 5.0 > HO_MEM_LIMIT) ho_error("the index structure of the windows exceeds the memory cap");
       off.push_back(po.size());
     }
   }
@@ -1962,6 +1965,24 @@ std::vector<double> ho_g2(std::vector<double> theta, double eta, bool gp, std::v
 // alpha coefficients: by size, then lexicographic.
 // [[Rcpp::export]]
 std::vector<int> ho_lagsets(int p) { return ho_lagsets_vec(p); }
+
+// Memory limit of one evaluation of the table recursion (bytes), returns the previous value. The default is
+// HO_MEM_CAP; the simulators raise it (cocoSim_ho) because a rare history of large counts needs the table of
+// its whole window (a few GB at order 4), which only has to exist for the draw of one step. bytes <= 0:
+// the default; the limit never goes below the default and not above 40 percent of the physical memory
+// (when known).
+// [[Rcpp::export]]
+double ho_mem_limit(double bytes)
+{
+  const double old = HO_MEM_LIMIT;
+  double lim = bytes > 0 ? bytes : HO_MEM_CAP;
+#if defined(_SC_PHYS_PAGES) && defined(_SC_PAGESIZE)
+  const double phys = static_cast<double>(sysconf(_SC_PHYS_PAGES)) * static_cast<double>(sysconf(_SC_PAGESIZE));
+  if (phys > 0) lim = std::min(lim, 0.4 * phys);
+#endif
+  HO_MEM_LIMIT = std::max(lim, HO_MEM_CAP);
+  return old;
+}
 
 
 // Unit rates (lambda = 1) by mask (bit j-1 <-> element j of the window, bit p

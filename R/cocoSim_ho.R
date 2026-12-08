@@ -66,6 +66,11 @@ cocoSim_ho <- function(type, order, par, length, xreg = NULL, init = NULL,
   size <- max(length + (if (is.null(init)) 0L else p), p)
   start <- if (!is.null(init)) init[(base::length(init) - p + 1):base::length(init)]
 
+  # a rare history of large counts needs the table of its whole window (a few GB at order 4) for one draw:
+  # allow it up to 8 GB or 40 percent of the physical memory (the evaluation limit of 2 GB applies otherwise)
+  old_limit <- ho_mem_limit(8e9)
+  on.exit(ho_mem_limit(old_limit), add = TRUE)
+
   if (!cov) {
     lambda <- par[1]
     data <- if (is.null(start)) coco_ho_stationary_start(lambda, alpha, eta, p, gp, n) else
