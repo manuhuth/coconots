@@ -77,3 +77,13 @@ test_that("identity link: lambda_t <= 0 is outside the model", {
   expect_true(all(x1 %*% coef(f)[length(coef(f))] > 0))
   expect_no_error(suppressWarnings(cocoScore(f)))
 })
+
+test_that("generic order-2 fit near the unit root is not worse than the dedicated fit", {
+  y <- c(13L, 15L, 16L, 17L, 19L, 17L, 10L, 16L, 13L, 17L, 11L, 18L,  21L, 17L, 21L, 21L, 15L, 17L, 17L, 18L, 16L, 14L, 16L, 12L, 16L,  20L, 14L, 18L, 17L, 18L, 13L, 21L, 17L, 21L, 11L, 23L, 7L, 22L,  13L, 28L, 9L, 29L, 14L, 23L, 22L, 20L, 11L, 16L, 13L, 10L, 13L,  14L, 11L, 18L, 14L, 19L, 17L, 13L, 17L, 12L, 12L, 16L, 12L, 11L,  14L, 12L, 14L, 12L, 15L, 13L, 18L, 20L, 28L, 26L, 28L, 25L, 27L,  18L, 24L, 17L, 24L, 16L, 14L, 11L, 17L, 10L, 16L, 14L, 19L, 17L,  22L, 19L, 17L, 17L, 12L, 17L, 15L, 17L, 15L, 17L)
+  g <- suppressWarnings(cocoReg("GP", 2, y, cores = 1))
+  l <- suppressWarnings(cocoReg("GP", 2, y, cores = 1, legacy = TRUE))
+  expect_gte(g$likelihood, l$likelihood - 1e-6)
+  # the estimate returned is the optimiser's point, not one moved by the projection onto the face
+  v <- coconots:::ho_eval(coconots:::ho_new(as.integer(y), 2L), g$par, TRUE, TRUE, NULL, "log", "none", 1L)$value
+  expect_equal(g$likelihood, -v)
+})

@@ -102,7 +102,7 @@ coco_ho_z_to_nat <- function(z, p, gp, cov, box = FALSE) {
 #' covariates the GLM-based beta of cocoReg_cov (rescaled to the innovation
 #' rate).
 #' @noRd
-coco_ho_start <- function(y, p, gp, X, link_function, b.beta) {
+coco_ho_start <- function(y, p, gp, X, link_function, b.beta, shrink = 1) {
   ybar <- mean(y)
   v <- stats::var(y)
   eta <- 0
@@ -117,6 +117,7 @@ coco_ho_start <- function(y, p, gp, X, link_function, b.beta) {
   single <- which(ls %in% bitwShiftL(1L, 0:(p - 1L)))
   alpha[single] <- pmin(pmax(rho[match(ls[single], bitwShiftL(1L, 0:(p - 1L)))], 0.02), 0.8)
   if (sum(alpha) > 0.9) alpha <- alpha * 0.9 / sum(alpha)
+  alpha <- alpha * shrink
   for (i in seq_len(40)) {
     if (all(ho_rates(alpha, p, TRUE)[-1] > 1e-8)) break
     alpha <- alpha * 0.5
@@ -225,8 +226,18 @@ coco_ho_newton <- function(fgh, f, x, A, b, tol_act = 1e-7, tol_lam = 1e-6,
       gz <- drop(crossprod(Z, g + H %*% s))
       v <- numeric(0)
       R <- matrix(0, 0, 0)
+      damped <- FALSE
       if (ncol(Z)) {
-        R <- tryCatch(chol(crossprod(Z, H %*% Z)), error = function(e) NULL)
+        Mz <- crossprod(Z, H %*% Z)
+        R <- tryCatch(chol(Mz), error = function(e) NULL)
+        if (is.null(R) && all(is.finite(Mz))) {   # not positive definite: damped Newton step (not a certificate)
+          sc <- max(1, abs(diag(Mz)))
+          for (tau in sc * 10^(-8:4)) {
+            R <- tryCatch(chol(Mz + tau * diag(nrow(Mz))), error = function(e) NULL)
+            if (!is.null(R)) break
+          }
+          damped <- !is.null(R)
+        }
         if (is.null(R)) break
         v <- -backsolve(R, forwardsolve(t(R), gz))
         s <- s + drop(Z %*% v)
@@ -248,7 +259,7 @@ coco_ho_newton <- function(fgh, f, x, A, b, tol_act = 1e-7, tol_lam = 1e-6,
         fresh <- TRUE
         next
       }
-      if (is.null(R)) {
+      if (is.null(R) || damped) {
         status <- "not_pd"
         break
       }
@@ -385,18 +396,38 @@ cocoReg_ho <- function(type, order, data, xreg = NULL, start = NULL, b.beta = -1
   ci <- c(lo0, -up0)
   ui <- ui[is.finite(ci), , drop = FALSE]
   ci <- ci[is.finite(ci)]
-  # L-BFGS-B on the box coordinates
-  opt <- coco_polish_fit(list(par = q0, value = f(q0)), f, ui, ci,
-                         gr = function(q) eval_b(q, "adjoint")$gradient,
-                         fg = function(q) eval_b(q, "adjoint"), lmm = coco_ho_lmm)
-  # finished and certified in the natural parameters (coco_ho_newton())
   con <- coco_ho_constraints(p, gp, cov, k)
   f_nat <- function(par) {
     v <- tryCatch(eval_nat(par, "none")$value, error = function(e) NA_real_)
     if (is.finite(v)) v else Inf
   }
-  nt <- coco_ho_newton(function(par) eval_nat(par, "hessian"), f_nat,
-                       coco_ho_z_to_nat(as.numeric(opt$par), p, gp, cov, box = TRUE), con$A, con$b)
+  # L-BFGS-B on the box coordinates, finished and certified in the natural parameters (coco_ho_newton())
+  fit_from <- function(q0) {
+    opt <- coco_polish_fit(list(par = q0, value = f(q0)), f, ui, ci,
+                           gr = function(q) eval_b(q, "adjoint")$gradient,
+                           fg = function(q) eval_b(q, "adjoint"), lmm = coco_ho_lmm)
+    nt <- coco_ho_newton(function(par) eval_nat(par, "hessian"), f_nat,
+                         coco_ho_z_to_nat(as.numeric(opt$par), p, gp, cov, box = TRUE), con$A, con$b)
+    nt$value <- f_nat(nt$par)
+    nt
+  }
+  nt <- fit_from(q0)
+  # No certificate: near the unit root (sum of the alphas close to 1, innovation rate close to 0) the
+  # likelihood has plateaus where the first run can stop. Restart from starting values with the alphas
+  # shrunk (at most two runs, only after a failed certificate); keep a certified result, else the lowest value.
+  if (nt$status != "ok" && is.null(start)) {
+    for (shrink in c(0.5, 0.1)) {
+      nat1 <- tryCatch(coco_ho_start(y, p, gp, X, link_function, b.beta, shrink), error = function(e) NULL)
+      if (is.null(nat1) || !lambda_ok(nat1)) next
+      q1 <- coco_ho_nat_to_z(nat1, p, gp, cov, box = TRUE)
+      if (!is.finite(f(q1))) next
+      nt1 <- tryCatch(fit_from(q1), error = function(e) NULL)
+      if (is.null(nt1) || !is.finite(nt1$value)) next
+      ok1 <- nt1$status == "ok"; ok0 <- nt$status == "ok"
+      if ((ok1 && !ok0) || (ok1 == ok0 && nt1$value < nt$value)) nt <- nt1
+      if (nt$status == "ok") break
+    }
+  }
   if (nt$status != "ok") {
     warning(paste("The optimality check (KKT conditions on the active constraints, positive definite",
                   "reduced Hessian and Newton decrement, in the natural parameters) failed; the",
@@ -408,7 +439,7 @@ cocoReg_ho <- function(type, order, data, xreg = NULL, start = NULL, b.beta = -1
   pars <- nt$par
   act <- nt$active
   for (it in 1:5) {
-    act <- union(act, which(drop(con$A %*% pars + con$b) < 0))
+    act <- union(act, which(drop(con$A %*% pars + con$b) < -1e-12))   # (check_par accepts -1e-12: projecting rows with rounding-level slack moves the point by O(1) in the likelihood near the unit root)
     AW <- con$A[act, , drop = FALSE]
     if (!nrow(AW)) break
     qa <- qr(t(AW))
