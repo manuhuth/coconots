@@ -362,6 +362,16 @@ cocoReg_ho <- function(type, order, data, xreg = NULL, start = NULL, b.beta = -1
     nat0 <- as.numeric(start)
   }
   q0 <- coco_ho_nat_to_z(nat0, p, gp, cov, box = TRUE)
+  lambda_ok <- function(par) {   # lambda_t = link(x_t' beta) finite and positive at every t
+    !cov || {
+      lt <- applyLinkFunctionVec(drop(X %*% par[length(par) - k + seq_len(k)]), link_function)
+      all(is.finite(lt) & lt > 0)
+    }
+  }
+  if (!lambda_ok(nat0)) {
+    stop(paste0("The innovation rate lambda_t = link(x_t' beta) is not positive at the starting values",
+                if (link_function == "identity") " (with the identity link every row of xreg needs x_t' beta > 0; supply start values or rescale xreg)" else ""))
+  }
   if (!is.finite(eval_b(q0, "none")$value)) {
     stop("The likelihood is not finite at the starting values")
   }
@@ -422,6 +432,9 @@ cocoReg_ho <- function(type, order, data, xreg = NULL, start = NULL, b.beta = -1
   oo <- if (cov) 0L else 1L
   coco_ho_check_par(pars[oo + seq_len(nU)], if (gp) pars[oo + nU + 1L] else 0, gp, p,
                     if (!cov) pars[1])
+  if (!lambda_ok(pars)) {
+    stop("The estimate has an innovation rate lambda_t = link(x_t' beta) that is not positive at some t; the model is not estimable with these covariates and link function.")
+  }
 
   hes <- fit_nat$hessian
   vc <- coco_ho_face_vcov(hes, con$A[act, , drop = FALSE])

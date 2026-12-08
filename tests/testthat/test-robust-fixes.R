@@ -62,3 +62,18 @@ test_that("data with a count of 170 can be assessed (truncated pmf warning, no c
   expect_no_error(suppressWarnings(cocoResid(f)))
   expect_error(cocoReg("GP", 1, replace(y, 50, 171L)), "170")
 })
+
+test_that("identity link: lambda_t <= 0 is outside the model", {
+  set.seed(12)
+  y <- rpois(100, 3)
+  xm <- cbind(rnorm(100, 0, 50))
+  expect_error(suppressWarnings(cocoReg("Poisson", 3, y, xm, link_function = "identity", cores = 1)), "lambda_t")
+  prob <- coconots:::ho_new(as.integer(y), 1L)
+  v <- coconots:::ho_eval(prob, c(0.3, -1), TRUE, FALSE, xm, "identity", "adjoint", 1L)
+  expect_identical(v$value, Inf)
+  expect_true(all(v$gradient == 0))
+  x1 <- cbind(1 + 0.5 * sin(seq_along(y) / 5))
+  f <- suppressWarnings(cocoReg("Poisson", 2, y, x1, link_function = "identity", cores = 1))
+  expect_true(all(x1 %*% coef(f)[length(coef(f))] > 0))
+  expect_no_error(suppressWarnings(cocoScore(f)))
+})

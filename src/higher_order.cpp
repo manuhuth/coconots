@@ -1163,6 +1163,7 @@ S ho_negloglik(HOProblem& pr, const HOSpec& sp, const std::vector<S>& q, std::ve
     std::vector<std::vector<S> > th(nthreads, std::vector<S>(nth, S(0.0)));
     std::vector<std::vector<S> > sc(one ? nthreads : 0), tg(one ? nthreads : 0, std::vector<S>(nth)),
       tw(one ? nthreads : 0, std::vector<S>(Ke + 1));
+    std::atomic<bool> bad_lambda(false);   // some lambda_t <= 0 or not finite (identity link): not in the model
     parallel_for(nterms, nthreads, [&](int tid, int i) {
       S mh = S(0.0);
       for (std::size_t j = 0; j < nb; ++j) mh = mh + (*sp.X)(p + i, static_cast<int>(j)) * beta[j];
@@ -1170,6 +1171,8 @@ S ho_negloglik(HOProblem& pr, const HOSpec& sp, const std::vector<S>& q, std::ve
       d1.v = mh; d1.d[0] = S(1.0);
       const coco_ad::Dual<S, 1> r = applyLink(d1, sp.link);
       lt[i] = r.v; dl[i] = r.d[0];
+      const double lv = coco_ad::value_of(lt[i]);
+      if (!(lv > 0.0) || !std::isfinite(lv)) { bad_lambda = true; vt[i] = S(0.0); return; }
       for (int m = 1; m < nth; ++m) th[tid][m] = lt[i] * c[m];
       if (one) {
         vt[i] = ho_term1<S>(pr.win[2 * i], pr.win[2 * i + 1], th[tid].data(), w.data(), Ke, sc[tid], wantg,
@@ -1194,6 +1197,10 @@ S ho_negloglik(HOProblem& pr, const HOSpec& sp, const std::vector<S>& q, std::ve
         if (sp.gp) for (int k = 1; k <= Ke; ++k) et[i] = et[i] + gw[k] * dw[k];
       }
     });
+    if (bad_lambda.load()) {   // infinite objective, zero gradient (the caller rejects the point)
+      if (wantg) grad->assign(q.size(), S(0.0));
+      return S(std::numeric_limits<double>::infinity());
+    }
     for (int i = 0; i < nterms; ++i) {
       val = val + vt[i];
       if (!wantg) continue;
