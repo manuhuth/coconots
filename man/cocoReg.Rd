@@ -20,7 +20,8 @@ cocoReg(
   cores = NULL,
   julia = FALSE,
   julia_installed = FALSE,
-  link_function = "log"
+  link_function = "log",
+  legacy = FALSE
 )
 }
 \arguments{
@@ -48,19 +49,19 @@ backend; \code{julia = TRUE} is not available for them.}
 
 \item{xreg}{optional matrix of explanatory variables (without constant term) for use in a regression model}
 
-\item{constrained.optim}{logical indicating whether optimization should be constrained, currently only available in the R version}
+\item{constrained.optim}{logical indicating whether optimization should be constrained, used only with \code{legacy = TRUE} (orders 1 and 2)}
 
-\item{b.beta}{numeric value indicating the lower bound for the parameters of the explanatory variables for the optimization, currently only available in the \proglang{R} version}
+\item{b.beta}{numeric value indicating the lower bound for the parameters of the explanatory variables for the optimization, currently only available in the \proglang{R} version. With the generic implementation (the default) the covariate coefficients are not bounded and \code{b.beta} only enters the starting values}
 
 \item{start}{optional numeric vector of starting values for the optimization, in the order of the fitted parameters: \code{lambda, alpha[, eta]} (order 1), \code{lambda, alpha1, alpha2, alpha3[, eta]} (order 2), \code{lambda, alpha_1, alpha_2, alpha_3, alpha_12, ...[, eta]} (orders 3 and 4, natural parameters), or \code{alpha[s][, eta], beta1, ..., betak} with covariates}
 
-\item{start.val.adjust}{logical indicating whether starting values should be adjusted, currently only available in the R version}
+\item{start.val.adjust}{logical indicating whether starting values should be adjusted, used only with \code{legacy = TRUE}}
 
-\item{method_optim}{character string indicating the optimization method to be used, currently only available in the R version. In the \proglang{julia} implementation this is by default the LBFGS algorithm}
+\item{method_optim}{character string indicating the optimization method to be used, used only with \code{legacy = TRUE} (the generic implementation always uses L-BFGS-B followed by an active-set Newton method). In the \proglang{julia} implementation this is by default the LBFGS algorithm}
 
-\item{replace.start.val}{numeric value indicating the value to replace any invalid starting values, currently only available in the \proglang{R} version}
+\item{replace.start.val}{numeric value indicating the value to replace any invalid starting values, used only with \code{legacy = TRUE}}
 
-\item{iteration.start.val}{numeric value indicating the proportion of the interval to use as the new starting value, currently only available in the \proglang{R} version}
+\item{iteration.start.val}{numeric value indicating the proportion of the interval to use as the new starting value, used only with \code{legacy = TRUE}}
 
 \item{method.hessian}{deprecated and ignored. On both backends the gradient and the Hessian of the log-likelihood are computed by forward-mode automatic differentiation (dual numbers in the \proglang{R}/C++ version, ForwardDiff in the \proglang{julia} version).}
 
@@ -71,6 +72,8 @@ backend; \code{julia = TRUE} is not available for them.}
 \item{julia_installed}{if TRUE, the model \proglang{R} output will contain a \proglang{julia} compatible output element.}
 
 \item{link_function}{Specifies the link function for the conditional mean of the innovation (\eqn{\lambda}). The default is \code{log}, but other available options include \code{identity}, \code{relu}, and \code{softplus}. This parameter is applicable only when covariates are used. Note that using the \code{identity} link function may result in \eqn{\lambda} becoming negative. To prevent this, ensure all covariates are positive and restrict the parameter \eqn{\beta} to positive values by setting \code{b.beta} to a small positive value.}
+
+\item{legacy}{logical. If FALSE (default), models of all orders are fitted by the generic implementation: box-constrained L-BFGS-B with the exact gradient, followed by an active-set Newton method with the exact Hessian. If TRUE, models of order 1 and 2 are fitted by the dedicated implementation of earlier versions (Nelder-Mead or BFGS via \code{constrOptim}/\code{optim}, controlled by \code{method_optim}, \code{constrained.optim}, \code{start.val.adjust}, \code{replace.start.val} and \code{iteration.start.val}). \code{legacy = TRUE} is an error for orders 3 and 4 and is ignored if \code{julia = TRUE}. The fitted object stores the value in \code{$legacy}; \code{cocoScore}, \code{cocoPit} and \code{predict} use the dedicated density code for a legacy fit and the generic code otherwise (a fit without this field is treated as a legacy fit at orders 1 and 2). \code{cocoSim}, and therefore the simulations of \code{cocoBoot} and of the k-step forecasts, use the dedicated simulators at orders 1 and 2 in both cases.}
 }
 \value{
 an object of class coco. It contains the parameter estimates, standard errors, the log-likelihood,
@@ -108,12 +111,13 @@ This option is named 'relu', due to its similarity to a ReLU function commonly u
 The softplus link uses a numerically stable implementation of its inverse \eqn{\log(1 + \exp(x))}, ensuring \eqn{\lambda > 0} and smooth gradients everywhere.
 
 Standard errors are computed by the square root of the diagonal elements of the inverse Hessian.
+With the default generic implementation, the parameters of the order-2 model are the coefficients of the lag sets {1}, {2} and {1,2}, in the same order and with the same names (\code{alpha1}, \code{alpha2}, \code{alpha3}) as before, and the admissible region is the same (\eqn{\alpha_i \ge 0}, \eqn{\alpha_1 + \alpha_2 + \alpha_3 \le 1}, \eqn{2\alpha_1 + \alpha_3 \le 1}). Estimates for orders 1 and 2 can differ from those of earlier versions (or of \code{legacy = TRUE}) by about 1e-7, and by more where the Nelder-Mead fit had not converged. If the estimate lies on the boundary of the admissible region, the standard errors are those of the model restricted to the active face, \code{NA} for the coefficients fixed by the face, and a warning is issued.
 
 This function is implemented in two versions. The default runs on RCPP.
 An alternative version uses a \proglang{julia} implementation which can be chosen by
 setting the argument \proglang{julia} to TRUE. In order to
 use this feature, a running \proglang{julia} installation is required on the system.
-The RCPP implementation uses the derivative-free Nelder-Mead optimizer
+The RCPP implementation uses by default box-constrained L-BFGS-B followed by an active-set Newton method (exact derivatives); with \code{legacy = TRUE} (orders 1 and 2) it uses the derivative-free Nelder-Mead optimizer
 to obtain parameter estimates. The \proglang{julia} implementation makes use of \proglang{julia}'s
 automatic differentiation in order to obtain gradients such that it can use the LBFGS algorithm for
 optimization. This enhances the numeric stability of the optimization and yields

@@ -10,6 +10,7 @@
 #' @param order The model orders to fit, a subset of 1 to 4 (default: `1:2`). Orders 3 and 4 are
 #' available on the RCPP backend only.
 #' @param julia if TRUE, \code{cocoSoc} is run with \proglang{julia} (default: FALSE)
+#' @param legacy logical, passed to `cocoReg`: if TRUE, the orders 1 and 2 are fitted by the dedicated implementation (default: FALSE; not available for orders 3 and 4).
 #' @param ... Additional arguments to be passed to the `cocoReg` function.
 #' 
 #' @author Manuel Huth
@@ -26,7 +27,7 @@
 #'
 #' @export
 cocoSoc <- function(data, models = "all", print.progress=TRUE,
-                       max_x_score=50, julia = FALSE, order = 1:2, ...
+                       max_x_score=50, julia = FALSE, order = 1:2, legacy = FALSE, ...
           ) {
   if (!is.numeric(order) || length(order) < 1 || anyNA(order) || !all(order %in% 1:4) || anyDuplicated(order))
     stop("Option 'order' must be a non-empty subset of 1, 2, 3, 4 without repeated values")
@@ -63,7 +64,7 @@ cocoSoc <- function(data, models = "all", print.progress=TRUE,
       
       name_mod <- paste0(name, o)
       
-      fits[[name_mod]] <- cocoReg(type, o, data_use, julia = julia, ...)
+      fits[[name_mod]] <- cocoReg(type, o, data_use, julia = julia, legacy = legacy, ...)
 
       scores[[name_mod]] <- cocoScore(fits[[name_mod]], max_x = max_x_score, julia = julia)
       index <- index + 1

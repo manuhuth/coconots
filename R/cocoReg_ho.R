@@ -1,5 +1,9 @@
-# Fit of the general order-3 and order-4 models (see src/higher_order.cpp; internally
-# also usable at orders 1 and 2, for comparison with the dedicated implementations).
+# Fit of the general order-1 to order-4 models (see src/higher_order.cpp). This is the
+# default of cocoReg(); the dedicated order-1/2 code is used with legacy = TRUE.
+# At orders 1 and 2 the natural parameters have the layout of the dedicated code (lag
+# sets {1}, {2}, {1,2} = alpha1, alpha2, alpha3), and the admissible region of
+# coco_ho_constraints() equals the one of the dedicated constrOptim:
+# sum(alpha) <= 1, 2 alpha1 + alpha3 <= 1, alpha >= 0, lambda >= 0, 0 <= eta <= 1.
 #
 # The likelihood is maximised over the box coordinates: the fractions u_T in
 # [1e-8, 1 - 1e-8] of the pattern rates that enter the next observation (one per
@@ -37,6 +41,14 @@ coco_ho_alpha_masks <- function(p) {
 #' @noRd
 coco_ho_par_names <- function(p, gp, k = 0L) {
   c(if (k == 0L) "lambda", coco_ho_alpha_names(p), if (gp) "eta",
+    if (k > 0L) paste0("beta", seq_len(k)))
+}
+
+#' Parameter names of the fits of order 1 and 2 (established layout: alpha, or
+#' alpha1, alpha2, alpha3 = the lag sets {1}, {2}, {1,2} of the generic model)
+#' @noRd
+coco_ho_par_names_12 <- function(p, gp, k = 0L) {
+  c(if (k == 0L) "lambda", if (p == 1L) "alpha" else paste0("alpha", 1:3), if (gp) "eta",
     if (k > 0L) paste0("beta", seq_len(k)))
 }
 
@@ -319,7 +331,7 @@ cocoReg_ho <- function(type, order, data, xreg = NULL, start = NULL, b.beta = -1
   if (is.data.frame(xreg)) xreg <- as.matrix(xreg)
   y <- as.numeric(data)
   if (anyNA(y) || any(y < 0) || any(y != round(y))) {
-    stop("For orders 3 and 4 the data must be nonnegative integer counts without missing values")
+    stop("The data must be nonnegative integer counts without missing values")
   }
   p <- as.integer(order)
   gp <- identical(type, "GP")
@@ -410,7 +422,7 @@ cocoReg_ho <- function(type, order, data, xreg = NULL, start = NULL, b.beta = -1
       fit_nat <- if (is.null(nt$derivs)) eval_nat(pars, "hessian") else nt$derivs
     }
   }
-  names(pars) <- coco_ho_par_names(p, gp, k)
+  names(pars) <- if (p <= 2L) coco_ho_par_names_12(p, gp, k) else coco_ho_par_names(p, gp, k)
 
   hes <- fit_nat$hessian
   vc <- coco_ho_face_vcov(hes, con$A[act, , drop = FALSE])
@@ -445,5 +457,5 @@ cocoReg_ho <- function(type, order, data, xreg = NULL, start = NULL, b.beta = -1
        "se" = se, "ts" = data, "type" = type, "order" = order, cov = xreg,
        "seasonality" = c(1, 2), "likelihood" = -fit_nat$value,
        "duration" = Sys.time() - start_time, julia_reg = NULL,
-       "link_function" = link_function)
+       "link_function" = link_function, "legacy" = FALSE)
 }

@@ -66,7 +66,7 @@ cocoScore <- function(coco, max_x = 50, julia=FALSE) {
                 "aic" = 2*length(coco$par) - 2 * coco$likelihood,
                 "bic" = length(coco$par) * log(length(coco$ts)) - 2 * coco$likelihood
                 ))
-  } else if (coco$order > 2) {
+  } else if (coco_use_generic(coco)) {
     res <- coco_ho_assess(coco, lower = max_x)
     list_out <- list("log.score" = mean(-log(res[, 1])),
                      "quad.score" = mean(-2 * res[, 1] + res[, 2]),

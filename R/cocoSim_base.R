@@ -22,7 +22,7 @@ cocoSim_base <- function(type, order, par, size, seasonality = c(1, 2), init = N
     stop("lambda must be a positive reel number")
   }
 
-  if (!((all(par[-1] > 0)) & all(par[-1] < 1))) {
+  if (!((all(par[-1] >= 0)) & all(par[-1] < 1))) {
     stop(" The autoregressive parameters and eta must be between zero and one")
   }
 

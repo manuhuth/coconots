@@ -11,6 +11,7 @@ cocoSoc(
   max_x_score = 50,
   julia = FALSE,
   order = 1:2,
+  legacy = FALSE,
   ...
 )
 }
@@ -28,6 +29,8 @@ of the score (defaul: \code{50})}
 
 \item{order}{The model orders to fit, a subset of 1 to 4 (default: \code{1:2}). Orders 3 and 4 are
 available on the RCPP backend only.}
+
+\item{legacy}{logical, passed to \code{cocoReg}: if TRUE, the orders 1 and 2 are fitted by the dedicated implementation (default: FALSE; not available for orders 3 and 4).}
 
 \item{...}{Additional arguments to be passed to the \code{cocoReg} function.}
 }

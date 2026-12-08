@@ -9,6 +9,33 @@
   computation as for orders 3 and 4); the order-2 moments are summed over the whole finite
   support instead of up to a mass of `1 - val.num`. `val.num` is no longer used. Poisson order 1 is unchanged.
 
+## Changes in behaviour
+
+* `cocoReg()` fits models of all orders (1 to 4) by the generic implementation by default
+  (new argument `legacy = FALSE`): box-constrained L-BFGS-B with the exact gradient, followed
+  by an active-set Newton method with the exact Hessian. The estimates for orders 1 and 2
+  can differ from earlier versions by about 1e-7, and by more where the former
+  Nelder-Mead / `constrOptim` fit had not converged. The parameter layout and names of
+  `coef()` are unchanged (order 2: the lag sets {1}, {2}, {1,2} are `alpha1`, `alpha2`,
+  `alpha3`), and the admissible region is the same. If the estimate lies on the boundary
+  of the admissible region (for example `alpha = 0`), the standard errors are those of the
+  model restricted to the active face, `NA` for the coefficients fixed by the face,
+  and a warning is issued.
+* `cocoReg(..., legacy = TRUE)` restores the previous behaviour for orders 1 and 2 (dedicated
+  kernels, `method_optim`, `constrained.optim`, start-value arguments, numerical Hessian). It is an
+  error for orders 3 and 4 and is ignored with `julia = TRUE`. The arguments `method_optim`,
+  `constrained.optim`, `start.val.adjust`, `replace.start.val`, `iteration.start.val` and
+  `method.hessian` have an effect only with `legacy = TRUE`; `b.beta` only sets the
+  starting values of the covariate coefficients on the generic path.
+* The fitted object has a field `legacy`. `cocoScore()`, `cocoPit()` and `predict()` (one-step
+  forecast) use the dedicated density code for a legacy fit and the generic code otherwise;
+  a fit without the field (older version, julia) is treated as legacy. `cocoBoot()` and
+  the simulation of the k-step forecast keep the dedicated simulators for orders 1 and 2.
+* `cocoSoc()` has an argument `legacy`, passed to `cocoReg()`.
+* The simulators for orders 1 and 2 accept `alpha = 0` and `eta = 0` without covariates
+  (previously the check required values strictly above zero), so that `cocoBoot()` and `predict()`
+  work for fits on the boundary.
+
 ## New features
 
 * `cocoScore()`, `cocoPit()`, `cocoResid()`, `cocoBoot()`, `predict()` and the `coco`

@@ -65,7 +65,7 @@ cocoPit <- function(coco, J = 10, conf.alpha = 0.05, julia=FALSE) {
     J_test <- J
     u <- getJuliaValue(coco_pit, "bins")
     d <- getJuliaValue(coco_pit, "Pit_values")
-  } else if (coco$order > 2) {
+  } else if (coco_use_generic(coco)) {
     data <- coco$ts
     par <- coco$par
     J_test <- J

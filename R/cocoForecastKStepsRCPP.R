@@ -75,7 +75,7 @@ forecastPathsRCPP <- function(fit, k, number_simulations, covariates, init) {
     if (par[1] <= 0) {
       stop("lambda must be a positive reel number")
     }
-    if (!((all(par[-1] > 0)) & all(par[-1] < 1))) {
+    if (!((all(par[-1] >= 0)) & all(par[-1] < 1))) {
       stop(" The autoregressive parameters and eta must be between zero and one")
     }
     n_par <- (if (gp) 3 else 2) + 2 * (order - 1)
