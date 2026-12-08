@@ -1606,9 +1606,14 @@ NumericMatrix ho_assess(int p, bool gp, NumericVector lambda, NumericVector alph
   }
   // moments of a history whose own box is above HO_BOX_OWN cells: the counts are too large (checked here, on
   // the main thread; the finite sum over r needs R up to sum(hist), which exceeds MAX_COUNT for such boxes)
-  // and the threads: every worker holds the tables of one pmf, at most (history box) x (MAX_COUNT + 1) cells;
-  // fewer threads if they do not fit under the cap together (as the covariate likelihood)
-  double per_thread = 0.0;
+  // and the threads: every worker holds the tables of one pmf, (history box) x (K + 2) cells with K at most
+  // twice the largest count (the limit starts at the largest count of the rows and doubles until the pmf has
+  // its mass; capped by MAX_COUNT). Worst case: the workers hold the largest boxes at the same time, so
+  // the number of threads is the largest n such that the n largest boxes fit under the cap together.
+  int kmax = std::max(lower, 8);
+  for (std::size_t i = 0; i < x.size(); ++i) kmax = std::max(kmax, x[i]);
+  const double ktab = std::min<double>(2.0 * kmax, MAX_COUNT) + 2.0;
+  std::vector<double> boxes(ng);
   for (int g = 0; g < ng; ++g) {
     double npref = 1.0;
     for (int j = 0; j < p; ++j) npref *= x[rows[g][0] + j] + 1.0;
@@ -1616,11 +1621,16 @@ NumericMatrix ho_assess(int p, bool gp, NumericVector lambda, NumericVector alph
       ho_error("the counts are too large for conditional moments at order " + std::to_string(p) +
                ": the box of the history has " + std::to_string(static_cast<long long>(npref)) +
                " cells (product of count + 1), above " + std::to_string(static_cast<long long>(HO_BOX_OWN)));
-    per_thread = std::max(per_thread, 8.0 * npref * (MAX_COUNT + 2.0) + 40.0 * npref * 2.0);
+    boxes[g] = npref;
   }
+  std::sort(boxes.begin(), boxes.end(), [](double a, double b) { return a > b; });
   const double fixed = 8.0 * shared.P.size() + 16.0 * n + 1e6;
-  const int nthreads = std::max(1, std::min(resolve_threads(ng, cores),
-                                            static_cast<int>(std::max(0.0, HO_MEM_CAP - fixed) / per_thread)));
+  int nthreads = resolve_threads(ng, cores), fit = 0;
+  for (double used = fixed; fit < nthreads; ++fit) {
+    used += boxes[fit] * (8.0 * ktab + 80.0);
+    if (used > HO_MEM_CAP) break;
+  }
+  nthreads = std::max(1, fit);
   parallel_for(ng, nthreads, [&](int, int g) {
     const std::vector<int>& R = rows[g];
     const int i0 = R[0];

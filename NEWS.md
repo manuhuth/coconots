@@ -1,13 +1,10 @@
-# coconots 2.0.5
-
-* `installJuliaPackages()` installs or updates Coconots.jl to version 0.2 or newer
-  (an existing 0.1.x installation was previously kept).
+# coconots (development version)
 
 ## Bug fixes
 
 * `cocoResid()` (affecting `cond.var`, Pearson residuals, `rstandard()`, `plot()` and
   `autoplot()`): the conditional variance of order-1 Generalized-Poisson models used the
-  binomial-thinning formula, which is too small for `eta > 0`. The conditional mean and variance
+  binomial-thinning formula, which is too small for `eta > 0` (in versions up to and including 2.0.5). The conditional mean and variance
   of all orders now come from the one-step predictive distribution (the same exact
   computation as for orders 3 and 4); the order-2 moments are summed over the whole finite
   support instead of up to a mass of `1 - val.num`. `val.num` is no longer used. Poisson order 1 is unchanged.
@@ -26,6 +23,15 @@
 * `cocoSoc()` has an argument `order` (default `1:2`); `order = 1:4` also fits orders 3 and 4.
 * New exported functions `dGP()` and `pGP()`: transition probability and distribution function
   of the models of order 1 to 4 given the last `order` observations.
+
+## Other changes
+
+* `installJuliaPackages()` installs or updates Coconots.jl to version 0.2 or newer
+  (an existing 0.1.x installation was previously kept).
+* Order 3 and 4 fits are projected onto the face of the active constraints, so that all component
+  rates of the estimate are nonnegative (within 1e-12, as required by `cocoSim()`).
+
+# coconots 2.0.5
 
 ## Bug fixes
 
@@ -56,8 +62,6 @@
 
 ## Other changes
 
-* Order 3 and 4 fits are projected onto the face of the active constraints, so that all component
-  rates of the estimate are nonnegative (within 1e-12, as required by `cocoSim()`).
 * `method.hessian` is deprecated and ignored with a warning; the Hessian is computed by
   automatic differentiation on both backends. The `numDeriv` dependency is removed.
 

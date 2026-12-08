@@ -16,8 +16,17 @@ coco_ho_assess <- function(coco, lower = 0L, tol = 1e-10, moments = FALSE) {
   alpha <- par[(if (cov) 0L else 1L) + seq_len(nU)]
   eta <- if (gp) par[(if (cov) 0L else 1L) + nU + 1L] else 0
   # orders 1 and 2 have dedicated fits that may end on the boundary alpha = 1, where the
-  # kernel is 0 * Inf: use the limit from inside
-  if (p > 2) coco_ho_check_par(alpha, eta, gp, p) else alpha <- pmin(alpha, 1 - 1e-12)
+  # kernel is 0 * Inf: check the box constraints of the dedicated validators, then use the
+  # limit from inside; the component rates must be nonnegative (as in coco_ho_check_par)
+  if (p > 2) {
+    coco_ho_check_par(alpha, eta, gp, p)
+  } else {
+    if (p == 1) validate_gp1_par(1, alpha, eta) else validate_gp2_par(1, alpha[1], alpha[2], alpha[3], eta)
+    alpha <- pmin(alpha, 1 - 1e-12)
+    if (any(ho_rates(alpha, p, TRUE)[-1] < -1e-12)) {
+      stop(sprintf("The alpha parameters imply a negative component rate for order %d", p))
+    }
+  }
   if (cov) {
     beta <- par[-seq_len(nU + gp)]
     lambda <- applyLinkFunctionVec(as.matrix(coco$cov) %*% beta, coco$link_function)

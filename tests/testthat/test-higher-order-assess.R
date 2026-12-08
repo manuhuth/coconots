@@ -175,7 +175,7 @@ test_that("fitted order 3 estimates are exactly admissible and usable by the ass
   fits <- c(list(soc$fits$PAR3), list(suppressWarnings(cocoReg("GP", 3, x, cores = 1))))
   for (fit in fits) {
     a <- unname(coef(fit)[seq_len(7) + 1])
-    expect_gte(min(ho_rates(a, 3L, TRUE)), 0)
+    expect_gte(min(ho_rates(a, 3L, TRUE)), -1e-12)   # tolerance of ho_check_rates()
     expect_true(all(a >= 0) && all(unname(coef(fit)) >= 0) && is.finite(fit$likelihood))
     sim <- cocoSim(order = 3, type = fit$type, par = unname(coef(fit)), length = 20)
     expect_length(sim, 20)
@@ -393,4 +393,18 @@ test_that("order-4 GP assessment with small counts, and a GP fit with eta = 0 eq
 test_that("moments of a history whose own box is too large stop with a clear error", {
   x <- as.integer(c(70, 70, 70, 70, 3))
   expect_error(ho_assess(4L, FALSE, 1, alpha4, 0, x, 0L, 1e-10, TRUE, 1L), "too large for conditional moments")
+})
+
+test_that("cocoResid rejects inadmissible order-1 and order-2 parameter vectors", {
+  set.seed(5)
+  x2 <- cocoSim(order = 2, type = "Poisson", par = c(1, 0.2, 0.1, 0.1), length = 60)
+  fit2 <- suppressWarnings(cocoReg("Poisson", 2, x2))
+  bad <- fit2; bad$par[2] <- 1.5
+  expect_error(cocoResid(bad), "between or equal to zero and one")
+  bad <- fit2; bad$par[3] <- -0.1
+  expect_error(cocoResid(bad), "between or equal to zero and one")
+  x1 <- cocoSim(order = 1, type = "Poisson", par = c(1, 0.3), length = 60)
+  bad <- suppressWarnings(cocoReg("Poisson", 1, x1)); bad$par[2] <- 1.2
+  expect_error(cocoResid(bad), "between or equal to zero and one")
+  expect_true(all(is.finite(cocoResid(fit2)$cond.var)))
 })
