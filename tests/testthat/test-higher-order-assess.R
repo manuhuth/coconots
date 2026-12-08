@@ -487,3 +487,19 @@ test_that("cocoBoot works with a single lag", {
     expect_equal(dim(b$confidence), c(1, 2))
   }
 })
+
+test_that("conditional moments stay finite when the window pmf underflows (alpha sum at 1)", {
+  a <- c(0.0228758, 0.9510390, 0.0260849)
+  a <- a / sum(a) * (1 - 3e-7)
+  fit <- list(par = c(lambda = 0.25, alpha_1 = a[1], alpha_2 = a[2], alpha_12 = a[3], eta = 0),
+              ts = c(30L, 31L, 32L, 32L, 33L, 34L, 33L), type = "GP", order = 2, cov = NULL,
+              link_function = "log")
+  A <- coco_ho_assess(fit, moments = TRUE, cores = 1)
+  expect_true(all(is.finite(A)))
+  expect_true(all(A[, 7] > 0))
+  # exact finite-sum reference for the first history
+  th <- 0.25 * ho_rates(a, 2L, TRUE)
+  ref <- ho_rmoments_ref(2L, th, 0, TRUE, c(30L, 31L))
+  expect_equal(A[1, 6], ref[1] + 0.25, tolerance = 1e-8)
+  expect_equal(A[1, 7], ref[2] + 0.25, tolerance = 1e-8)
+})

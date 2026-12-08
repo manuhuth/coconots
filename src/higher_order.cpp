@@ -2365,6 +2365,20 @@ NumericMatrix ho_assess(int p, bool gp, NumericVector lambda, NumericVector alph
     for (int k = K; k >= 0; --k) suf[k] = suf[k + 1] + F[k];
     if (moments) {
       ho_rmoments_fast(p, theta.data(), eta, gp, &x[i0], use_shared ? &shared : 0, ws.data(), Ks, mean, var);
+      if (!(std::isfinite(mean) && std::isfinite(var) && var >= 0.0)) {
+        // The size-biased formula divides by the joint pmf of the lag window, which underflows to 0 when the
+        // window rates are huge (alpha sum at 1, small innovation rate) and can cancel in the variance. The law
+        // of R given the history is normalised and stays finite: take the moments from it.
+        if (p > 1) {
+          double mass = 0.0, m1 = 0.0, m2 = 0.0;
+          for (std::size_t r = 0; r < gr.size(); ++r) mass += gr[r];
+          for (std::size_t r = 0; r < gr.size(); ++r) m1 += r * gr[r] / mass;
+          for (std::size_t r = 0; r < gr.size(); ++r) m2 += (r - m1) * (r - m1) * gr[r] / mass;
+          mean = m1; var = m2;
+        } else {
+          ho_rmoments(p, theta.data(), eta, gp, &x[i0], mean, var);
+        }
+      }
       mean += lam / (1.0 - eta);
       var += lam / std::pow(1.0 - eta, 3);
     }
