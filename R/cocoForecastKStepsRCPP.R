@@ -2,19 +2,19 @@ cocoForecastKStepsRCPP <- function(fit, k=1, number_simulations=500, covariates=
 
   init <- utils::tail(fit$ts, fit$order)
 
-  # All paths in one C++ call (forecastPathsBase / forecastPathsCov): each
-  # path is the series the per-path cocoSim_base / cocoSim_cov(init = init)
-  # call below returned for the same RNG state (same model, draw order and
-  # covariate alignment), so the procedure is unchanged. The R loop remains
-  # for inputs outside the regular case.
-  out_matrix <- if (fit$order > 2) {
+  # Generic fits (coco_use_generic): all paths in one multi-path call of the generic simulator.
+  # Dedicated fits of order 1 and 2: all paths in one C++ call (forecastPathsBase /
+  # forecastPathsCov): each path is the series the per-path cocoSim_base / cocoSim_cov(init = init)
+  # call below returned for the same RNG state (same model, draw order and covariate
+  # alignment). The R loop remains for inputs outside the regular case.
+  out_matrix <- if (coco_use_generic(fit)) {
     cocoSim_ho(fit$type, fit$order, fit$par, k, covariates[seq_len(k), , drop = FALSE], init,
                fit$link_function, nrep = number_simulations)
   } else forecastPathsRCPP(fit, k, number_simulations, covariates, init)
 
   if (is.null(out_matrix)) {
     run_sim <- function(i){
-      # orders 1 and 2 only (order > 2 never gets here: cocoSim_ho returns a matrix)
+      # dedicated fits of order 1 and 2 only (generic fits never get here: cocoSim_ho returns a matrix)
       #cannot be cocosim as the init argument is not available in cocoSim
       if (!is.null(covariates)){
         output <- cocoSim_cov(fit$type, order = fit$order, par = fit$par,

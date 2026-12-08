@@ -27,6 +27,19 @@
   `constrained.optim`, `start.val.adjust`, `replace.start.val`, `iteration.start.val` and
   `method.hessian` have an effect only with `legacy = TRUE`; `b.beta` only sets the
   starting values of the covariate coefficients on the generic path.
+* `cocoSim()` for orders 1 and 2 (RCPP backend) uses the generic simulator of orders 3 and 4
+  by default (new argument `legacy = FALSE`). Seeded simulations at orders 1 and 2 give
+  different draws than in versions up to and including 2.0.5 (the distribution is the same):
+  without covariates and without `init` the first `order` values are an exact draw from the
+  stationary law and no burn-in of 200 observations is used, and the start values are no
+  longer drawn from the innovation distribution. `legacy = TRUE` restores the dedicated
+  simulator with its former draws. The argument is ignored with `julia = TRUE`.
+* `cocoBoot()` and the k-step forecast of `predict()` simulate all replicates or paths of a fit
+  with `legacy = FALSE` (the default of `cocoReg()`) in one multi-path call of the generic
+  simulator, also at orders 1 and 2; seeded results differ from earlier versions. Without
+  covariates the bootstrap replicates start from the exact stationary law, with covariates
+  from the first `order` observations. Fits with `legacy = TRUE`, Julia fits and fit objects
+  without the field `legacy` keep the dedicated simulators.
 * The fitted object has a field `legacy`. `cocoScore()`, `cocoPit()` and `predict()` (one-step
   forecast) use the dedicated density code for a legacy fit and the generic code otherwise;
   a fit without the field (older version, julia) is treated as legacy. `cocoBoot()` and

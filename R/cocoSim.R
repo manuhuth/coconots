@@ -17,6 +17,7 @@
 #' @param julia If TRUE, the \proglang{julia} implementation is used. In this case, init is ignored but it might be faster (default: FALSE).
 #' @param link_function Specifies the link function for the conditional mean of the innovation (\eqn{\lambda}). The default is `log`, but other available options include `identity`, `relu`, and `softplus`. This parameter is applicable only when covariates are used. Note that using the `identity` link function may result in \eqn{\lambda} becoming negative. To prevent this, ensure all covariates are positive and restrict the parameter \eqn{\beta} to positive values.
 #' @param julia_seed Seed for the \proglang{julia} implementation. Only used if \proglang{julia} equals TRUE.
+#' @param legacy logical, only for orders 1 and 2 on the RCPP backend (ignored if \code{julia = TRUE}; orders 3 and 4 always use the generic simulator). If FALSE (default), the series is simulated by the generic simulator that is used for all orders: the carried-over part of the past is drawn by inverse transform with one uniform per observation, the innovation is added; without covariates and without \code{init} the first \code{order} values are an exact draw from the stationary law and no burn-in is used. If TRUE, the dedicated simulator of versions up to 2.0.5 is used, which draws the start values from the innovation distribution and, without covariates and without \code{init}, discards a burn-in of 200 observations. The two give series with the same distribution but different draws for the same seed.
 #' @return a vector of the simulated time series 
 #' @details The function checks for valid input of the type, order, parameters, and initial data
 #' before generating the time series.
@@ -56,7 +57,8 @@
 #' @export
 
 cocoSim <- function(type, order, par, length, xreg = NULL, init = NULL, 
-                    julia=FALSE, julia_seed = NULL, link_function="log") {
+                    julia=FALSE, julia_seed = NULL, link_function="log",
+                    legacy = FALSE) {
   seasonality <- c(1, 2) #will be used as argument in future versions
   
   if (!is.null(init)) {
@@ -109,6 +111,9 @@ cocoSim <- function(type, order, par, length, xreg = NULL, init = NULL,
       }
       return(coco_check_simulated(cocoSimJulia(type, order, par, length, xreg, link_function)))
     }
+    if (!legacy) {
+      return(coco_check_simulated(cocoSim_ho(type, order, par, length, xreg, init, link_function)))
+    }
     
     size <- length + length_burn_in + init_add
     output <- cocoSim_base(type = type, order = order, par = par, size = size,
@@ -141,6 +146,9 @@ cocoSim <- function(type, order, par, length, xreg = NULL, init = NULL,
     if (julia){
       setJuliaSeed(julia_seed)
       return(coco_check_simulated(cocoSimJulia(type, order, par, length, xreg, link_function)))
+    }
+    if (!legacy) {
+      return(coco_check_simulated(cocoSim_ho(type, order, par, length, xreg, init, link_function)))
     }
     size <- length + init_add
     output <- cocoSim_cov(

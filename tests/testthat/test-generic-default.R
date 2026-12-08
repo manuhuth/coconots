@@ -51,18 +51,25 @@ test_that("generic default agrees with legacy = TRUE (fit, assessment, forecasts
       n <- min(length(f_g$density), length(f_l$density))
       expect_equal(f_g$density[1:n], f_l$density[1:n], tolerance = 1e-10)
       expect_equal(f_g$mode, f_l$mode)
-      # bootstrap and k-step forecast simulate with the dedicated simulators for both
-      set.seed(5)
-      b_g <- cocoBoot(g, numb.lags = 4, rep.Bootstrap = 30)
-      set.seed(5)
-      b_l <- cocoBoot(gl, numb.lags = 4, rep.Bootstrap = 30)
-      expect_identical(b_g$confidence, b_l$confidence)
+      # bootstrap and k-step forecast: the generic simulator for the default fit, the dedicated
+      # simulators for the legacy fit (different draws for the same seed); each is reproducible
+      boot_ci <- function(fit, seed) {
+        set.seed(seed)
+        cocoBoot(fit, numb.lags = 4, rep.Bootstrap = 30)$confidence
+      }
+      expect_identical(boot_ci(g, 5), boot_ci(g, 5))
+      expect_identical(boot_ci(gl, 5), boot_ci(gl, 5))
+      expect_false(identical(boot_ci(g, 5), boot_ci(gl, 5)))
       xk <- if (cov) gd_xreg(5)[1:3, ] else NULL
-      set.seed(6)
-      k_g <- predict(g, k = 3, number_simulations = 50, xcast = xk)
-      set.seed(6)
-      k_l <- predict(gl, k = 3, number_simulations = 50, xcast = xk)
-      expect_identical(k_g[[2]]$density, k_l[[2]]$density)
+      kstep <- function(fit, seed) {
+        set.seed(seed)
+        predict(fit, k = 3, number_simulations = 50, xcast = xk)
+      }
+      k_g <- kstep(g, 6)
+      k_l <- kstep(gl, 6)
+      expect_identical(kstep(g, 6)[[2]]$density, k_g[[2]]$density)
+      expect_identical(kstep(gl, 6)[[2]]$density, k_l[[2]]$density)
+      expect_equal(sum(k_g[[2]]$density), 1, tolerance = 1e-10)
       expect_equal(k_g[[1]]$density[1:n], k_l[[1]]$density[1:n], tolerance = 1e-10)
       # the fit with covariates is also a valid input to cocoResid
       expect_true(all(is.finite(residuals(g))))

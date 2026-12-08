@@ -13,7 +13,8 @@ cocoSim(
   init = NULL,
   julia = FALSE,
   julia_seed = NULL,
-  link_function = "log"
+  link_function = "log",
+  legacy = FALSE
 )
 }
 \arguments{
@@ -40,6 +41,8 @@ for more information on the usage.}
 \item{julia_seed}{Seed for the \proglang{julia} implementation. Only used if \proglang{julia} equals TRUE.}
 
 \item{link_function}{Specifies the link function for the conditional mean of the innovation (\eqn{\lambda}). The default is \code{log}, but other available options include \code{identity}, \code{relu}, and \code{softplus}. This parameter is applicable only when covariates are used. Note that using the \code{identity} link function may result in \eqn{\lambda} becoming negative. To prevent this, ensure all covariates are positive and restrict the parameter \eqn{\beta} to positive values.}
+
+\item{legacy}{logical, only for orders 1 and 2 on the RCPP backend (ignored if \code{julia = TRUE}; orders 3 and 4 always use the generic simulator). If FALSE (default), the series is simulated by the generic simulator that is used for all orders: the carried-over part of the past is drawn by inverse transform with one uniform per observation, the innovation is added; without covariates and without \code{init} the first \code{order} values are an exact draw from the stationary law and no burn-in is used. If TRUE, the dedicated simulator of versions up to 2.0.5 is used, which draws the start values from the innovation distribution and, without covariates and without \code{init}, discards a burn-in of 200 observations. The two give series with the same distribution but different draws for the same seed.}
 }
 \value{
 a vector of the simulated time series

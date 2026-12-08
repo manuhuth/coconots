@@ -9,6 +9,7 @@
 #' @return an object of class cocoBoot. It contains the bootstrapped confidence intervals
 #' of the autocorrelations and information on the model specifications.
 #' @details Bootstrap-generated acceptance envelopes for the autocorrelation function provides an overall evaluation by comparing it with the sample autocorrelation function in a joint plot. 
+#' On the RCPP backend, the replicates of a fit with \code{legacy = FALSE} (the default of \code{\link{cocoReg}}; all orders) are simulated by the generic simulator in one multi-path call: without covariates each replicate starts from the exact stationary law of the window and no burn-in is used, with covariates each replicate starts from the first \code{order} observations. A fit with \code{legacy = TRUE} (orders 1 and 2) uses the dedicated simulators of earlier versions (burn-in of 200 observations without covariates).
 #' @importFrom forecast Acf
 #' @importFrom matrixStats rowQuantiles
 #' @importFrom ggplot2 autoplot
@@ -86,7 +87,8 @@ cocoBoot <- function(coco, numb.lags = 21, rep.Bootstrap = 1000,
     # alignment and draw order of the random numbers) and its ACF is the
     # stats::acf estimate forecast::Acf returned, so the procedure is
     # unchanged; the thinning distributions are memoized across replicates.
-    if (coco$order > 2) {
+    use_generic <- coco_use_generic(coco)
+    if (use_generic) {
       ac <- coco_ho_boot_acf(coco, nlags, nB)
     } else if ((is.null(coco$cov)) ) {
       # cocoSim(length = T + 10) with its burn-in of 200, first 10 values dropped
@@ -104,7 +106,7 @@ cocoBoot <- function(coco, numb.lags = 21, rep.Bootstrap = 1000,
     }
 
 
-    if (!is.null(coco$cov) && coco$order <= 2) {
+    if (!use_generic && !is.null(coco$cov)) {
       # cocoSim(length = T, xreg = xreg) without burn-in
       xreg <- as.matrix(coco$cov)
       link_function <- coco$link_function

@@ -55,7 +55,7 @@ the models included here are provided in Jung and Tremayne (2011), maximum
 likelihood estimates replace the true model parameters.
 For k>1 forecast distributions are estimated using a parametric bootstrap. See Jung and Tremanye (2006).
 Out-of-sample values
-for covariates can be provided, if necessary. Models of order 3 and 4 are forecast with the RCPP
+for covariates can be provided, if necessary. The paths of the bootstrap are simulated by the generic simulator for a fit with \code{legacy = FALSE} and by the dedicated simulators for a fit with \code{legacy = TRUE} (orders 1 and 2). Models of order 3 and 4 are forecast with the RCPP
 backend only (\code{julia = TRUE} is not available for them).
 
 for k > 1
