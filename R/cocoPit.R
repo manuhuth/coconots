@@ -256,6 +256,7 @@ cocoPit <- function(coco, J = 10, conf.alpha = 0.05, julia=FALSE) {
   end.time <- Sys.time()
 
   time <- end.time - start.time
+  if (coco$order > 2) J <- J + 1  # as in the order-1/2 branch (print and summary subtract 1)
   list_out <- list(
     "type" = coco$type, "order" = coco$order, "ts" = coco$ts, "alpha" = conf.alpha,
     "par" = par, "PIT values" = d, "duration" = time, "p_value" = pval,

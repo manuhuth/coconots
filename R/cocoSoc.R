@@ -28,7 +28,8 @@
 cocoSoc <- function(data, models = "all", print.progress=TRUE,
                        max_x_score=50, julia = FALSE, order = 1:2, ...
           ) {
-  if (!all(order %in% 1:4)) stop("Option 'order' must be a subset of 1, 2, 3, 4")
+  if (!is.numeric(order) || length(order) < 1 || anyNA(order) || !all(order %in% 1:4) || anyDuplicated(order))
+    stop("Option 'order' must be a non-empty subset of 1, 2, 3, 4 without repeated values")
   order <- sort(unique(order))
   # the models of order o are fitted to data[-(1:(max(order) - o))], so that all
   # use the observations after the first max(order); the largest order is fitted

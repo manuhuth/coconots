@@ -1391,15 +1391,13 @@ void ho_rmoments_box(const LagBox& B, int p, const double* th, const double* w, 
   var = S2 / P[c0] - mean * mean;
 }
 
-// ho_rmoments_box on the shared box (if not null) or on a box of the history alone; the finite
-// sum over r (ho_rmoments) if that box is too large.
+// ho_rmoments_box on the shared box (if not null) or on a box of the history alone (at most
+// HO_BOX_OWN cells, checked by ho_assess).
 void ho_rmoments_fast(int p, const double* theta, double eta, bool gp, const int* hist, const LagBox* shared,
                       const double* ws, int Ks, double& mean, double& var) {
   if (shared) { ho_rmoments_box(*shared, p, theta, ws, Ks, hist, mean, var); return; }
   int ext[HO_MAX_D], K = 1;
-  double cells = 1.0;
-  for (int j = 0; j < p; ++j) { ext[j] = hist[j] + 1; cells *= ext[j]; K = std::max(K, hist[j]); }
-  if (cells > HO_BOX_OWN) { ho_rmoments(p, theta, eta, gp, hist, mean, var); return; }
+  for (int j = 0; j < p; ++j) { ext[j] = hist[j] + 1; K = std::max(K, hist[j]); }   // cells <= HO_BOX_OWN (ho_assess)
   if (!gp) K = 1;
   std::vector<double> w;
   ho_borel<double>(eta, K, gp, w);
@@ -1441,7 +1439,7 @@ std::vector<double> ho_density(int p, std::vector<double> theta, double eta, boo
 // (columns 1-5: sums of the pmf over 0..K, K the upper limit below; the moments are
 // exact, E R + lambda/(1-eta) and Var R + lambda/(1-eta)^3 with R the carried-over
 // part, see ho_rmoments_box (size biasing; ho_rmoments, the finite sum over r, is the reference
-// and the fallback for large counts); NA if moments = false). lambda: one value
+// for tests); NA if moments = false). lambda: one value
 // (constant rate: one pmf per distinct history) or one per row (covariates,
 // lambda_t = link(x_t' beta): one pmf per row). The upper limit K of a pmf
 // starts at max(lower, x_t over the rows sharing the history) and doubles
@@ -1511,7 +1509,24 @@ NumericMatrix ho_assess(int p, bool gp, NumericVector lambda, NumericVector alph
       use_shared = true;
     }
   }
-  parallel_for(ng, resolve_threads(ng, cores), [&](int, int g) {
+  // moments of a history whose own box is above HO_BOX_OWN cells: the counts are too large (checked here, on
+  // the main thread; the finite sum over r needs R up to sum(hist), which exceeds MAX_COUNT for such boxes)
+  // and the threads: every worker holds the tables of one pmf, at most (history box) x (MAX_COUNT + 1) cells;
+  // fewer threads if they do not fit under the cap together (as the covariate likelihood)
+  double per_thread = 0.0;
+  for (int g = 0; g < ng; ++g) {
+    double npref = 1.0;
+    for (int j = 0; j < p; ++j) npref *= x[rows[g][0] + j] + 1.0;
+    if (moments && !use_shared && npref > HO_BOX_OWN)
+      ho_error("the counts are too large for conditional moments at order " + std::to_string(p) +
+               ": the box of the history has " + std::to_string(static_cast<long long>(npref)) +
+               " cells (product of count + 1), above " + std::to_string(static_cast<long long>(HO_BOX_OWN)));
+    per_thread = std::max(per_thread, 8.0 * npref * (MAX_COUNT + 2.0) + 40.0 * npref * 2.0);
+  }
+  const double fixed = 8.0 * shared.P.size() + 16.0 * n + 1e6;
+  const int nthreads = std::max(1, std::min(resolve_threads(ng, cores),
+                                            static_cast<int>(std::max(0.0, HO_MEM_CAP - fixed) / per_thread)));
+  parallel_for(ng, nthreads, [&](int, int g) {
     const std::vector<int>& R = rows[g];
     const int i0 = R[0];
     const double lam = lambda[cov ? i0 : 0];

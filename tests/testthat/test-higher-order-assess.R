@@ -317,3 +317,80 @@ test_that("the moments use per-history boxes when the shared box is too large", 
   # order 4: shared box over 2^24 cells, each history alone small (per-history boxes)
   chk(as.integer(c(170, 0, 0, 0, 170, 0, 0, 0, 1, 2)), 4L, alpha4, 5)
 })
+
+# a fit object without refitting (the assessment functions read par, ts, type, order, cov, link_function)
+ho_fake_fit <- function(type, p, par, ts, cov = NULL, link = "log")
+  structure(list(par = par, ts = ts, type = type, order = p, cov = cov, link_function = link,
+                 likelihood = 0), class = "coco")
+
+test_that("cocoPit stores the number of bins plus one for every order", {
+  set.seed(21)
+  x1 <- cocoSim(order = 1, type = "Poisson", par = c(1, 0.4), length = 80)
+  x3 <- cocoSim(order = 3, type = "Poisson", par = c(1, alpha3), length = 80)
+  p1 <- cocoPit(ho_fake_fit("Poisson", 1, c(1, 0.4), x1), J = 5)
+  p3 <- cocoPit(ho_fake_fit("Poisson", 3, c(1, alpha3), x3), J = 5)
+  expect_equal(p3$J, p1$J)
+  expect_equal(p3$J, 6)
+  expect_equal(summary(p3)$n_bins, summary(p1)$n_bins)
+  expect_equal(summary(p3)$n_bins, 5)
+  expect_output(print(p3), "Number of bins: 5")
+})
+
+test_that("cocoSoc checks the argument order", {
+  x <- cocoSim(order = 1, type = "Poisson", par = c(1, 0.4), length = 30)
+  for (o in list(integer(0), 1.5, 0, 5, NA, c(1, 1), c(1, NA), "1"))
+    expect_error(cocoSoc(x, order = o, print.progress = FALSE), "Option 'order'")
+})
+
+test_that("at the truncation cap the scores equal the direct computation on 0..170", {
+  x <- rep(100L, 4)
+  expect_warning(res <- ho_assess(1L, TRUE, 20, 0.5, 0.9, x, 0L, 1e-10, FALSE, 1L), "less than 1 -")
+  expect_equal(unname(res[, 1:5]), unname(ho_direct(x, 1, 20, 0.5, 0.9, TRUE, xmax = 170)[, 1:5]),
+               tolerance = 1e-10)
+  fit <- ho_fake_fit("GP", 3, c(1, alpha3, 0.9), rep(c(20L, 22L, 19L), 3))
+  expect_warning(s <- cocoScore(fit, max_x = 10), "less than 1 -")
+  d <- ho_direct(fit$ts, 3, 1, alpha3, 0.9, TRUE, xmax = 170)
+  expect_equal(c(s$log.score, s$quad.score, s$rps.score),
+               c(mean(-log(d[, 1])), mean(-2 * d[, 1] + d[, 2]), mean(d[, 3])), tolerance = 1e-10)
+})
+
+test_that("covariates enter the order-3 pmf, scores and forecasts at their own time points", {
+  set.seed(22)
+  X <- cbind(1, sin(2 * pi * (1:40) / 15))
+  par <- c(alpha3, 0.1, 0.2, 0.4)
+  x <- suppressWarnings(cocoSim(order = 3, type = "GP", par = par, length = 40, xreg = X))
+  fit <- ho_fake_fit("GP", 3, par, x, cov = X)
+  lam <- exp(drop(X %*% par[9:10]))
+  dg <- function(t, k) dGP(k, x[(t - 3):(t - 1)], c(lam[t], alpha3, 0.1))
+  # one-step forecast with the covariate row of time T + 1
+  xc <- c(1, 0.7)
+  f <- predict(fit, xcast = xc)[[1]]$density
+  expect_equal(f, dGP(seq_along(f) - 1, tail(x, 3), c(exp(sum(xc * par[9:10])), alpha3, 0.1)), tolerance = 1e-10)
+  # scores: observation t = 4 is the first one assessed, with the covariate row 4
+  s <- cocoScore(fit)
+  ld <- vapply(4:40, function(t) dg(t, x[t]), 1)
+  expect_equal(s$log.score, mean(-log(ld)), tolerance = 1e-10)
+  expect_equal(ho_assess(3L, TRUE, lam[-(1:3)], alpha3, 0.1, as.integer(x), 50L, 1e-10, FALSE, 1L)[1, 1],
+               dg(4, x[4]), tolerance = 1e-10)
+})
+
+test_that("order-4 GP assessment with small counts, and a GP fit with eta = 0 equals the Poisson fit", {
+  set.seed(23)
+  x <- cocoSim(order = 4, type = "Poisson", par = c(0.9, alpha4), length = 25)
+  fit <- ho_fake_fit("GP", 4, c(0.9, alpha4, 0.15), x)
+  s <- cocoScore(fit, max_x = 15)
+  d <- ho_direct(x, 4, 0.9, alpha4, 0.15, TRUE, xmax = 60)
+  expect_equal(c(s$log.score, s$quad.score, s$rps.score),
+               c(mean(-log(d[, 1])), mean(-2 * d[, 1] + d[, 2]), mean(d[, 3])), tolerance = 1e-8)
+  expect_equal(sum(cocoPit(fit, J = 4)[["PIT values"]]), 1)
+  fp <- ho_fake_fit("Poisson", 4, c(0.9, alpha4), x)
+  fg <- ho_fake_fit("GP", 4, c(0.9, alpha4, 0), x)
+  expect_equal(unlist(cocoScore(fg, max_x = 15))[1:3], unlist(cocoScore(fp, max_x = 15))[1:3],
+               tolerance = 1e-10)
+  expect_equal(cocoPit(fg, J = 4)[["PIT values"]], cocoPit(fp, J = 4)[["PIT values"]], tolerance = 1e-10)
+})
+
+test_that("moments of a history whose own box is too large stop with a clear error", {
+  x <- as.integer(c(70, 70, 70, 70, 3))
+  expect_error(ho_assess(4L, FALSE, 1, alpha4, 0, x, 0L, 1e-10, TRUE, 1L), "too large for conditional moments")
+})

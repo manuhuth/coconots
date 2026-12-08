@@ -380,3 +380,26 @@ test_that("counts and memory limits stop with clear errors on the main thread", 
   expect_error(ho_eval(pr, c(rep(0.05, 15), 0, 0), TRUE, FALSE, cbind(1, rep(0, 12)), "log", "adjoint", 2L),
                "above the cap|memory cap")
 })
+
+test_that("order-3 orientation: alpha_j acts on x_{t-j}, and dGP equals a brute-force enumeration", {
+  conv <- function(f, g) vapply(seq_along(f), function(i) sum(f[1:i] * g[i:1]), 1)
+  M <- 40
+  # only the single lag set j (j = 2, 3): Poisson innovation plus Binomial(x_{t-j}, alpha) thinning
+  for (j in 2:3) {
+    a <- numeric(7); a[j] <- 0.3
+    h <- c(1, 2, 3); h[4 - j] <- 4
+    expect_equal(dGP(0:M, h, c(1.2, a, 0)), conv(dpois(0:M, 1.2), dbinom(0:M, 4, 0.3)), tolerance = 1e-10)
+  }
+  # distinct alphas for all seven lag sets, histories that are reverses of each other
+  alpha <- c(0.16, 0.1, 0.06, 0.05, 0.04, 0.03, 0.02)
+  theta <- ho_theta(0.7, alpha, 3)
+  expect_true(all(theta >= 0))
+  P <- ho_brute_joint(theta, 0.2, 3, 3, TRUE)
+  q <- list()
+  for (h in list(c(2, 0, 1), c(1, 0, 2))) {
+    full <- vapply(0:3, function(x) P[matrix(c(h, x) + 1, 1)], 0)
+    q[[length(q) + 1]] <- dGP(0:3, h, c(0.7, alpha, 0.2))
+    expect_equal(q[[length(q)]] / q[[length(q)]][1], full / full[1], tolerance = 1e-10)
+  }
+  expect_gt(max(abs(q[[1]] - q[[2]])), 1e-3)
+})
