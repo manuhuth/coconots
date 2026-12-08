@@ -36,8 +36,15 @@
 
 // [[Rcpp::depends(Rcpp)]]
 
+#if defined(__APPLE__)
+# include <malloc/malloc.h>
+#elif defined(__GLIBC__)
+# include <malloc.h>
+#endif
+
 namespace {
 
+const double HO_WORK_SHARE = 0.85; // share of the budget of ho_assess the workspaces hold together (the rest: allocator slack, R)
 const double HO_MEM_CAP = 2e9;     // bytes allowed for everything one evaluation allocates
 const int HO_MAX_D = 5;            // window length p + 1 <= 5
 const double HO_CHUNK_WORK = 2e4;  // inner-loop terms per work item of a wavefront level (see ho_run_work)
@@ -158,7 +165,8 @@ void ho_close(int pd, const int* ext, const int* pstr, int K, int rule, const in
               std::size_t n, M& plen, std::vector<std::vector<int32_t> >& lv) {
   int maxlev = 0;
   for (int j = 0; j < pd; ++j) maxlev += ext[j] - 1;
-  lv.assign(maxlev + 1, std::vector<int32_t>());
+  lv.resize(maxlev + 1);   // (capacity of the inner vectors is kept for the reuse of a layout)
+  for (std::size_t l = 0; l < lv.size(); ++l) lv[l].clear();
   int c[HO_MAX_D];
   for (std::size_t i = 0; i < n; ++i) {
     const int po = opo[i];
@@ -211,6 +219,16 @@ struct Layout {
   std::vector<int> cpos, clev;        // chunk c = prefix positions cpos[c]..cpos[c+1]-1; level l = chunks clev[l]..
                                       // (a chunk is a work item: about HO_CHUNK_WORK terms, whatever the thread count)
   std::vector<int32_t> wcell, wcnt;   // distinct windows (cell, multiplicity), ascending
+  std::vector<std::vector<int32_t> > lvs;   // scratch of build (prefixes by level), kept for reuse
+  std::vector<double> wks;                  // scratch of build (work per prefix)
+
+  // bytes held by the vectors of the layout (capacity, scratch included)
+  double cap_bytes() const {
+    double b = 4.0 * (pstart.capacity() + pref.capacity() + wcell.capacity() + wcnt.capacity() + cpos.capacity() +
+                      clev.capacity()) + plen.capacity() + 8.0 * wks.capacity() + sizeof(HoIndex::Slot) * static_cast<double>(hx.s.capacity());
+    for (std::size_t l = 0; l < lvs.size(); ++l) b += 4.0 * lvs[l].capacity();
+    return b;
+  }
 
   int poff(int pos) const { return dense ? pos : pref[pos]; }
   // run start and length of prefix po (length 0: not in the closure); H = hashed
@@ -308,7 +326,7 @@ struct Layout {
       key[i] = po;
       olen[i] = win[i * d + pd] + 1;
     }
-    std::vector<std::vector<int32_t> > lv;
+    std::vector<std::vector<int32_t> >& lv = lvs;
     if (hashed) {
       plen.clear(); pstart.clear();
       hx.reset(10);
@@ -344,7 +362,8 @@ struct Layout {
     }
     // chunks of about HO_CHUNK_WORK terms inside every level, at most about
     // HO_LEVEL_CHUNKS per level (the gradient keeps one accumulator per chunk)
-    std::vector<double> wk(pref.size());
+    std::vector<double>& wk = wks;
+    wk.resize(pref.size());
     int c[HO_MAX_D];
     work = 0;
     for (std::size_t k = 0; k < pref.size(); ++k) {
@@ -1138,17 +1157,28 @@ void ho_box_fill(BoxPair& B, int p, const double* th, const double* w, int Ke, c
   ho_fill<double>(B.l0, m.data(), w, Ke, B.p0.data(), 1);
 }
 
-// Memory budget shared by the threads of ho_assess: a table evaluation waits until the bytes of its
-// tables are free. A request is at most the cap (checked by the caller), others release when done.
+// Memory budget shared by the workers of ho_assess. A worker holds its workspace (HoWork) and has
+// charged its capacity here; it grows the charge if the workspace has to grow. If the bytes are not
+// free it gives back everything it holds and waits for the whole amount, so waiting workers hold
+// nothing and a request of at most the cap (checked by the caller) is always granted in the end.
 struct MemGate {
   std::mutex mu;
   std::condition_variable cv;
-  double cap, free_bytes;
-  explicit MemGate(double c) : cap(c), free_bytes(c) {}
+  double hard, cap, free_bytes;   // hard: largest request granted (when nothing else is held); cap: budget of all workers
+  std::atomic<int> waiting{0};   // workers waiting in acquire
+  MemGate(double h, double share) : hard(h), cap(h * share), free_bytes(h * share) {}
   void acquire(double b) {
     std::unique_lock<std::mutex> lk(mu);
-    cv.wait(lk, [&] { return free_bytes >= b; });
+    ++waiting;
+    cv.wait(lk, [&] { return free_bytes >= std::min(b, cap); });
+    --waiting;
     free_bytes -= b;
+  }
+  bool grow(double& held, double want) {   // raise the charge held to want if the difference is free
+    std::lock_guard<std::mutex> lk(mu);
+    if (free_bytes < want - held) return false;
+    free_bytes -= want - held; held = want;
+    return true;
   }
   void release(double b) {
     { std::lock_guard<std::mutex> lk(mu); free_bytes += b; }
@@ -1156,26 +1186,70 @@ struct MemGate {
   }
 };
 
+// Freed blocks of some allocators stay resident (macOS keeps differently sized large blocks, seen as
+// several times the live bytes in the peak resident size); the gate counts live bytes, so give them back.
+inline void ho_return_memory() {
+#if defined(__APPLE__)
+  malloc_zone_pressure_relief(NULL, 0);
+#elif defined(__GLIBC__)
+  malloc_trim(0);
+#endif
+}
+
+// Workspace of one worker for ho_cond: the layouts and tables are reused from history to history
+// (vectors only grow, never freed inside the loop), so the allocator sees no cycle of differently sized
+// blocks. charged: bytes charged to the MemGate.
+struct HoWork {
+  Layout l1, l0;
+  std::vector<double> p1, p0;
+  double charged = 0.0;
+  double bytes(std::size_t n1, std::size_t n0) const {   // capacity once the tables have n1, n0 cells
+    return l1.cap_bytes() + l0.cap_bytes() + 8.0 * (std::max(p1.capacity(), n1) + std::max(p0.capacity(), n0));
+  }
+  void free_all() { l1 = Layout(); l0 = Layout(); std::vector<double>().swap(p1); std::vector<double>().swap(p0); ho_return_memory(); }
+};
+
 // Tables of the single window (h, rmax) on its closure: run = P~(h, 0..rmax) of
 // the window table (rates th), returns P~_p(h) of the lag table (margin rates).
 // Runs inside the filled box B (same rates), if given, are copied from it.
 double ho_cond(int p, const double* th, const double* w, int Ke, const int* h, int rmax, std::vector<double>& run,
-               const BoxPair* B = 0, MemGate* gate = 0) {
+               const BoxPair* B = 0, MemGate* gate = 0, HoWork* ws = 0) {
   const int top = 1 << p;
+  HoWork local;
+  HoWork& W = ws ? *ws : local;
+  Layout &l1 = W.l1, &l0 = W.l0;
   std::vector<int> win(h, h + p);
   win.push_back(rmax);
-  Layout l1, l0;
-  l1.build(p + 1, win.data(), 1, Ke, p, true);
-  l0.build(p, h, 1, Ke, p, true, l1.bytes() + 8.0 * l1.ncells);
-  double held = 0.0;   // bytes charged to the gate (tables and layouts of this call)
-  struct Release { MemGate* g; double& b; ~Release() { if (g && b > 0.0) g->release(b); } } rel{gate, held};
-  if (gate) {
-    const double need = l1.bytes() + l0.bytes() + 8.0 * (static_cast<double>(l1.ncells) + l0.ncells);
-    ho_check_mem(need + (HO_MEM_CAP - gate->cap), p);
-    gate->acquire(need);
-    held = need;
+  const bool charge = gate && ws;
+  // give back the workspace and wait for `want` bytes if the charge cannot be raised; false: workspace gone
+  auto ensure = [&](double want) {
+    if (want <= W.charged || gate->grow(W.charged, want)) return true;
+    W.free_all(); gate->release(W.charged); W.charged = 0.0;
+    gate->acquire(want); W.charged = want;
+    return false;
+  };
+  if (charge) {   // the index of the layouts (about 24 bytes per prefix offset) before it is built
+    double np1 = 1.0, np0 = 1.0;
+    for (int j = 0; j < p; ++j) { np1 *= h[j] + 1.0; if (j < p - 1) np0 *= h[j] + 1.0; }
+    const double e1 = 24.0 * (std::min(np1, 1.0 * HO_DENSE_INDEX) + std::min(np0, 1.0 * HO_DENSE_INDEX));
+    ho_check_mem(e1 + (HO_MEM_CAP - gate->hard), p);
+    ensure(e1);
   }
-  std::vector<double> m(top, 0.0), p1(l1.ncells), p0(l0.ncells);
+  for (;;) {
+    l1.build(p + 1, win.data(), 1, Ke, p, true);
+    l0.build(p, h, 1, Ke, p, true, l1.bytes() + 8.0 * l1.ncells);
+    if (!charge) break;
+    const double need = W.bytes(l1.ncells, l0.ncells);
+    ho_check_mem(need + (HO_MEM_CAP - gate->hard), p);
+    if (ensure(need)) break;   // else: rebuilt after the wait
+  }
+  std::vector<double> m(top, 0.0);
+  auto fit = [](std::vector<double>& v, std::size_t n) {   // n zeros, capacity grows only
+    if (v.capacity() < n) { std::vector<double>().swap(v); ho_return_memory(); v.reserve(n + n / 4); }
+    v.assign(n, 0.0);
+  };
+  fit(W.p1, l1.ncells); fit(W.p0, l0.ncells);
+  std::vector<double>& p1 = W.p1; std::vector<double>& p0 = W.p0;
   for (int T = 1; T < top; ++T) m[T] = th[T] + th[T | top];
   // the runs in level order (as ho_fill, one thread)
   auto fill = [&](const Layout& L, const double* rates, double* P, const Layout* bl, const double* bp) {
@@ -1200,7 +1274,13 @@ double ho_cond(int p, const double* th, const double* w, int Ke, const int* h, i
   fill(l0, m.data(), p0.data(), B ? &B->l0 : 0, B ? B->p0.data() : 0);
   const double* row = &p1[l1.wcell[0] - rmax];
   run.assign(row, row + rmax + 1);
-  return p0[l0.wcell[0]];
+  const double res = p0[l0.wcell[0]];
+  // a workspace much larger than this call needed is given back if a worker waits (the next histories are smaller)
+  if (charge && gate->waiting > 0) {
+    const double used = 8.0 * (static_cast<double>(l1.ncells) + l0.ncells) + 12.0 * (l1.pref.size() + l0.pref.size());
+    if (W.charged > 2.0 * used + 1e6) { W.free_all(); gate->release(W.charged); W.charged = 0.0; }
+  }
+  return res;
 }
 
 // smallest x with P(GP(theta, eta) > x) <= tail
@@ -1521,7 +1601,7 @@ std::vector<double> ho_pmf(int p, const double* theta, double eta, bool gp, cons
 // sum(hist) and grows until g carries 1 - HO_G_TAIL of its mass (then from its mean and sd).
 const double HO_G_TAIL = 1e-14;
 void ho_rlaw(int p, const double* theta, double eta, bool gp, const int* hist, int rmin,
-             std::vector<double>& g, MemGate* gate) {
+             std::vector<double>& g, MemGate* gate, HoWork* ws) {
   std::vector<double> th(theta, theta + (2 << p)), w, run;
   th[1 << p] = 0.0;
   int hsum = 0, hmax = 0;
@@ -1533,7 +1613,7 @@ void ho_rlaw(int p, const double* theta, double eta, bool gp, const int* hist, i
   for (;;) {
     const int Ke = gp ? std::max(hmax, rmax) : 1;
     ho_borel<double>(eta, Ke, gp, w);
-    const double den = ho_cond(p, th.data(), w.data(), Ke, hist, rmax, run, 0, gate);
+    const double den = ho_cond(p, th.data(), w.data(), Ke, hist, rmax, run, 0, gate, ws);
     double mass = 0.0, mean = 0.0, m2 = 0.0;
     g.resize(rmax + 1);
     for (int r = 0; r <= rmax; ++r) {
@@ -1771,8 +1851,21 @@ NumericMatrix ho_assess(int p, bool gp, NumericVector lambda, NumericVector alph
   // the budget: the result, the shared box and (own box) one box of at most HO_BOX_OWN cells per thread.
   int nthreads = resolve_threads(ng, cores);
   MemGate gate(std::max(0.0, HO_MEM_CAP - (8.0 * shared.P.size() + 16.0 * n + 1e6 +
-                                           (moments && !use_shared ? nthreads * 8.0 * HO_BOX_OWN : 0.0))));
-  parallel_for(ng, nthreads, [&](int, int g) {
+                                           (moments && !use_shared ? nthreads * 8.0 * HO_BOX_OWN : 0.0))), HO_WORK_SHARE);
+  // largest tables first (product of count + 1 of the history): a worker's workspace reaches its final
+  // size at the first histories and the budget is spent on few large ones; the results do not depend on the order
+  std::vector<int> order(ng);
+  std::vector<double> npr(ng, 1.0);
+  for (int g = 0; g < ng; ++g) { order[g] = g; for (int j = 0; j < p; ++j) npr[g] *= x[rows[g][0] + j] + 1.0; }
+  std::stable_sort(order.begin(), order.end(), [&](int a, int b) { return npr[a] > npr[b]; });
+  std::atomic<int> next(0);
+  // one item per worker: the worker loop; its workspace and charge are given back when it ends
+  parallel_for(nthreads, nthreads, [&](int, int) {
+   HoWork hw;
+   struct Back { MemGate& g; HoWork& w; ~Back() { w.free_all(); g.release(w.charged); } } back{gate, hw};
+   int pos;
+   while ((pos = next.fetch_add(1)) < ng) {
+    const int g = order[pos];
     const std::vector<int>& R = rows[g];
     const int i0 = R[0];
     const double lam = lambda[cov ? i0 : 0];
@@ -1784,7 +1877,7 @@ NumericMatrix ho_assess(int p, bool gp, NumericVector lambda, NumericVector alph
     if (p > 1) {
       int rmin = 0;
       for (std::size_t r = 0; r < R.size(); ++r) rmin = std::max(rmin, x[R[r] + p]);
-      ho_rlaw(p, theta.data(), eta, gp, &x[i0], rmin, gr, &gate);
+      ho_rlaw(p, theta.data(), eta, gp, &x[i0], rmin, gr, &gate, &hw);
     }
     for (;;) {
       if (p > 1) {
@@ -1826,6 +1919,7 @@ NumericMatrix ho_assess(int p, bool gp, NumericVector lambda, NumericVector alph
       o[i + 5 * n] = mean;
       o[i + 6 * n] = var;
     }
+   }
   });
   for (int g = 0; g < ng; ++g)
     if (capped[g]) {

@@ -75,6 +75,11 @@ test_that("the kernel result does not depend on the number of threads", {
                    ho_assess(3L, FALSE, 1, alpha3, 0, x, 20L, 1e-10, TRUE, 3L))
   expect_identical(ho_assess(3L, FALSE, lam, alpha3, 0, x, 20L, 1e-10, TRUE, 1L),
                    ho_assess(3L, FALSE, lam, alpha3, 0, x, 20L, 1e-10, TRUE, 3L))
+  # order 4, Generalized Poisson: workspaces reused over histories in decreasing order of size
+  alpha4 <- c(alpha3, .02, .02, .02, .02, .01, .01, .01, .01)
+  x4 <- as.integer(cocoSim(order = 4, type = "GP", par = c(1, alpha4, 0.1), length = 80))
+  expect_identical(ho_assess(4L, TRUE, 1, alpha4, 0.1, x4, 10L, 1e-10, TRUE, 1L),
+                   ho_assess(4L, TRUE, 1, alpha4, 0.1, x4, 10L, 1e-10, TRUE, 4L))
 })
 
 test_that("the carried-over-part decomposition agrees with ho_density at orders 3 and 4", {
