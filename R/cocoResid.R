@@ -1,7 +1,7 @@
 #' @title Residual Based Model Assessment Procedure
 #' @description Calculates the (Pearson) residuals of a fitted model for model evaluation purposes.
 #' @param coco An object of class "coco
-#' @param val.num A non-negative real number that halts the calculation once the cumulative probability reaches 1-\code{val.num} (orders 1 and 2; for orders 3 and 4 the moments are summed over the whole finite support)
+#' @param val.num Not used any more and kept for compatibility. The conditional moments are exact (summed over the whole finite support of the part shared with the past).
 #' @author Manuel Huth
 #' @importFrom stats var fitted residuals
 #' @importFrom ggplot2 autoplot
@@ -10,124 +10,24 @@
 #'@details The Pearson residuals are computed as the scaled
 #'deviation of the observed count from its conditional expectation given the relevant 
 #'past history, including covariates, if applicable. If a fitted model is correctly specified,
-#'the Pearson residuals should exhibit mean zero, variance one, and no significant serial correlation. 
+#'the Pearson residuals should exhibit mean zero, variance one, and no significant serial correlation.
+#'The conditional mean and variance are those of the one-step predictive distribution (all orders, one code path). Before version 2.0.5 the order-1 conditional variance of Generalized-Poisson models was \eqn{\alpha(1-\alpha)y+\lambda/(1-\eta)^3}, which is too small for \eqn{\eta>0}.
 #'@export
 cocoResid <- function(coco, val.num = 1e-10) {
   start.time <- Sys.time()
-
-  if (val.num <= 0) {
-    stop("Option val.num must be a non-negative real number")
-  }
 
   coco_check_count_limit(coco$ts)
   coco_check_length(length(coco$ts), coco$order + 1, "cocoResid",
                     sprintf("an order-%d model has residuals for the observations after the first %d",
                             coco$order, coco$order))
 
-  seasonality <- c(1, 2) #will be used as argument in future versions coco$seasonality
-  bool_covariates <- !is.null(coco$cov)
-  par <- coco$par
+  # conditional mean and variance of the one-step predictive pmf (exact,
+  # all orders): one C++ pass of the generic kernel
+  res <- coco_ho_assess(coco, moments = TRUE)
+  fitted <- res[, 6]
+  varX <- res[, 7]
   data <- coco$ts
-  
-  #handle covariates
-  if (bool_covariates){
-    # set up values for lambda
-    xreg <- coco$cov
-    vec_lambda <- par[(length(par)-ncol(xreg)+1):length(par)]
-    lambdas <- applyLinkFunctionVec(xreg %*% vec_lambda, coco$link_function)
-  } else {
-    lambda <- par[1]
-  }
-    
-
-  ### order 3 and 4 (conditional moments from the predictive pmf)
-  if (coco$order > 2) {
-    res <- coco_ho_assess(coco, moments = TRUE)
-    fitted <- res[, 6]
-    varX <- res[, 7]
-  }
-
-  ### GP/PAR1
-  if (coco$order == 1) {
-
-    alpha <- par[2-bool_covariates]
-      
-    if (coco$type == "Poisson"){
-      eta <- 0
-    } else {
-      eta <- par[3-bool_covariates]
-    }
-      
-    # Vectorised form of the former per-j loop
-    #   fitted[j] <- alpha * data[j - 1] + lambda / (1-eta)
-    #   varX[j]   <- alpha * (1 - alpha) * data[j - 1] + lambda / (1-eta)^3
-    # with the same operations per element. The scalar operands are
-    # replicated with rep() (which keeps their names), so every element also
-    # gets the names the scalar expression gave it (names of the first
-    # operand if it has any, else of the second).
-    idx <- (seasonality[1] + 1):(length(data))
-    n_idx <- length(idx)
-    data_lag <- data[idx - seasonality[1]]
-    lambda_t <- if (bool_covariates) lambdas[idx] else rep(lambda, n_idx)
-    fitted <- rep(alpha, n_idx) * data_lag + lambda_t / rep(1 - eta, n_idx)
-    varX <- rep(alpha * (1 - alpha), n_idx) * data_lag + lambda_t / rep((1 - eta)^3, n_idx)
-      
-  } # end if GP/PAR1
-
-
-  ### GP/PAR2
-  if (coco$order == 2) {
-      
-    alpha1 <- par[2-bool_covariates]
-    alpha2 <- par[3-bool_covariates]
-    alpha3 <- par[4-bool_covariates]
-      
-    if (coco$type == "Poisson"){
-      eta <- 0
-    } else {
-      eta <- par[5-bool_covariates]
-    }
-      
-    idx <- (seasonality[2] + 1):(length(data))
-    n_idx <- length(idx)
-    y_t <- data[idx - seasonality[1]]
-    z_t <- data[idx - seasonality[2]]
-    lambda_t <- if (bool_covariates) lambdas[idx] else rep(lambda, n_idx)
-
-    # conditional mean and variance of the thinning part R given (y, z)
-    momentsR <- function(y, z, lambda) {
-      # P(R = r | y, z) for r = 0, 1, ... until 1 - val.num is covered,
-      # computed in a single C++ call
-      probabilities <- dR2_vec(y, z, lambda, alpha1, alpha2, alpha3, eta, val.num)
-      coco_check_finite_pmf(probabilities, "conditional pmf of the thinning part R given (y, z)")
-      relevant_counts <- 0:(length(probabilities) - 1)
-
-      #compute conditional mean and conditional variance
-      meanR <- sum(probabilities * relevant_counts)
-      varR <-  sum(probabilities * ((relevant_counts - meanR)^2))
-      c(meanR, varR)
-    }
-
-    if (bool_covariates) {
-      mom <- vapply(seq_len(n_idx), function(i) momentsR(y_t[i], z_t[i], lambda_t[i]),
-                    numeric(2))
-    } else {
-      # without covariates the moments depend on t only through (y, z), which
-      # dR2_vec() receives as integers: one evaluation per distinct history
-      key <- paste(as.integer(y_t), as.integer(z_t))
-      first <- which(!duplicated(key))
-      mom_u <- vapply(first, function(i) momentsR(y_t[i], z_t[i], lambda),
-                      numeric(2))
-      mom <- mom_u[, match(key, key[first]), drop = FALSE]
-    }
-
-    # former per-j values meanR + lambda / (1 - eta) and
-    # varR + lambda / (1 - eta)^3 (with their names, as in the order-1 case)
-    fitted <- mom[1, ] + lambda_t / rep(1 - eta, n_idx)
-    varX <- mom[2, ] + lambda_t / rep((1 - eta)^3, n_idx)
-      
-  } # end if GP/PAR2
-
+  par <- coco$par
 
   # Residuals
   residuals <- data[(coco$order+1):length(data)] - fitted

@@ -3,6 +3,15 @@
 * `installJuliaPackages()` installs or updates Coconots.jl to version 0.2 or newer
   (an existing 0.1.x installation was previously kept).
 
+## Bug fixes
+
+* `cocoResid()` (affecting `cond.var`, Pearson residuals, `rstandard()`, `plot()` and
+  `autoplot()`): the conditional variance of order-1 Generalized-Poisson models used the
+  binomial-thinning formula, which is too small for `eta > 0`. The conditional mean and variance
+  of all orders now come from the one-step predictive distribution (the same exact
+  computation as for orders 3 and 4); the order-2 moments are summed over the whole finite
+  support instead of up to a mass of `1 - val.num`. `val.num` is no longer used. Poisson order 1 is unchanged.
+
 ## New features
 
 * `cocoScore()`, `cocoPit()`, `cocoResid()`, `cocoBoot()`, `predict()` and the `coco`

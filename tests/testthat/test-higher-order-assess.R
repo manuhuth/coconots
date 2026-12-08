@@ -32,14 +32,12 @@ test_that("the generic kernel agrees with the dedicated order-1 and order-2 code
     alpha <- unname(fit$par[1 + seq_len(nU)])
     res <- ho_assess(p, type == "GP", fit$par[1], alpha, eta, as.integer(x), 50L, 1e-14, TRUE, 1L)
     s <- cocoScore(fit)
-    r <- cocoResid(fit, val.num = 1e-14)
+    r <- cocoResid(fit)
     expect_equal(mean(-log(res[, 1])), s$log.score, tolerance = 1e-10)
     expect_equal(mean(-2 * res[, 1] + res[, 2]), s$quad.score, tolerance = 1e-10)
     expect_equal(mean(res[, 3]), s$rps.score, tolerance = 1e-10)
     expect_equal(unname(res[, 6]), unname(r$fitted), tolerance = 1e-10)
-    # the dedicated order-1 variance of a GP model is the binomial-thinning formula,
-    # which differs from the variance of the predictive pmf
-    if (!(p == 1 && type == "GP")) expect_equal(unname(res[, 7]), unname(r$cond.var), tolerance = 1e-10)
+    expect_equal(unname(res[, 7]), unname(r$cond.var), tolerance = 1e-10)
     if (p == 1 && type == "Poisson") {   # closed form alpha (1 - alpha) y + lambda
       expect_equal(unname(res[, 7]), alpha * (1 - alpha) * x[1:119] + fit$par[1], tolerance = 1e-12)
     }
@@ -214,7 +212,7 @@ test_that("the size-biasing moments of the kernel equal the finite sum over r", 
     resc <- ho_assess(p, gp, lam, cs[[2]], eta, x, 0L, 1e-12, TRUE, 1L)
     expect_equal(unname(resc[, 6:7]), ref_moments(x, p, lam, cs[[2]], eta, gp), tolerance = 1e-11)
   }
-  # order 2: the dedicated code of cocoResid (conditional pmf of R cut off at 1 - val.num)
+  # orders 1 and 2: cocoResid (same kernel; covariates and the pmf moments of dGP1/dGP2 below)
   for (type in c("Poisson", "GP")) {
     x <- cocoSim(order = 2, type = type, par = c(2, alpha2, if (type == "GP") 0.15), length = 150)
     fit <- suppressWarnings(cocoReg(type, 2, x, cores = 1))
@@ -223,6 +221,87 @@ test_that("the size-biasing moments of the kernel equal the finite sum over r", 
     r <- cocoResid(fit)
     expect_equal(unname(res[, 6]), unname(r$fitted), tolerance = 1e-8)
     expect_equal(unname(res[, 7]), unname(r$cond.var), tolerance = 1e-8)
+    m <- ho_rmoments_ref(2L, fit$par[1] * ho_rates(unname(fit$par[2:4]), 2L, TRUE), eta, type == "GP",
+                         as.integer(x[1:2]))
+    expect_equal(unname(r$cond.var[1]), m[2] + fit$par[1] / (1 - eta)^3, tolerance = 1e-10, ignore_attr = TRUE)
+  }
+})
+
+# mean and variance of the transition pmf, summed to mass 1 - 1e-12
+pmf_moments <- function(dens) {
+  x <- 0:(length(dens) - 1)
+  m <- sum(x * dens)
+  c(m, sum((x - m)^2 * dens))
+}
+pmf_dens <- function(order, par, y, z) {   # par with eta (0 for Poisson)
+  d <- vapply(0:150, function(k) if (order == 1) coconots:::dGP1(k, y, par) else coconots:::dGP2(k, y, z, par), 1)
+  stopifnot(sum(d) > 1 - 1e-12)
+  d
+}
+
+test_that("cocoResid order-1 moments equal those of the transition pmf (also GP with eta > 0)", {
+  for (cs in list(c(1, 0.5, 0.3), c(2, 0.3, 0.1), c(1, 0.4, 0))) {
+    x <- c(3L, 30L, 0L, 7L, 1L, 12L)
+    fit <- list(ts = x, par = cs, type = if (cs[3] > 0) "GP" else "Poisson", order = 1, cov = NULL,
+                likelihood = 0, link_function = "log")
+    if (fit$type == "Poisson") fit$par <- cs[1:2]  # Poisson fit has no eta
+    class(fit) <- "coco"
+    r <- cocoResid(fit)
+    for (i in seq_along(x[-6])) {
+      m <- pmf_moments(pmf_dens(1, cs, x[i], NULL))  # cs has eta = 0 for Poisson
+      expect_equal(unname(r$fitted[i]), m[1], tolerance = 1e-8)
+      expect_equal(unname(r$cond.var[i]), m[2], tolerance = 1e-8)
+    }
+  }
+  # lambda = 1, alpha = 0.5, eta = 0.3, y = 30: 92.17 (thinning formula: 10.42)
+  fit <- list(ts = c(30L, 5L), par = c(1, 0.5, 0.3), type = "GP", order = 1, cov = NULL,
+              likelihood = 0, link_function = "log")
+  class(fit) <- "coco"
+  expect_equal(unname(cocoResid(fit)$cond.var), 92.165, tolerance = 1e-5)
+  # Poisson order 1: closed form
+  fitp <- list(ts = c(4L, 2L, 7L, 0L, 3L), par = c(1.3, 0.4), type = "Poisson", order = 1, cov = NULL,
+               likelihood = 0, link_function = "log")
+  class(fitp) <- "coco"
+  r <- cocoResid(fitp)
+  expect_equal(unname(r$cond.var), 0.4 * 0.6 * fitp$ts[1:4] + 1.3, tolerance = 1e-12)
+  expect_equal(unname(r$fitted), 0.4 * fitp$ts[1:4] + 1.3, tolerance = 1e-12)
+})
+
+test_that("cocoResid order-2 moments equal those of the transition pmf", {
+  for (gp in c(FALSE, TRUE)) {
+    par <- c(1, 0.25, 0.15, 0.1, if (gp) 0.3)
+    pf <- c(par, if (!gp) 0)
+    x <- c(2L, 9L, 25L, 4L, 0L)
+    fit <- list(ts = x, par = par, type = if (gp) "GP" else "Poisson", order = 2, cov = NULL,
+                likelihood = 0, link_function = "log")
+    class(fit) <- "coco"
+    r <- cocoResid(fit)
+    for (i in 1:3) {
+      m <- pmf_moments(pmf_dens(2, pf, x[i + 1], x[i]))
+      expect_equal(unname(r$fitted[i]), m[1], tolerance = 1e-8)
+      expect_equal(unname(r$cond.var[i]), m[2], tolerance = 1e-8)
+    }
+  }
+})
+
+test_that("cocoResid with covariates equals the moments of the per-time-point pmf", {
+  n <- 8
+  xreg <- matrix(sin(1:n), ncol = 1)
+  for (p in 1:2) for (gp in c(FALSE, TRUE)) {
+    alpha <- if (p == 1) 0.5 else c(0.25, 0.15, 0.1)
+    par <- c(alpha, if (gp) 0.3, 0.2)
+    x <- c(3L, 12L, 0L, 5L, 20L, 2L, 1L, 6L)
+    fit <- list(ts = x, par = par, type = if (gp) "GP" else "Poisson", order = p, cov = xreg,
+                likelihood = 0, link_function = "log")
+    class(fit) <- "coco"
+    r <- cocoResid(fit)
+    for (i in (p + 1):n) {
+      lam <- exp(0.2 * xreg[i, 1])
+      pp <- c(lam, alpha, if (gp) 0.3 else 0)
+      m <- pmf_moments(pmf_dens(p, pp, x[i - 1], if (p == 2) x[i - 2]))
+      expect_equal(unname(r$fitted[i - p]), m[1], tolerance = 1e-8)
+      expect_equal(unname(r$cond.var[i - p]), m[2], tolerance = 1e-8)
+    }
   }
 })
 

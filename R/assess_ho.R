@@ -15,7 +15,9 @@ coco_ho_assess <- function(coco, lower = 0L, tol = 1e-10, moments = FALSE) {
   cov <- !is.null(coco$cov)
   alpha <- par[(if (cov) 0L else 1L) + seq_len(nU)]
   eta <- if (gp) par[(if (cov) 0L else 1L) + nU + 1L] else 0
-  coco_ho_check_par(alpha, eta, gp, p)
+  # orders 1 and 2 have dedicated fits that may end on the boundary alpha = 1, where the
+  # kernel is 0 * Inf: use the limit from inside
+  if (p > 2) coco_ho_check_par(alpha, eta, gp, p) else alpha <- pmin(alpha, 1 - 1e-12)
   if (cov) {
     beta <- par[-seq_len(nU + gp)]
     lambda <- applyLinkFunctionVec(as.matrix(coco$cov) %*% beta, coco$link_function)

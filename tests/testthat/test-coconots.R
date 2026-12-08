@@ -618,7 +618,7 @@ test_that("dR2_vec terminates on the finite support of R given (y, z)", {
   set.seed(20261106)
   sim <- cocoSim(order = 2, type = "Poisson", par = c(1, 0.2, 0.1, 0.1), length = 100)
   fit <- cocoReg(order = 2, type = "Poisson", data = sim)
-  res <- cocoResid(fit, val.num = 1e-17)
+  res <- cocoResid(fit)
   expect_true(all(is.finite(res$fitted)))
   expect_length(res$fitted, 98)
 })
