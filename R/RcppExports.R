@@ -113,6 +113,10 @@ ho_rates <- function(q, p, nat, box = FALSE) {
     .Call(`_coconots_ho_rates`, q, p, nat, box)
 }
 
+ho_rmoments_ref <- function(p, theta, eta, gp, hist) {
+    .Call(`_coconots_ho_rmoments_ref`, p, theta, eta, gp, hist)
+}
+
 ho_density <- function(p, theta, eta, gp, hist, xmax) {
     .Call(`_coconots_ho_density`, p, theta, eta, gp, hist, xmax)
 }

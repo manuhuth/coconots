@@ -169,3 +169,42 @@ test_that("cocoSoc fits the requested orders on a common sample", {
   expect_equal(vapply(d$fits, function(f) length(f$ts), 1), c(PAR1 = 69, PAR2 = 70))
   expect_error(cocoSoc(x, order = 5, print.progress = FALSE), "subset")
 })
+
+test_that("the size-biasing moments of the kernel equal the finite sum over r", {
+  # reference: mean and variance of R from the pmf of R summed over 0..sum(history)
+  # (ho_rmoments_ref), plus the innovation mean lambda / (1 - eta) and variance lambda / (1 - eta)^3
+  ref_moments <- function(x, p, lambda, alpha, eta, gp) {
+    n <- length(x) - p
+    lambda <- rep_len(lambda, n)
+    t(vapply(seq_len(n), function(i) {
+      m <- ho_rmoments_ref(p, lambda[i] * ho_rates(alpha, p, TRUE), eta, gp, as.integer(x[i:(i + p - 1)]))
+      c(m[1] + lambda[i] / (1 - eta), m[2] + lambda[i] / (1 - eta)^3)
+    }, numeric(2)))
+  }
+  alpha2 <- c(0.25, 0.15, 0.1)
+  cases <- list(list(2L, alpha2, FALSE, 0), list(2L, alpha2, TRUE, 0.15),
+                list(3L, alpha3, FALSE, 0), list(3L, alpha3, TRUE, 0.15))
+  set.seed(17)
+  for (cs in cases) {
+    p <- cs[[1]]; gp <- cs[[3]]; eta <- cs[[4]]
+    x <- as.integer(cocoSim(order = p, type = if (gp) "GP" else "Poisson",
+                            par = c(2, cs[[2]], if (gp) eta), length = 150))
+    # constant rate: one box table for all histories
+    res <- ho_assess(p, gp, 2, cs[[2]], eta, x, 0L, 1e-12, TRUE, 1L)
+    expect_equal(unname(res[, 6:7]), ref_moments(x, p, 2, cs[[2]], eta, gp), tolerance = 1e-11)
+    # covariates: one box table per observation
+    lam <- 2 * exp(0.3 * sin(seq_len(length(x) - p)))
+    resc <- ho_assess(p, gp, lam, cs[[2]], eta, x, 0L, 1e-12, TRUE, 1L)
+    expect_equal(unname(resc[, 6:7]), ref_moments(x, p, lam, cs[[2]], eta, gp), tolerance = 1e-11)
+  }
+  # order 2: the dedicated code of cocoResid (conditional pmf of R cut off at 1 - val.num)
+  for (type in c("Poisson", "GP")) {
+    x <- cocoSim(order = 2, type = type, par = c(2, alpha2, if (type == "GP") 0.15), length = 150)
+    fit <- suppressWarnings(cocoReg(type, 2, x, cores = 1))
+    eta <- if (type == "GP") unname(fit$par[5]) else 0
+    res <- ho_assess(2L, type == "GP", fit$par[1], unname(fit$par[2:4]), eta, as.integer(x), 0L, 1e-12, TRUE, 1L)
+    r <- cocoResid(fit)
+    expect_equal(unname(res[, 6]), unname(r$fitted), tolerance = 1e-8)
+    expect_equal(unname(res[, 7]), unname(r$cond.var), tolerance = 1e-8)
+  }
+})

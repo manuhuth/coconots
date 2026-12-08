@@ -1331,6 +1331,99 @@ void ho_rmoments(int p, const double* theta, double eta, bool gp, const int* his
 }
 
 
+// Mean and variance of R by size biasing (no sum over r). With a_T = theta[T | 2^p] the rate of
+// the component shared by the lag set T and the current position, P the joint pmf of the lag
+// window (rates theta[T] + theta[T | 2^p]) and w_k = k B_eta(k):
+//   E[R | y] P(y)   = sum_T a_T sum_k w_k P(y - k 1_T)
+//   E[R^2 | y] P(y) = sum_T a_T sum_k k w_k P(y - k 1_T)
+//                     + sum_{T,U} a_T a_U sum_{k,l} w_k w_l P(y - k 1_T - l 1_U),
+// with all arguments inside the box 0..y. One dense table of P on a box that contains the
+// histories serves every history in it (the cells do not depend on the extent of the box).
+const double HO_BOX_COMMON = 16777216.0;  // cells of a box shared by all histories at most
+const double HO_BOX_OWN = 4194304.0;      // cells of the box of one history at most
+
+struct LagBox {
+  Layout l;
+  std::vector<double> P;
+};
+
+void ho_lagbox(LagBox& B, int p, const double* th, const double* w, int Ke, const int* ext) {
+  const int top = 1 << p;
+  B.l.set_box(p, ext);
+  B.l.rule = ho_rule_for(Ke, true);
+  std::vector<double> m(top, 0.0);
+  for (int T = 1; T < top; ++T) m[T] = th[T] + th[T | top];
+  B.P.resize(B.l.ncells);
+  ho_fill<double>(B.l, m.data(), w, Ke, B.P.data(), 1);
+}
+
+void ho_rmoments_box(const LagBox& B, int p, const double* th, const double* w, int K, const int* y,
+                     double& mean, double& var) {
+  const int top = 1 << p, BIG = 1 << 30;
+  int str[HO_MAX_D], sT[16], mn[16];
+  for (int j = 0; j + 1 < p; ++j) str[j] = B.l.pstr[j] * B.l.rl;
+  str[p - 1] = 1;
+  long c0 = 0;
+  for (int j = 0; j < p; ++j) c0 += static_cast<long>(y[j]) * str[j];
+  for (int T = 1; T < top; ++T) {
+    sT[T] = 0; mn[T] = BIG;
+    for (int j = 0; j < p; ++j)
+      if ((T >> j) & 1) { sT[T] += str[j]; mn[T] = std::min(mn[T], y[j]); }
+  }
+  const double* P = B.P.data();
+  double S1 = 0.0, S2 = 0.0;
+  for (int T = 1; T < top; ++T) {
+    const double aT = th[T | top];
+    if (aT == 0.0) continue;
+    const int kt = std::min(mn[T], K);
+    for (int k = 1; k <= kt; ++k) {
+      const double v = aT * w[k] * P[c0 - k * sT[T]];
+      S1 += v; S2 += k * v;
+    }
+    for (int U = T; U < top; ++U) {   // pairs (T, U) and (U, T) together
+      const double aU = th[U | top];
+      if (aU == 0.0) continue;
+      const int lim = (T & U) ? mn[T & U] : BIG, lt = std::min(mn[U], K);
+      double s = 0.0;
+      for (int k = 1; k <= kt; ++k)
+        for (int l = 1; l <= lt && k + l <= lim; ++l) s += w[k] * w[l] * P[c0 - k * sT[T] - l * sT[U]];
+      S2 += (T == U ? 1.0 : 2.0) * aT * aU * s;
+    }
+  }
+  mean = S1 / P[c0];
+  var = S2 / P[c0] - mean * mean;
+}
+
+// ho_rmoments_box on the shared box (if not null) or on a box of the history alone; the finite
+// sum over r (ho_rmoments) if that box is too large.
+void ho_rmoments_fast(int p, const double* theta, double eta, bool gp, const int* hist, const LagBox* shared,
+                      const double* ws, int Ks, double& mean, double& var) {
+  if (shared) { ho_rmoments_box(*shared, p, theta, ws, Ks, hist, mean, var); return; }
+  int ext[HO_MAX_D], K = 1;
+  double cells = 1.0;
+  for (int j = 0; j < p; ++j) { ext[j] = hist[j] + 1; cells *= ext[j]; K = std::max(K, hist[j]); }
+  if (cells > HO_BOX_OWN) { ho_rmoments(p, theta, eta, gp, hist, mean, var); return; }
+  if (!gp) K = 1;
+  std::vector<double> w;
+  ho_borel<double>(eta, K, gp, w);
+  LagBox B;
+  ho_lagbox(B, p, theta, w.data(), K, ext);
+  ho_rmoments_box(B, p, theta, w.data(), K, hist, mean, var);
+}
+
+// The finite sum of ho_rmoments for one history (reference for tests).
+// [[Rcpp::export]]
+std::vector<double> ho_rmoments_ref(int p, std::vector<double> theta, double eta, bool gp, std::vector<int> hist)
+{
+  if (p < 1 || p > 4) stop("order must be between 1 and 4");
+  if (static_cast<int>(theta.size()) != (2 << p) || static_cast<int>(hist.size()) != p)
+    stop("wrong dimensions");
+  double m, v;
+  ho_rmoments(p, theta.data(), eta, gp, hist.data(), m, v);
+  return std::vector<double>{m, v};
+}
+
+
 // Transition probabilities q(x | hist), x = 0..xmax, for component rates
 // theta (by mask, size 2^{p+1}) and eta; hist = (x_{t-p}, ..., x_{t-1}).
 // [[Rcpp::export]]
@@ -1350,7 +1443,8 @@ std::vector<double> ho_density(int p, std::vector<double> theta, double eta, boo
 //   conditional mean, conditional variance
 // (columns 1-5: sums of the pmf over 0..K, K the upper limit below; the moments are
 // exact, E R + lambda/(1-eta) and Var R + lambda/(1-eta)^3 with R the carried-over
-// part, see ho_rmoments; NA if moments = false). lambda: one value
+// part, see ho_rmoments_box (size biasing; ho_rmoments, the finite sum over r, is the reference
+// and the fallback for large counts); NA if moments = false). lambda: one value
 // (constant rate: one pmf per distinct history) or one per row (covariates,
 // lambda_t = link(x_t' beta): one pmf per row). The upper limit K of a pmf
 // starts at max(lower, x_t over the rows sharing the history) and doubles
@@ -1397,6 +1491,29 @@ NumericMatrix ho_assess(int p, bool gp, NumericVector lambda, NumericVector alph
   NumericMatrix res(n, 7);
   double* o = &res[0];
   std::vector<char> capped(ng, 0);
+  // moments without covariates: one box table for all histories if it is not too large
+  LagBox shared;
+  std::vector<double> ws;
+  int Ks = 1;
+  bool use_shared = false;
+  if (moments && !cov) {
+    int ext[HO_MAX_D] = {1, 1, 1, 1, 1};
+    double cells = 1.0;
+    for (int g = 0; g < ng; ++g)
+      for (int j = 0; j < p; ++j) {
+        ext[j] = std::max(ext[j], x[rows[g][0] + j] + 1);
+        Ks = std::max(Ks, x[rows[g][0] + j]);
+      }
+    for (int j = 0; j < p; ++j) cells *= ext[j];
+    if (cells <= HO_BOX_COMMON) {
+      std::vector<double> th(unit.size());
+      for (std::size_t m = 0; m < th.size(); ++m) th[m] = lambda[0] * unit[m];
+      if (!gp) Ks = 1;
+      ho_borel<double>(eta, Ks, gp, ws);
+      ho_lagbox(shared, p, th.data(), ws.data(), Ks, ext);
+      use_shared = true;
+    }
+  }
   parallel_for(ng, resolve_threads(ng, cores), [&](int, int g) {
     const std::vector<int>& R = rows[g];
     const int i0 = R[0];
@@ -1421,7 +1538,7 @@ NumericMatrix ho_assess(int p, bool gp, NumericVector lambda, NumericVector alph
     }
     for (int k = K; k >= 0; --k) suf[k] = suf[k + 1] + F[k];
     if (moments) {
-      ho_rmoments(p, theta.data(), eta, gp, &x[i0], mean, var);
+      ho_rmoments_fast(p, theta.data(), eta, gp, &x[i0], use_shared ? &shared : 0, ws.data(), Ks, mean, var);
       mean += lam / (1.0 - eta);
       var += lam / std::pow(1.0 - eta, 3);
     }

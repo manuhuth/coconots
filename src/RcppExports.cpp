@@ -516,6 +516,21 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// ho_rmoments_ref
+std::vector<double> ho_rmoments_ref(int p, std::vector<double> theta, double eta, bool gp, std::vector<int> hist);
+RcppExport SEXP _coconots_ho_rmoments_ref(SEXP pSEXP, SEXP thetaSEXP, SEXP etaSEXP, SEXP gpSEXP, SEXP histSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< int >::type p(pSEXP);
+    Rcpp::traits::input_parameter< std::vector<double> >::type theta(thetaSEXP);
+    Rcpp::traits::input_parameter< double >::type eta(etaSEXP);
+    Rcpp::traits::input_parameter< bool >::type gp(gpSEXP);
+    Rcpp::traits::input_parameter< std::vector<int> >::type hist(histSEXP);
+    rcpp_result_gen = Rcpp::wrap(ho_rmoments_ref(p, theta, eta, gp, hist));
+    return rcpp_result_gen;
+END_RCPP
+}
 // ho_density
 std::vector<double> ho_density(int p, std::vector<double> theta, double eta, bool gp, std::vector<int> hist, int xmax);
 RcppExport SEXP _coconots_ho_density(SEXP pSEXP, SEXP thetaSEXP, SEXP etaSEXP, SEXP gpSEXP, SEXP histSEXP, SEXP xmaxSEXP) {
@@ -613,6 +628,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_coconots_simHOcov", (DL_FUNC) &_coconots_simHOcov, 12},
     {"_coconots_ho_lagsets", (DL_FUNC) &_coconots_ho_lagsets, 1},
     {"_coconots_ho_rates", (DL_FUNC) &_coconots_ho_rates, 4},
+    {"_coconots_ho_rmoments_ref", (DL_FUNC) &_coconots_ho_rmoments_ref, 5},
     {"_coconots_ho_density", (DL_FUNC) &_coconots_ho_density, 6},
     {"_coconots_ho_assess", (DL_FUNC) &_coconots_ho_assess, 10},
     {"_coconots_ho_new", (DL_FUNC) &_coconots_ho_new, 2},
