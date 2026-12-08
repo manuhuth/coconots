@@ -103,3 +103,31 @@ test_that("a simulation whose stationary mean needs a huge window table fails at
   par <- c(1e-8, rep(1e-9, 14), 1 - 14e-9 - 1e-10, 0.02)
   expect_lt(system.time(expect_error(cocoSim("GP", 4, par, 50), "too large for this order"))[["elapsed"]], 5)
 })
+
+test_that("one-path covariate draws are correct where the tables leave the range of double", {
+  # order 1: lambda = 0.025, alpha = 0.05, past 120 and 170 (normaliser below 1e-300); order 2: past (120, 100)
+  chk <- function(order, par_cov, par_dgp, past, nsim = 400) {
+    x <- matrix(1, nrow = 2, ncol = 1)
+    set.seed(11)
+    d <- vapply(seq_len(nsim), function(i)
+      suppressWarnings(cocoSim("Poisson", order, par_cov, 1, xreg = x, init = past)), numeric(1))
+    expect_true(all(is.finite(d)))
+    pm <- dGP(0:60, past, par_dgp)
+    m <- sum(0:60 * pm); v <- sum((0:60)^2 * pm) - m^2
+    expect_lt(abs(mean(d) - m), 4 * sqrt(v / nsim))
+    expect_lt(abs(var(d) / v - 1), 0.5)
+  }
+  chk(1, c(0.05, log(0.025)), c(0.025, 0.05), 120L)
+  chk(1, c(0.05, log(0.025)), c(0.025, 0.05), 170L)
+  chk(2, c(0.02, 0.02, 0.01, log(0.01)), c(0.01, 0.02, 0.02, 0.01), c(120L, 100L))
+  # the dedicated order-1 pmf as reference
+  g <- dGP(0:4, 100, c(0.025, 0.05))
+  expect_equal(g, coconots:::dGP1h_vec(4, 100, 0.025, 0.05, 0), tolerance = 1e-8)
+})
+
+test_that("the tables of ho_cond are finite where the double range is left (order 2, tiny rates)", {
+  th <- c(0, 0.002, 0.002, 0.004, 0, 0.0001, 0.0001, 0.0002)
+  g <- ho_g2(th, 0, FALSE, c(80L, 60L), FALSE)
+  expect_true(all(is.finite(g)))
+  expect_equal(sum(g), 1, tolerance = 1e-10)
+})
