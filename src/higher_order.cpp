@@ -1201,6 +1201,7 @@ inline int ho_draw_r(const double* run, double den, int rm, double unif) {
 
 const double HO_SIM_BOX = 2.56e8;    // bytes of the dense box of simHO; larger: tables per history
 const double HO_SIM_CACHE = 2.56e8;  // bytes of the per-history cache of simHO
+const double HO_SIM_Q = 0.99;        // quantile of the histories per coordinate that the per-t box covers (simHOcovmulti)
 
 } // namespace
 
@@ -1343,6 +1344,7 @@ IntegerMatrix simHOcovmulti(int p, bool gp, NumericVector alpha, double eta, Num
   struct Cond { std::vector<double> run; double den; int rmax; };
   std::unordered_map<uint32_t, Cond> cache;
   std::vector<int> h(p);
+  BoxPair B;
   for (int t = N + 1; t <= T; ++t) {
     const double lam = applyLink(rowInnerProduct(xreg, t - N - 1, beta), link);
     check_sim_lambda(lam);
@@ -1351,20 +1353,56 @@ IntegerMatrix simHOcovmulti(int p, bool gp, NumericVector alpha, double eta, Num
     th[top] = 0.0;
     const int rq = ho_gp_quantile(mu - lam, eta, gp, 1e-3);
     cache.clear();    // at most nrep entries
+    // one box table over 0..(a high quantile of the replicates' histories) at this t, with the
+    // rates of this t, serves the histories inside it (a cell does not depend on the extent of
+    // the box); the others use the tables of their window, copying the runs inside the box
+    int hm[HO_MAX_D] = {0}, hsmax = 0;
+    {
+      std::vector<int> col(nrep);
+      std::vector<int> hs(nrep, 0);
+      for (int j = 0; j < p; ++j) {
+        for (int b = 0; b < nrep; ++b) {
+          const int v = data(b, t - p - 1 + j);
+          if (v < 0) stop("coconots: negative or missing counts in the simulation history");
+          if (v > MAX_COUNT) count_limit_error(v);
+          col[b] = v; hs[b] += v;
+        }
+        const std::size_t q = static_cast<std::size_t>(HO_SIM_Q * (nrep - 1));
+        std::nth_element(col.begin(), col.begin() + q, col.end());
+        hm[j] = col[q];
+      }
+      hsmax = *std::max_element(hs.begin(), hs.end());
+    }
+    const int rbox = std::min(hsmax, rq);
+    double bcells = rbox + 1.0;
+    for (int j = 0; j < p; ++j) bcells *= hm[j] + 1.0;
+    const bool use_box = nrep > 1 && 8.0 * bcells <= HO_SIM_BOX / 2;   // p1 and p0: at most HO_SIM_BOX
+    if (use_box) ho_box_fill(B, p, th.data(), w.data(), Ke, hm, rbox);
     for (int b = 0; b < nrep; ++b) {
       int hsum = 0;
       uint32_t key = 0;
       for (int j = 0; j < p; ++j) {
         h[j] = data(b, t - p - 1 + j);
-        if (h[j] < 0) stop("coconots: negative or missing counts in the simulation history");
-        if (h[j] > MAX_COUNT) count_limit_error(h[j]);
         hsum += h[j];
         key = (key << 8) | static_cast<uint32_t>(h[j]);
+      }
+      bool in = use_box;
+      for (int j = 0; j < p; ++j) in = in && h[j] <= hm[j];
+      if (in) {
+        long long po = 0, po0 = 0;
+        for (int j = 0; j < p; ++j) po += static_cast<long long>(h[j]) * B.l1.pstr[j];
+        for (int j = 0; j < p - 1; ++j) po0 += static_cast<long long>(h[j]) * B.l0.pstr[j];
+        const int rm = std::min(rbox, hsum);
+        const int r0 = ho_draw_r(&B.p1[po * B.l1.rl], B.p0[po0 * B.l0.rl + h[p - 1]], rm, uniform(b, t - N - 1));
+        if (r0 >= 0 || rm >= hsum) {
+          data(b, t - 1) = (r0 >= 0 ? r0 : hsum) + innovations(b, t - N - 1);
+          continue;
+        }
       }
       Cond& e = cache[key];
       if (e.run.empty()) {
         e.rmax = std::min(hsum, rq);
-        e.den = ho_cond(p, th.data(), w.data(), Ke, h.data(), e.rmax, e.run);
+        e.den = ho_cond(p, th.data(), w.data(), Ke, h.data(), e.rmax, e.run, use_box ? &B : 0);
       }
       int r;
       for (;;) {
@@ -1372,7 +1410,7 @@ IntegerMatrix simHOcovmulti(int p, bool gp, NumericVector alpha, double eta, Num
         if (r >= 0) break;
         if (e.rmax >= hsum) { r = hsum; break; }
         e.rmax = std::min(hsum, 2 * e.rmax + 2);
-        e.den = ho_cond(p, th.data(), w.data(), Ke, h.data(), e.rmax, e.run);
+        e.den = ho_cond(p, th.data(), w.data(), Ke, h.data(), e.rmax, e.run, use_box ? &B : 0);
       }
       data(b, t - 1) = r + innovations(b, t - N - 1);
     }

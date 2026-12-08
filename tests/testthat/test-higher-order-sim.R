@@ -43,6 +43,37 @@ test_that("the multi-path simulators equal repeated single-path simulation on th
   }
 })
 
+test_that("covariate multi-path simulation (per-t box plus per-history tables) equals single paths at orders 3 and 4", {
+  set.seed(11)
+  n <- 150; Tn <- 30
+  X <- matrix(1 + 0.4 * sin(1:Tn / 3))
+  for (p in 3:4) for (gp in c(FALSE, TRUE)) {
+    a <- if (p == 3) a3 else a4
+    eta <- if (gp) 0.2 else 0
+    U <- matrix(runif(n * Tn), n, Tn); I <- matrix(rpois(n * Tn, 1), n, Tn)
+    D <- cbind(matrix(rpois(n * p, 4), n, p), matrix(NA_real_, n, Tn - p))
+    D[1, 1:p] <- 14L   # outliers outside the box of the quantile
+    multi <- simHOcovmulti(p, gp, a, eta, 0.8, Tn, p, D, X[(p + 1):Tn, , drop = FALSE],
+                           U[, 1:(Tn - p)], I[, 1:(Tn - p)], "log")
+    for (b in c(1, 2, 50, n)) {
+      one <- simHOcov(p, gp, a, eta, 0.8, Tn, p, D[b, ], X[(p + 1):Tn, , drop = FALSE],
+                      U[b, 1:(Tn - p)], I[b, 1:(Tn - p)], "log")
+      expect_identical(multi[b, ], one)
+    }
+  }
+})
+
+test_that("the bootstrap with covariates is reproducible", {
+  x <- matrix(1 + 0.3 * sin(1:60 / 4))
+  par <- c(a3, 0.2, 0.9)
+  set.seed(2); ts <- suppressWarnings(cocoSim_ho("GP", 3, par, 60, x, c(3, 3, 3), "log"))
+  fit <- list(par = par, ts = ts, type = "GP", order = 3, cov = x, link_function = "log")
+  set.seed(4); r1 <- coconots:::coco_ho_boot_acf(fit, 5, 30)
+  set.seed(4); r2 <- coconots:::coco_ho_boot_acf(fit, 5, 30)
+  expect_identical(r1, r2)
+  expect_equal(dim(r1), c(5L, 30L))
+})
+
 test_that("multi-path simulation is reproducible and nrep = 1 uses the single-path stream", {
   par <- c(2.5, a3, 0.2)
   set.seed(2); a <- cocoSim_ho("GP", 3, par, 50, nrep = 7)
