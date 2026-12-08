@@ -221,6 +221,8 @@ struct Layout {
   std::vector<int32_t> wcell, wcnt;   // distinct windows (cell, multiplicity), ascending
   std::vector<std::vector<int32_t> > lvs;   // scratch of build (prefixes by level), kept for reuse
   std::vector<double> wks;                  // scratch of build (work per prefix)
+  std::vector<int32_t> kscr, cscr;          // scratch of build (window prefix offsets, cells)
+  std::vector<int> oscr;                    // scratch of build (run lengths of the windows)
 
   // bytes held by the vectors of the layout (capacity, scratch included)
   double cap_bytes() const {
@@ -228,6 +230,14 @@ struct Layout {
                       clev.capacity()) + plen.capacity() + 8.0 * wks.capacity() + sizeof(HoIndex::Slot) * static_cast<double>(hx.s.capacity());
     for (std::size_t l = 0; l < lvs.size(); ++l) b += 4.0 * lvs[l].capacity();
     return b;
+  }
+
+  // drop the scratch of build (a layout kept for later use)
+  void trim() {
+    lvs = std::vector<std::vector<int32_t> >(); wks = std::vector<double>();
+    kscr = std::vector<int32_t>(); cscr = std::vector<int32_t>(); oscr = std::vector<int>();
+    pref.shrink_to_fit(); pstart.shrink_to_fit(); plen.shrink_to_fit(); wcell.shrink_to_fit(); wcnt.shrink_to_fit();
+    cpos.shrink_to_fit(); clev.shrink_to_fit();
   }
 
   int poff(int pos) const { return dense ? pos : pref[pos]; }
@@ -318,8 +328,9 @@ struct Layout {
       }
     strides();
     hashed = npref > HO_DENSE_INDEX;
-    std::vector<int32_t> key(nw);   // offset of the window prefix
-    std::vector<int> olen(nw);
+    std::vector<int32_t>& key = kscr;   // offset of the window prefix
+    std::vector<int>& olen = oscr;
+    key.resize(nw); olen.resize(nw);
     for (std::size_t i = 0; i < nw; ++i) {
       int po = 0;
       for (int j = 0; j < pd; ++j) po += win[i * d + j] * pstr[j];
@@ -386,7 +397,8 @@ struct Layout {
       clev.push_back(static_cast<int>(cpos.size()) - 1);
     }
     // distinct windows with multiplicities
-    std::vector<int32_t> cell(nw);
+    std::vector<int32_t>& cell = cscr;
+    cell.resize(nw);
     for (std::size_t i = 0; i < nw; ++i) {
       int32_t st; int len;
       run(key[i], st, len);
@@ -1190,7 +1202,7 @@ inline void ho_return_memory() {
 // blocks. charged: bytes charged to the MemGate.
 struct HoWork {
   Layout l1, l0;
-  std::vector<double> p1, p0;
+  std::vector<double> p1, p0, acc;
   double charged = 0.0;
   double bytes(std::size_t n1, std::size_t n0) const {   // capacity once the tables have n1, n0 cells
     return l1.cap_bytes() + l0.cap_bytes() + 8.0 * (std::max(p1.capacity(), n1) + std::max(p0.capacity(), n0));
@@ -1198,18 +1210,28 @@ struct HoWork {
   void free_all() { l1 = Layout(); l0 = Layout(); std::vector<double>().swap(p1); std::vector<double>().swap(p0); ho_return_memory(); }
 };
 
+// The two layouts of ho_cond for the window (h, rmax); they do not depend on the rates.
+void ho_cond_layouts(int p, const int* h, int rmax, int Ke, Layout& l1, Layout& l0) {
+  int win[HO_MAX_D + 1];
+  for (int j = 0; j < p; ++j) win[j] = h[j];
+  win[p] = rmax;
+  l1.build(p + 1, win, 1, Ke, p, true);
+  l0.build(p, h, 1, Ke, p, true, l1.bytes() + 8.0 * l1.ncells);
+}
+
 // Tables of the single window (h, rmax) on its closure: run = P~(h, 0..rmax) of
 // the window table (rates th), returns P~_p(h) of the lag table (margin rates).
 // Runs inside the filled box B (same rates), if given, are copied from it.
 double ho_cond(int p, const double* th, const double* w, int Ke, const int* h, int rmax, std::vector<double>& run,
-               const BoxPair* B = 0, MemGate* gate = 0, HoWork* ws = 0) {
+               const BoxPair* B = 0, MemGate* gate = 0, HoWork* ws = 0, const Layout* c1 = 0, const Layout* c0 = 0) {
   const int top = 1 << p;
   HoWork local;
   HoWork& W = ws ? *ws : local;
-  Layout &l1 = W.l1, &l0 = W.l0;
-  std::vector<int> win(h, h + p);
-  win.push_back(rmax);
-  const bool charge = gate && ws;
+  Layout &b1 = W.l1, &b0 = W.l0;
+  int win[HO_MAX_D + 1];
+  for (int j = 0; j < p; ++j) win[j] = h[j];
+  win[p] = rmax;
+  const bool charge = gate && ws && !c1;   // c1, c0: layouts built before (simulators), nothing charged
   // give back the workspace and wait for `want` bytes if the charge cannot be raised; false: workspace gone
   auto ensure = [&](double want) {
     if (want <= W.charged || gate->grow(W.charged, want)) return true;
@@ -1224,25 +1246,28 @@ double ho_cond(int p, const double* th, const double* w, int Ke, const int* h, i
     ho_check_mem(e1 + (HO_MEM_CAP - gate->hard), p);
     ensure(e1);
   }
-  for (;;) {
-    l1.build(p + 1, win.data(), 1, Ke, p, true);
-    l0.build(p, h, 1, Ke, p, true, l1.bytes() + 8.0 * l1.ncells);
+  for (; !c1;) {
+    b1.build(p + 1, win, 1, Ke, p, true);
+    b0.build(p, h, 1, Ke, p, true, b1.bytes() + 8.0 * b1.ncells);
     if (!charge) break;
-    const double need = W.bytes(l1.ncells, l0.ncells);
+    const double need = W.bytes(b1.ncells, b0.ncells);
     ho_check_mem(need + (HO_MEM_CAP - gate->hard), p);
     if (ensure(need)) break;   // else: rebuilt after the wait
   }
-  std::vector<double> m(top, 0.0);
-  auto fit = [](std::vector<double>& v, std::size_t n) {   // n zeros, capacity grows only
+  const Layout &l1 = c1 ? *c1 : b1, &l0 = c0 ? *c0 : b0;
+  double m[1 << HO_MAX_D];
+  for (int T = 0; T < top; ++T) m[T] = 0.0;
+  auto fit = [](std::vector<double>& v, std::size_t n) {   // room for n cells, capacity grows only
     if (v.capacity() < n) { std::vector<double>().swap(v); ho_return_memory(); v.reserve(n + n / 4); }
-    v.assign(n, 0.0);
+    if (v.size() < n) v.resize(n);   // every cell is written by the runs below, no zero fill
   };
   fit(W.p1, l1.ncells); fit(W.p0, l0.ncells);
   std::vector<double>& p1 = W.p1; std::vector<double>& p0 = W.p0;
   for (int T = 1; T < top; ++T) m[T] = th[T] + th[T | top];
   // the runs in level order (as ho_fill, one thread)
   auto fill = [&](const Layout& L, const double* rates, double* P, const Layout* bl, const double* bp) {
-    std::vector<double> acc(L.maxlen);
+    std::vector<double>& acc = W.acc;
+    if (static_cast<int>(acc.size()) < L.maxlen) acc.resize(L.maxlen);
     int c[HO_MAX_D];
     for (std::size_t k = 0; k < L.pref.size(); ++k) {
       const int po = L.pref[k];
@@ -1260,7 +1285,7 @@ double ho_cond(int p, const double* th, const double* w, int Ke, const int* h, i
     }
   };
   fill(l1, th, p1.data(), B ? &B->l1 : 0, B ? B->p1.data() : 0);
-  fill(l0, m.data(), p0.data(), B ? &B->l0 : 0, B ? B->p0.data() : 0);
+  fill(l0, m, p0.data(), B ? &B->l0 : 0, B ? B->p0.data() : 0);
   const double* row = &p1[l1.wcell[0] - rmax];
   run.assign(row, row + rmax + 1);
   const double res = p0[l0.wcell[0]];
@@ -1438,6 +1463,11 @@ IntegerMatrix simHOcovmulti(int p, bool gp, NumericVector alpha, double eta, Num
   struct Cond { std::vector<double> run; double den; int rmax; };
   std::unordered_map<uint32_t, Cond> cache;
   std::vector<int> h(p);
+  Cond one;
+  struct LayPair { Layout l1, l0; bool seen = false, built = false; };
+  std::unordered_map<uint64_t, LayPair> lays;
+  double lay_bytes = 0.0;
+  std::vector<double> sc1, bv;   // order 1, one path: scratch of the closed form
   BoxPair B;
   HoWork ws;   // layouts and tables reused over the steps
   for (int t = N + 1; t <= T; ++t) {
@@ -1446,6 +1476,77 @@ IntegerMatrix simHOcovmulti(int p, bool gp, NumericVector alpha, double eta, Num
     double mu = 0.0;
     for (int m = 1; m < nth; ++m) { th[m] = lam * c[m]; if (m >= top) mu += th[m]; }
     th[top] = 0.0;
+    if (nrep == 1) {
+      // one path: no box, no cache; the history is checked here
+      if (!(t & 255)) checkUserInterrupt();
+      int hsum = 0;
+      for (int j = 0; j < p; ++j) {
+        h[j] = data(0, t - p - 1 + j);
+        if (h[j] < 0) stop("coconots: negative or missing counts in the simulation history");
+        if (h[j] > MAX_COUNT) count_limit_error(h[j]);
+        hsum += h[j];
+      }
+      const double u = uniform(0, t - N - 1);
+      int r = -1;
+      if (p == 1) {
+        // closed form of the window (as ho_term1): P~(y, r) = A(y - r) B(r), normalizer M(y), all one-dimensional
+        // Panjer tables, B computed while the cumulative sum runs. Taken only if u is clear of the
+        // cumulative boundaries (rounding differs from the table of ho_cond); else ho_cond decides.
+        const int y = h[0];
+        if (static_cast<int>(sc1.size()) < 2 * y + 2) sc1.resize(2 * y + 2);
+        double *A = &sc1[0], *M = A + y + 1;
+        ho_pan1<double>(th[1], w.data(), Ke, y, A);
+        ho_pan1<double>(th[1] + th[3], w.data(), Ke, y, M);
+        const double den = M[y], eps = 1e-10;
+        std::vector<double>& Bv = bv;
+        if (static_cast<int>(Bv.size()) < y + 1) Bv.resize(y + 1);
+        double nain = 0.0;
+        for (int rr = 0; rr <= y; ++rr) {
+          if (rr == 0) Bv[0] = 1.0;
+          else {
+            double a1 = 0.0;
+            const int m = std::min(rr, Ke);
+            for (int k = 1; k <= m; ++k) a1 = a1 + w[k] * Bv[rr - k];
+            Bv[rr] = th[3] * a1 * (1.0 / rr);
+          }
+          const double prev = nain;
+          nain += A[y - rr] * Bv[rr] / den;
+          if (nain > u) {
+            if (nain - u > eps && u - prev > eps) r = rr;
+            break;
+          }
+        }
+        if (r >= 0) { data(0, t - 1) = r + innovations(0, t - N - 1); continue; }
+      }
+      Cond& e = one;
+      const int rq = ho_gp_quantile(mu - lam, eta, gp, 1e-3);
+      // the layouts of a window (history, rmax) do not depend on the rates: kept per window (bounded)
+      auto cond = [&](int rmax) {
+        uint64_t key = static_cast<uint64_t>(rmax);
+        for (int j = 0; j < p; ++j) key = (key << 8) | static_cast<uint64_t>(h[j]);
+        if (lay_bytes >= HO_SIM_CACHE / 4) return ho_cond(p, th.data(), w.data(), Ke, h.data(), rmax, e.run, 0, 0, &ws);
+        LayPair& lp = lays[key];
+        if (!lp.built) {
+          if (!lp.seen) { lp.seen = true; lay_bytes += sizeof(LayPair); return ho_cond(p, th.data(), w.data(), Ke, h.data(), rmax, e.run, 0, 0, &ws); }
+          ho_cond_layouts(p, h.data(), rmax, Ke, lp.l1, lp.l0);   // second visit: worth keeping
+          lp.l1.trim(); lp.l0.trim();
+          lp.built = true;
+          lay_bytes += lp.l1.cap_bytes() + lp.l0.cap_bytes();
+        }
+        return ho_cond(p, th.data(), w.data(), Ke, h.data(), rmax, e.run, 0, 0, &ws, &lp.l1, &lp.l0);
+      };
+      e.rmax = std::min(hsum, rq);
+      e.den = cond(e.rmax);
+      for (;;) {
+        r = ho_draw_r(e.run.data(), e.den, e.rmax, u);
+        if (r >= 0) break;
+        if (e.rmax >= hsum) { r = hsum; break; }
+        e.rmax = std::min(hsum, 2 * e.rmax + 2);
+        e.den = cond(e.rmax);
+      }
+      data(0, t - 1) = r + innovations(0, t - N - 1);
+      continue;
+    }
     const int rq = ho_gp_quantile(mu - lam, eta, gp, 1e-3);
     cache.clear();    // at most nrep entries
     // one box table over 0..(a high quantile of the replicates' histories) at this t, with the

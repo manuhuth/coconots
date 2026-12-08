@@ -105,3 +105,21 @@ test_that("the first forecast step of the k-step simulation matches the analytic
   est <- numeric(31); est[d$value + 1] <- d$frequency
   expect_lt(max(abs(est - pm) / sqrt(pmax(pm, 1e-4) * (1 - pm) / ns + 1e-12)), 5)
 })
+
+test_that("one-path covariate simulation (closed form at order 1, kept layouts) equals the multi-path tables", {
+  set.seed(11)
+  n <- 400
+  x <- cbind(1, sin(2 * pi * (1:n) / 30))
+  for (cfg in list(list(1, FALSE, 0.5, 0), list(1, TRUE, 0.5, 0.25), list(2, TRUE, c(0.3, 0.2, 0.1), 0.2),
+                   list(3, FALSE, rep(0.05, 7), 0))) {
+    p <- cfg[[1]]; gp <- cfg[[2]]
+    U <- matrix(stats::runif(2 * n), 2, n)
+    I <- matrix(stats::rpois(2 * n, 1), 2, n)
+    D <- matrix(c(2L, 1L, 3L)[seq_len(p)], 2, p, byrow = TRUE)
+    D <- cbind(D, matrix(NA_integer_, 2, n - p))
+    m <- simHOcovmulti(p, gp, cfg[[3]], cfg[[4]], c(0.2, 0.3), n, p, D, x, U, I, "log")
+    one <- simHOcovmulti(p, gp, cfg[[3]], cfg[[4]], c(0.2, 0.3), n, p, D[1, , drop = FALSE], x,
+                         U[1, , drop = FALSE], I[1, , drop = FALSE], "log")
+    expect_identical(one[1, ], m[1, ])
+  }
+})
