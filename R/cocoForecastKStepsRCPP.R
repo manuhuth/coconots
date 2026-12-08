@@ -14,11 +14,9 @@ cocoForecastKStepsRCPP <- function(fit, k=1, number_simulations=500, covariates=
 
   if (is.null(out_matrix)) {
     run_sim <- function(i){
+      # orders 1 and 2 only (order > 2 never gets here: cocoSim_ho returns a matrix)
       #cannot be cocosim as the init argument is not available in cocoSim
-      if (fit$order > 2){
-        cocoSim_ho(fit$type, fit$order, fit$par, k, covariates[seq_len(k), , drop = FALSE], init,
-                   fit$link_function)
-      } else if (!is.null(covariates)){
+      if (!is.null(covariates)){
         output <- cocoSim_cov(fit$type, order = fit$order, par = fit$par,
                             size= k+length(init), xreg = covariates,
                             seasonality = c(1, 2), init = init, link_function=fit$link_function)$data
