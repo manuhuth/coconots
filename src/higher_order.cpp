@@ -1351,6 +1351,7 @@ IntegerMatrix simHOmulti(int p, bool gp, double lambda, NumericVector alpha, dou
   std::unordered_map<uint32_t, Cond> cache;
   double cache_bytes = 0.0;
   Cond tmp;
+  HoWork ws;   // layouts and tables reused over the steps
   std::vector<int> h(p);
   for (int b = 0; b < nrep; ++b)
   for (int t = N + 1; t <= T; ++t) {
@@ -1390,7 +1391,7 @@ IntegerMatrix simHOmulti(int p, bool gp, double lambda, NumericVector alpha, dou
         if (it != cache.end() && static_cast<int>(it->second.run.size()) > rm) e = &it->second;
         else {
           if (it != cache.end()) { cache_bytes -= 8.0 * it->second.run.size() + 64.0; cache.erase(it); }
-          tmp.den = ho_cond(p, th.data(), w.data(), Ke, h.data(), rm, tmp.run, filled ? &B : 0);
+          tmp.den = ho_cond(p, th.data(), w.data(), Ke, h.data(), rm, tmp.run, filled ? &B : 0, 0, &ws);
           if (cache_bytes < HO_SIM_CACHE) {
             cache_bytes += 8.0 * tmp.run.size() + 64.0;
             e = &(cache[key] = tmp);
@@ -1451,6 +1452,7 @@ IntegerMatrix simHOcovmulti(int p, bool gp, NumericVector alpha, double eta, Num
   std::unordered_map<uint32_t, Cond> cache;
   std::vector<int> h(p);
   BoxPair B;
+  HoWork ws;   // layouts and tables reused over the steps
   for (int t = N + 1; t <= T; ++t) {
     const double lam = applyLink(rowInnerProduct(xreg, t - N - 1, beta), link);
     check_sim_lambda(lam);
@@ -1508,7 +1510,7 @@ IntegerMatrix simHOcovmulti(int p, bool gp, NumericVector alpha, double eta, Num
       Cond& e = cache[key];
       if (e.run.empty()) {
         e.rmax = std::min(hsum, rq);
-        e.den = ho_cond(p, th.data(), w.data(), Ke, h.data(), e.rmax, e.run, use_box ? &B : 0);
+        e.den = ho_cond(p, th.data(), w.data(), Ke, h.data(), e.rmax, e.run, use_box ? &B : 0, 0, &ws);
       }
       int r;
       for (;;) {
@@ -1516,7 +1518,7 @@ IntegerMatrix simHOcovmulti(int p, bool gp, NumericVector alpha, double eta, Num
         if (r >= 0) break;
         if (e.rmax >= hsum) { r = hsum; break; }
         e.rmax = std::min(hsum, 2 * e.rmax + 2);
-        e.den = ho_cond(p, th.data(), w.data(), Ke, h.data(), e.rmax, e.run, use_box ? &B : 0);
+        e.den = ho_cond(p, th.data(), w.data(), Ke, h.data(), e.rmax, e.run, use_box ? &B : 0, 0, &ws);
       }
       data(b, t - 1) = r + innovations(b, t - N - 1);
     }
