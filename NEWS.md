@@ -3,6 +3,21 @@
 * `installJuliaPackages()` installs or updates Coconots.jl to version 0.2 or newer
   (an existing 0.1.x installation was previously kept).
 
+## New features
+
+* `cocoScore()`, `cocoPit()`, `cocoResid()`, `cocoBoot()`, `predict()` and the `coco`
+  methods that use them (`fitted()`, `residuals()`, `rstandard()`, `plot()`, `autoplot()`,
+  `summary(score = TRUE)`) work for fitted models of order 3 and 4 (RCPP backend; with and
+  without covariates). One C++ pass evaluates the one-step predictive pmfs (one per distinct
+  history without covariates, threaded); the summation range is extended until the pmf carries
+  a mass of at least 1 - 1e-10 (`max_x` of `cocoScore()` is its lower limit, `epsilon` of `predict()`
+  sets the mass left out); the conditional moments of `cocoResid()` are exact (summed over
+  the finite support of the part shared with the past, `val.num` is not used). `cocoBoot()` simulates
+  the replicates with the order-3/4 simulator.
+* `cocoSoc()` has an argument `order` (default `1:2`); `order = 1:4` also fits orders 3 and 4.
+* New exported functions `dGP()` and `pGP()`: transition probability and distribution function
+  of the models of order 1 to 4 given the last `order` observations.
+
 ## Bug fixes
 
 * `cocoReg(julia = TRUE)` without covariates passed a user-supplied `start` to Julia
@@ -32,6 +47,8 @@
 
 ## Other changes
 
+* Order 3 and 4 component rates down to -1e-7 are accepted as admissible (the tolerance of the
+  fit); previously -1e-12, which rejected some fitted boundary estimates in `cocoSim()`.
 * `method.hessian` is deprecated and ignored with a warning; the Hessian is computed by
   automatic differentiation on both backends. The `numDeriv` dependency is removed.
 
