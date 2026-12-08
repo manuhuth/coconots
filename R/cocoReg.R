@@ -26,7 +26,7 @@
 #' @param data time series data to be used in the analysis
 #' @param xreg optional matrix of explanatory variables (without constant term) for use in a regression model
 #' @param constrained.optim logical indicating whether optimization should be constrained, used only with \code{legacy = TRUE} (orders 1 and 2)
-#' @param b.beta numeric value indicating the lower bound for the parameters of the explanatory variables for the optimization, currently only available in the \proglang{R} version. With the generic implementation (the default) the covariate coefficients are not bounded and \code{b.beta} only enters the starting values
+#' @param b.beta numeric value indicating the lower bound for the parameters of the explanatory variables for the optimization, used as a bound only with \code{legacy = TRUE} (orders 1 and 2) and in the \proglang{julia} implementation. With the generic implementation (the default, and orders 3 and 4) the covariate coefficients are not bounded and \code{b.beta} only enters the starting values
 #' @param start optional numeric vector of starting values for the optimization, in the order of the fitted parameters: \code{lambda, alpha[, eta]} (order 1), \code{lambda, alpha1, alpha2, alpha3[, eta]} (order 2), \code{lambda, alpha_1, alpha_2, alpha_3, alpha_12, ...[, eta]} (orders 3 and 4, natural parameters), or \code{alpha[s][, eta], beta1, ..., betak} with covariates
 #' @param start.val.adjust logical indicating whether starting values should be adjusted, used only with \code{legacy = TRUE}
 #' @param method_optim character string indicating the optimization method to be used, used only with \code{legacy = TRUE} (the generic implementation always uses L-BFGS-B followed by an active-set Newton method). In the \proglang{julia} implementation this is by default the LBFGS algorithm
@@ -312,7 +312,8 @@ print.coco <- function(x, ...) {
   cat("====================================\n")
   cat("Type: ", x$type, "\n", sep = "")
   cat("Order: ", x$order, "\n", sep = "")
-  cat("Link Function: ", x$link_function, "\n", sep = "")
+  # the link function exists only with covariates (legacy fits store NULL without them)
+  if (!is.null(x$cov) && !is.null(x$link_function)) cat("Link Function: ", x$link_function, "\n", sep = "")
   
   # Coefficient information (with names assigned via coef.coco)
   cat("\nCoefficients:\n")

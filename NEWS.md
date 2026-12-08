@@ -49,10 +49,15 @@
   the replicates with the order-3/4 simulator.
 * `cocoSoc()` has an argument `order` (default `1:2`); `order = 1:4` also fits orders 3 and 4.
 * New exported functions `dGP()` and `pGP()`: transition probability and distribution function
-  of the models of order 1 to 4 given the last `order` observations.
+  of the models of order 1 to 4 given the last `order` observations. The parameter `eta` may be
+  omitted (Poisson model), so that `coef()` of a Poisson fit can be passed as `par`.
 
 ## Other changes
 
+* `print()` of a fit shows the line "Link Function" only for models with covariates (legacy
+  fits without covariates printed an empty line).
+* The `J` element of a `cocoPit` object is the number of bins plus one on every path
+  (generic, legacy, julia), as used by `print()` and `summary()`.
 * `installJuliaPackages()` installs or updates Coconots.jl to version 0.2 or newer
   (an existing 0.1.x installation was previously kept).
 * Order 3 and 4 fits are projected onto the face of the active constraints, so that all component

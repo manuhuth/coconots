@@ -91,6 +91,28 @@ test_that("a fit on the boundary has NA standard errors and a warning and can be
   expect_no_error(predict(g2, k = 2, number_simulations = 30))
 })
 
+test_that("a generic fit with alpha exactly 1 can be assessed, and J is bins + 1 on every path", {
+  set.seed(3)
+  d <- cumsum(c(0, rpois(150, 0.05)))
+  g <- suppressWarnings(cocoReg("GP", 1, d))
+  g$par[["alpha"]] <- 1
+  expect_true(all(is.finite(unlist(cocoScore(g)[1:3]))))
+  expect_no_error(pit <- cocoPit(g))
+  expect_true(is.finite(pit$p_value))
+  expect_true(all(is.finite(residuals(g))))
+  x1 <- cocoSim(order = 1, type = "Poisson", par = c(2, 0.3), length = 200)
+  x3 <- cocoSim(order = 3, type = "Poisson", par = c(1.7, 0.2, 0.1, 0.1, 0.05, 0.05, 0.02, 0.05), length = 200)
+  J <- c(cocoPit(cocoReg("Poisson", 1, x1))$J, cocoPit(cocoReg("Poisson", 1, x1, legacy = TRUE))$J,
+         cocoPit(suppressWarnings(cocoReg("Poisson", 3, x3)))$J)
+  expect_equal(J, rep(11, 3))
+})
+
+test_that("printed fits show the link function only with covariates, on both paths", {
+  set.seed(4)
+  x <- cocoSim(order = 1, type = "Poisson", par = c(2, 0.3), length = 100)
+  for (l in c(FALSE, TRUE)) expect_false(any(grepl("Link Function", capture.output(print(cocoReg("Poisson", 1, x, legacy = l))))))
+})
+
 test_that("a fit without the legacy field is treated as a legacy fit at orders 1 and 2", {
   m <- gd_models[[4]]
   dd <- gd_data(m, FALSE)

@@ -9,13 +9,15 @@
 #' `lambda`, the `alpha` coefficients, `eta`. For order 1 these are `lambda, alpha, eta`;
 #' for order 2 `lambda, alpha1, alpha2, alpha3, eta`; for orders 3 and 4 the coefficients
 #' of the lag sets by size, then lexicographically, as in `cocoReg()`. `eta = 0` is the
-#' Poisson model.
+#' Poisson model. `eta` may be omitted (then `eta = 0`), so that `coef()` of a Poisson fit
+#' can be passed directly.
 #' @return `dGP()` returns the probabilities `P(X_t = x | past)`, `pGP()` the probabilities
 #' `P(X_t <= q | past)`.
 #' @examples
 #' par <- c(1, 0.2, 0.1, 0.1, 0.05, 0.05, 0.05, 0.05, 0)
 #' dGP(0:3, past = c(2, 0, 1), par = par)
 #' pGP(3, past = c(2, 0, 1), par = par)
+#' dGP(0:3, past = c(2, 0, 1), par = par[-9]) # Poisson, eta omitted
 #' @export
 dGP <- function(x, past, par) {
   x <- coco_dp_check_x(x, "x")
@@ -53,11 +55,13 @@ coco_ho_pmf <- function(past, par, xmax) {
   }
   coco_check_count_limit(past)
   nU <- 2^p - 1
-  if (!is.numeric(par) || length(par) != nU + 2) {
-    stop(sprintf("par must contain %d values (lambda, %d alpha coefficients, eta) for order %d",
-                 nU + 2, nU, p))
+  if (!is.numeric(par) || !(length(par) %in% c(nU + 1, nU + 2))) {
+    stop(sprintf(paste0("par must contain %d values (lambda, %d alpha coefficients; Poisson, eta = 0) ",
+                        "or %d values (lambda, %d alpha coefficients, eta) for order %d"),
+                 nU + 1, nU, nU + 2, nU, p))
   }
   par <- unname(par)
+  if (length(par) == nU + 1) par <- c(par, 0)
   if (!is.finite(par[1]) || par[1] <= 0) stop("lambda must be greater than zero")
   alpha <- par[1 + seq_len(nU)]
   eta <- par[nU + 2]

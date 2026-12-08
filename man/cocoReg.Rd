@@ -51,7 +51,7 @@ backend; \code{julia = TRUE} is not available for them.}
 
 \item{constrained.optim}{logical indicating whether optimization should be constrained, used only with \code{legacy = TRUE} (orders 1 and 2)}
 
-\item{b.beta}{numeric value indicating the lower bound for the parameters of the explanatory variables for the optimization, currently only available in the \proglang{R} version. With the generic implementation (the default) the covariate coefficients are not bounded and \code{b.beta} only enters the starting values}
+\item{b.beta}{numeric value indicating the lower bound for the parameters of the explanatory variables for the optimization, used as a bound only with \code{legacy = TRUE} (orders 1 and 2) and in the \proglang{julia} implementation. With the generic implementation (the default, and orders 3 and 4) the covariate coefficients are not bounded and \code{b.beta} only enters the starting values}
 
 \item{start}{optional numeric vector of starting values for the optimization, in the order of the fitted parameters: \code{lambda, alpha[, eta]} (order 1), \code{lambda, alpha1, alpha2, alpha3[, eta]} (order 2), \code{lambda, alpha_1, alpha_2, alpha_3, alpha_12, ...[, eta]} (orders 3 and 4, natural parameters), or \code{alpha[s][, eta], beta1, ..., betak} with covariates}
 

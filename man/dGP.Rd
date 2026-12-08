@@ -19,7 +19,8 @@ pGP(q, past, par)
 \code{lambda}, the \code{alpha} coefficients, \code{eta}. For order 1 these are \verb{lambda, alpha, eta};
 for order 2 \verb{lambda, alpha1, alpha2, alpha3, eta}; for orders 3 and 4 the coefficients
 of the lag sets by size, then lexicographically, as in \code{cocoReg()}. \code{eta = 0} is the
-Poisson model.}
+Poisson model. \code{eta} may be omitted (then \code{eta = 0}), so that \code{coef()} of a Poisson fit
+can be passed directly.}
 }
 \value{
 \code{dGP()} returns the probabilities \code{P(X_t = x | past)}, \code{pGP()} the probabilities
@@ -34,4 +35,5 @@ models of order 1 to 4, given the last \code{order} observations.
 par <- c(1, 0.2, 0.1, 0.1, 0.05, 0.05, 0.05, 0.05, 0)
 dGP(0:3, past = c(2, 0, 1), par = par)
 pGP(3, past = c(2, 0, 1), par = par)
+dGP(0:3, past = c(2, 0, 1), par = par[-9]) # Poisson, eta omitted
 }

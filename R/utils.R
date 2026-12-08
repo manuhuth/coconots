@@ -221,13 +221,19 @@ set_julia_threads <- function() {
 #'
 #' @noRd
 coco_default_cores <- function() {
-  cores <- tryCatch(parallel::detectCores(logical = FALSE),
-                    error = function(e) NA_integer_)
-  if (is.na(cores) || cores < 1L) {
-    cores <- tryCatch(parallel::detectCores(logical = TRUE),
+  # detectCores() costs about 4 ms: determined once per session
+  cores <- coco_cache$physical_cores
+  if (is.null(cores)) {
+    cores <- tryCatch(parallel::detectCores(logical = FALSE),
                       error = function(e) NA_integer_)
+    if (is.na(cores) || cores < 1L) {
+      cores <- tryCatch(parallel::detectCores(logical = TRUE),
+                        error = function(e) NA_integer_)
+    }
+    if (is.na(cores) || cores < 1L) cores <- 0L
+    coco_cache$physical_cores <- cores
   }
-  if (is.na(cores) || cores < 1L) {
+  if (cores < 1L) {
     return(1L)
   }
   cores <- max(1L, cores - 1L)
@@ -237,6 +243,10 @@ coco_default_cores <- function() {
   }
   cores
 }
+
+#' Session cache of values that are expensive to determine
+#' @noRd
+coco_cache <- new.env(parent = emptyenv())
 
 #' Default (Nelder-Mead) constrained fit of cocoReg_cov
 #'

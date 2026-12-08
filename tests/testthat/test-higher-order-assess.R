@@ -99,7 +99,7 @@ test_that("dGP and pGP agree with the dedicated functions and ho_density", {
   expect_equal(sum(dGP(0:120, c(1, 0, 2), par3)), 1, tolerance = 1e-8)
   expect_equal(pGP(c(-1, 2, 2.7), c(1, 0, 2, 1), par4)[c(1, 2)], c(0, sum(dGP(0:2, c(1, 0, 2, 1), par4))))
   expect_equal(pGP(2.7, c(1, 0, 2, 1), par4), pGP(2, c(1, 0, 2, 1), par4))
-  expect_error(dGP(1, c(1, 2), par3), "par must contain 5 values")
+  expect_error(dGP(1, c(1, 2), par3), "par must contain 4 values.*or 5 values")
   expect_error(dGP(1, rep(1, 5), par3), "order")
   expect_error(dGP(1, c(1, -1, 2), par3), "non-negative")
   expect_error(dGP(1, c(1, 0, 2), c(-1, alpha3, 0.1)), "lambda")
@@ -407,4 +407,21 @@ test_that("cocoResid rejects inadmissible order-1 and order-2 parameter vectors"
   bad <- suppressWarnings(cocoReg("Poisson", 1, x1)); bad$par[2] <- 1.2
   expect_error(cocoResid(bad), "between or equal to zero and one")
   expect_true(all(is.finite(cocoResid(fit2)$cond.var)))
+})
+
+test_that("dGP and pGP accept coef() of a Poisson fit (eta omitted) for orders 1 to 4", {
+  pars <- list(c(1.1, 0.4), c(1, 0.25, 0.15, 0.1), c(1, alpha3), c(0.9, alpha4))
+  for (par in pars) {
+    p <- as.integer(round(log2(length(par)))) # 2, 4, 8, 16 values -> order 1, 2, 3, 4
+    past <- c(2, 0, 1, 3)[seq_len(p)]
+    expect_equal(dGP(0:5, past, par), dGP(0:5, past, c(par, 0)))
+    expect_equal(pGP(0:5, past, par), pGP(0:5, past, c(par, 0)))
+  }
+  set.seed(7)
+  for (o in 1:4) {
+    fit <- suppressWarnings(cocoReg("Poisson", o, cocoSim(order = o, type = "Poisson",
+                                         par = c(1.5, rep(0.03, 2^o - 1)), length = 150)))
+    expect_equal(sum(dGP(0:60, tail(fit$ts, o), coef(fit))), 1, tolerance = 1e-8)
+  }
+  expect_error(dGP(1, c(1, 2), c(1, 0.1, 0.1, 0.1, 0.1, 0.1)), "or 5 values")
 })
