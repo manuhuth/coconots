@@ -258,8 +258,8 @@ test_that("box-constrained fit of order 3: interior optimum, certified", {
   expect_identical(unname(fit[["inv hessian"]]), solve(unname(fit$hessian)))
   # interior optimum: the gradient vanishes (certified stationarity)
   expect_lt(max(abs(fit$gradient)), 1e-2)
-  expect_error(cocoScore(fit), "not yet available")
-  expect_error(predict(fit), "not yet available")
+  expect_error(cocoScore(fit, julia = TRUE), "not yet available")
+  expect_error(predict(fit, julia = TRUE), "not yet available")
   expect_error(cocoReg(type = "Poisson", order = 3, data = x, julia = TRUE), "not yet available")
 })
 

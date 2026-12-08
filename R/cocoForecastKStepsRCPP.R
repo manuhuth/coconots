@@ -1,9 +1,6 @@
 cocoForecastKStepsRCPP <- function(fit, k=1, number_simulations=500, covariates=NULL){
 
-  init <- fit$ts[length(fit$ts)]
-  if (fit$order == 2){
-    init <- fit$ts[(length(fit$ts)-1):length(fit$ts)]
-  }
+  init <- utils::tail(fit$ts, fit$order)
 
   # All paths in one C++ call (forecastPathsBase / forecastPathsCov): each
   # path is the series the per-path cocoSim_base / cocoSim_cov(init = init)
@@ -15,7 +12,10 @@ cocoForecastKStepsRCPP <- function(fit, k=1, number_simulations=500, covariates=
   if (is.null(out_matrix)) {
     run_sim <- function(i){
       #cannot be cocosim as the init argument is not available in cocoSim
-      if (!is.null(covariates)){
+      if (fit$order > 2){
+        cocoSim_ho(fit$type, fit$order, fit$par, k, covariates[seq_len(k), , drop = FALSE], init,
+                   fit$link_function)
+      } else if (!is.null(covariates)){
         output <- cocoSim_cov(fit$type, order = fit$order, par = fit$par,
                             size= k+length(init), xreg = covariates,
                             seasonality = c(1, 2), init = init, link_function=fit$link_function)$data

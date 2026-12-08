@@ -1,0 +1,52 @@
+# Assessment of the order-3 and order-4 models (RCPP backend): one C++ pass
+# (ho_assess) over the one-step predictive pmfs of a fitted model.
+
+#' Columns of `ho_assess()` for the observations t = order + 1, ..., T of a fit:
+#' p(x_t), sum_x p(x)^2, ranked probability score, F(x_t - 1), F(x_t),
+#' conditional mean, conditional variance (NA unless `moments`; exact, not
+#' truncated). `lower` is the smallest upper limit of the summation range,
+#' `tol` the mass left out at most (see ho_assess).
+#' @noRd
+coco_ho_assess <- function(coco, lower = 0L, tol = 1e-10, moments = FALSE) {
+  p <- coco$order
+  gp <- identical(coco$type, "GP")
+  nU <- 2^p - 1
+  par <- unname(coco$par)
+  cov <- !is.null(coco$cov)
+  alpha <- par[(if (cov) 0L else 1L) + seq_len(nU)]
+  eta <- if (gp) par[(if (cov) 0L else 1L) + nU + 1L] else 0
+  coco_ho_check_par(alpha, eta, gp, p)
+  if (cov) {
+    beta <- par[-seq_len(nU + gp)]
+    lambda <- applyLinkFunctionVec(as.matrix(coco$cov) %*% beta, coco$link_function)
+    lambda <- lambda[-seq_len(p)]
+  } else {
+    lambda <- par[1]
+  }
+  if (any(!is.finite(lambda)) || any(lambda <= 0)) stop("lambda must be greater than zero")
+  res <- ho_assess(p, gp, as.numeric(lambda), alpha, eta, as.integer(coco$ts),
+                   as.integer(lower), tol, moments, coco_default_cores())
+  coco_check_finite_pmf(res[, if (moments) 1:7 else 1:5], "predictive pmf")
+  res
+}
+
+#' Sample ACFs (lags 1..nlags) of `nB` parametric bootstrap series of the fit,
+#' as a nlags x nB matrix. Without covariates each series starts from the exact
+#' stationary start (no burn-in); with covariates from the first `order`
+#' observations, with the covariate rows of the remaining time points.
+#' @noRd
+coco_ho_boot_acf <- function(coco, nlags, nB) {
+  p <- coco$order
+  T <- length(coco$ts)
+  cov <- !is.null(coco$cov)
+  head <- coco$ts[seq_len(p)]
+  xreg <- if (cov) as.matrix(coco$cov)[(p + 1):T, , drop = FALSE]
+  vapply(seq_len(nB), function(b) {
+    y <- if (cov) {
+      c(head, cocoSim_ho(coco$type, p, coco$par, T - p, xreg, head, coco$link_function))
+    } else {
+      cocoSim_ho(coco$type, p, coco$par, T)
+    }
+    stats::acf(y, lag.max = nlags, plot = FALSE)$acf[-1, 1, 1]
+  }, numeric(nlags))
+}

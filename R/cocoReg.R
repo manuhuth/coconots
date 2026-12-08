@@ -21,7 +21,8 @@
 #' \code{constrained.optim}, \code{method_optim}, \code{start.val.adjust}, \code{replace.start.val},
 #' \code{iteration.start.val}, \code{method.hessian} and \code{julia_installed} are ignored for orders 3 and 4, and
 #' \code{julia = TRUE} is not yet available. The assessment functions (\code{predict}, \code{cocoPit},
-#' \code{cocoScore}, \code{cocoResid}, \code{cocoBoot}) are not yet available for orders 3 and 4.
+#' \code{cocoScore}, \code{cocoResid}, \code{cocoBoot}, \code{cocoSoc}) work for orders 3 and 4 on the RCPP
+#' backend; \code{julia = TRUE} is not available for them.
 #' @param data time series data to be used in the analysis
 #' @param xreg optional matrix of explanatory variables (without constant term) for use in a regression model
 #' @param constrained.optim logical indicating whether optimization should be constrained, currently only available in the R version

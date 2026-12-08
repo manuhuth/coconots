@@ -564,13 +564,13 @@ coco_ad_derivs <- function(par, data, type, order, seasonality, xreg = NULL,
                link_function, as.integer(deriv))
 }
 
-#' Stop for fitted models of order 3 or 4, for which the assessment and
-#' forecast tools are not yet available.
+#' Stop if the julia backend is requested for a fitted model of order 3 or 4,
+#' for which only the RCPP backend is available.
 #' @noRd
-coco_check_order_supported <- function(coco, fun) {
-  if (!is.null(coco$order) && coco$order > 2) {
-    stop(sprintf("%s is not yet available for models of order %d.", fun, coco$order),
-         call. = FALSE)
+coco_check_order_supported <- function(coco, fun, julia = FALSE) {
+  if (isTRUE(julia) && !is.null(coco$order) && coco$order > 2) {
+    stop(sprintf("%s is not yet available for models of order %d with julia = TRUE.",
+                 fun, coco$order), call. = FALSE)
   }
   invisible(NULL)
 }

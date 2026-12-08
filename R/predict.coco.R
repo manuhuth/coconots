@@ -24,7 +24,8 @@
 #' likelihood estimates replace the true model parameters. 
 #' For k>1 forecast distributions are estimated using a parametric bootstrap. See Jung and Tremanye (2006).
 #' Out-of-sample values
-#' for covariates can be provided, if necessary.
+#' for covariates can be provided, if necessary. Models of order 3 and 4 are forecast with the RCPP
+#' backend only (\code{julia = TRUE} is not available for them).
 #' 
 #' 
 #' for k > 1 
@@ -51,7 +52,7 @@ predict.coco <- function(object, k=1, number_simulations=1000,
                          max=NULL, epsilon=1e-8, xcast=NULL,
                          decimals = 4,
                          julia=FALSE,...) {
-  coco_check_order_supported(object, "predict")
+  coco_check_order_supported(object, "predict", julia)
   
   if ((k == 1) & (!is.matrix(xcast)) & (!is.null(xcast))){
     xcast <- matrix(xcast, nrow=1)

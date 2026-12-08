@@ -1,7 +1,7 @@
 #' @title Residual Based Model Assessment Procedure
 #' @description Calculates the (Pearson) residuals of a fitted model for model evaluation purposes.
 #' @param coco An object of class "coco
-#' @param val.num A non-negative real number that halts the calculation once the cumulative probability reaches 1-\code{val.num}
+#' @param val.num A non-negative real number that halts the calculation once the cumulative probability reaches 1-\code{val.num} (orders 1 and 2; for orders 3 and 4 the moments are summed over the whole finite support)
 #' @author Manuel Huth
 #' @importFrom stats var fitted residuals
 #' @importFrom ggplot2 autoplot
@@ -13,7 +13,6 @@
 #'the Pearson residuals should exhibit mean zero, variance one, and no significant serial correlation. 
 #'@export
 cocoResid <- function(coco, val.num = 1e-10) {
-  coco_check_order_supported(coco, "cocoResid")
   start.time <- Sys.time()
 
   if (val.num <= 0) {
@@ -40,6 +39,13 @@ cocoResid <- function(coco, val.num = 1e-10) {
     lambda <- par[1]
   }
     
+
+  ### order 3 and 4 (conditional moments from the predictive pmf)
+  if (coco$order > 2) {
+    res <- coco_ho_assess(coco, moments = TRUE)
+    fitted <- res[, 6]
+    varX <- res[, 7]
+  }
 
   ### GP/PAR1
   if (coco$order == 1) {

@@ -29,7 +29,7 @@
 cocoBoot <- function(coco, numb.lags = 21, rep.Bootstrap = 1000,
                  conf.alpha = 0.05, julia = FALSE, julia_seed = NULL
                  ) {
-  coco_check_order_supported(coco, "cocoBoot")
+  coco_check_order_supported(coco, "cocoBoot", julia)
   start.time <- Sys.time()
   confidence <- 1 - conf.alpha
   if ((confidence <= 0) | (confidence >= 1)) {
@@ -86,7 +86,9 @@ cocoBoot <- function(coco, numb.lags = 21, rep.Bootstrap = 1000,
     # alignment and draw order of the random numbers) and its ACF is the
     # stats::acf estimate forecast::Acf returned, so the procedure is
     # unchanged; the thinning distributions are memoized across replicates.
-    if ((is.null(coco$cov)) ) {
+    if (coco$order > 2) {
+      ac <- coco_ho_boot_acf(coco, nlags, nB)
+    } else if ((is.null(coco$cov)) ) {
       # cocoSim(length = T + 10) with its burn-in of 200, first 10 values dropped
       bootCheckParBase(coco$type, coco$order, par)
       gp <- coco$type == "GP"
@@ -102,7 +104,7 @@ cocoBoot <- function(coco, numb.lags = 21, rep.Bootstrap = 1000,
     }
 
 
-    if (!is.null(coco$cov)) {
+    if (!is.null(coco$cov) && coco$order <= 2) {
       # cocoSim(length = T, xreg = xreg) without burn-in
       xreg <- as.matrix(coco$cov)
       link_function <- coco$link_function

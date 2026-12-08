@@ -117,6 +117,10 @@ ho_density <- function(p, theta, eta, gp, hist, xmax) {
     .Call(`_coconots_ho_density`, p, theta, eta, gp, hist, xmax)
 }
 
+ho_assess <- function(p, gp, lambda, alpha, eta, data, lower, tol, moments, cores) {
+    .Call(`_coconots_ho_assess`, p, gp, lambda, alpha, eta, data, lower, tol, moments, cores)
+}
+
 ho_new <- function(data, p) {
     .Call(`_coconots_ho_new`, data, p)
 }

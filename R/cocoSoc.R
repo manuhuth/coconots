@@ -7,6 +7,8 @@
 #' @param print.progress A logical value indicating whether to print progress messages (Default: `TRUE`).
 #' @param max_x_score An integer which is used as the maximum count for the computation
 #'  of the score (defaul: `50`)
+#' @param order The model orders to fit, a subset of 1 to 4 (default: `1:2`). Orders 3 and 4 are
+#' available on the RCPP backend only.
 #' @param julia if TRUE, \code{cocoSoc} is run with \proglang{julia} (default: FALSE)
 #' @param ... Additional arguments to be passed to the `cocoReg` function.
 #' 
@@ -24,12 +26,15 @@
 #'
 #' @export
 cocoSoc <- function(data, models = "all", print.progress=TRUE,
-                       max_x_score=50, julia = FALSE, ...
+                       max_x_score=50, julia = FALSE, order = 1:2, ...
           ) {
-  # the order-1 fits use data[-1]; both orders need cocoReg's minimum of
-  # order + 2 observations, i.e. 4 observations in data
-  coco_check_length(length(coco_count_values(data)), 4, "cocoSoc",
-                    "the order-1 models are fitted to data[-1] and the order-2 models to data, each needing order + 2 observations")
+  if (!all(order %in% 1:4)) stop("Option 'order' must be a subset of 1, 2, 3, 4")
+  order <- sort(unique(order))
+  # the models of order o are fitted to data[-(1:(max(order) - o))], so that all
+  # use the observations after the first max(order); the largest order is fitted
+  # to all of data and needs cocoReg's minimum of order + 2 observations
+  coco_check_length(length(coco_count_values(data)), max(order) + 2, "cocoSoc",
+                    sprintf("the order-%d models are fitted to data and need order + 2 observations", max(order)))
   coco_check_count_limit(data)
   coco_check_support_limit(max_x_score, "max_x_score")
 
@@ -47,17 +52,17 @@ cocoSoc <- function(data, models = "all", print.progress=TRUE,
   #exclude first observation for order 1 models
   index <- 1
   for (type in models_use){
-    for (order in 1:2){
-      data_use <- data[(order*-1 + 3):length(data)]
+    for (o in order){
+      data_use <- data[(max(order) + 1 - o):length(data)]
       if (type == "Poisson"){name <- "PAR"} else {name <- "GP"}
       
       if (print.progress){
-        print(paste0("Computing ", name, order, " model."))
+        print(paste0("Computing ", name, o, " model."))
       }
       
-      name_mod <- paste0(name, order)
+      name_mod <- paste0(name, o)
       
-      fits[[name_mod]] <- cocoReg(type, order, data_use, julia = julia, ...)
+      fits[[name_mod]] <- cocoReg(type, o, data_use, julia = julia, ...)
 
       scores[[name_mod]] <- cocoScore(fits[[name_mod]], max_x = max_x_score, julia = julia)
       index <- index + 1

@@ -9,7 +9,7 @@ cocoResid(coco, val.num = 1e-10)
 \arguments{
 \item{coco}{An object of class "coco}
 
-\item{val.num}{A non-negative real number that halts the calculation once the cumulative probability reaches 1-\code{val.num}}
+\item{val.num}{A non-negative real number that halts the calculation once the cumulative probability reaches 1-\code{val.num} (orders 1 and 2; for orders 3 and 4 the moments are summed over the whole finite support)}
 }
 \value{
 a list that includes the (Pearson) residuals, conditional expectations, conditional variances,

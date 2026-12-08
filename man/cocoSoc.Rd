@@ -10,6 +10,7 @@ cocoSoc(
   print.progress = TRUE,
   max_x_score = 50,
   julia = FALSE,
+  order = 1:2,
   ...
 )
 }
@@ -24,6 +25,9 @@ cocoSoc(
 of the score (defaul: \code{50})}
 
 \item{julia}{if TRUE, \code{cocoSoc} is run with \proglang{julia} (default: FALSE)}
+
+\item{order}{The model orders to fit, a subset of 1 to 4 (default: \code{1:2}). Orders 3 and 4 are
+available on the RCPP backend only.}
 
 \item{...}{Additional arguments to be passed to the \code{cocoReg} function.}
 }

@@ -805,13 +805,16 @@ void ho_borel(const S& eta, int K, bool gp, std::vector<S>& w) {
   }
 }
 
-// Unit rates must be nonnegative and sum(alpha) < 1 (simulation input check).
+// Unit rates must be nonnegative and sum(alpha) < 1 (simulation input check). A derived
+// rate down to -HO_RATE_TOL is accepted: the fit (coco_ho_newton) satisfies its rate
+// constraints up to 1e-7.
+const double HO_RATE_TOL = 1e-7;
 void ho_check_rates(int p, const std::vector<double>& alpha, const std::vector<double>& c) {
   double s = 0.0;
   for (std::size_t i = 0; i < alpha.size(); ++i) s += alpha[i];
   if (!(s < 1.0)) stop("1 - sum(alpha) must be positive");
   for (std::size_t m = 1; m < c.size(); ++m)
-    if (!(c[m] >= -1e-12))
+    if (!(c[m] >= -HO_RATE_TOL))
       stop("The alpha parameters imply a negative component rate for order %d "
            "(they are outside the admissible region)", p);
 }
@@ -1291,6 +1294,43 @@ std::vector<double> ho_rates(std::vector<double> q, int p, bool nat, bool box = 
 }
 
 
+// q(x | hist) for x = 0..xmax by the recursion tables on the closure of the window
+// (hist, xmax); theta by mask (size 2^{p+1}), hist = (x_{t-p}, ..., x_{t-1}).
+std::vector<double> ho_pmf(int p, const double* theta, double eta, bool gp, const int* hist, int xmax)
+{
+  int K = xmax;
+  for (int j = 0; j < p; ++j) K = std::max(K, hist[j]);
+  const int Ke = gp ? K : 1;
+  std::vector<double> w, run;
+  ho_borel<double>(eta, Ke, gp, w);
+  const double den = ho_cond(p, theta, w.data(), Ke, hist, xmax, run), pre = std::exp(-theta[1 << p]);
+  std::vector<double> out(xmax + 1);
+  for (int x = 0; x <= xmax; ++x) out[x] = pre * run[x] / den;
+  return out;
+}
+
+
+// Mean and variance of the carried-over part R given hist (X_t = R + innovation, the
+// innovation GP(theta[2^p], eta) independent of R): g(r | hist) = P~^R(hist, r) / P~_p(hist)
+// from the window rates without the singleton {p+1}. R is the sum of components bounded by
+// the entries of hist, so R <= sum(hist) and g is summed over its whole support.
+void ho_rmoments(int p, const double* theta, double eta, bool gp, const int* hist,
+                 double& mean, double& var)
+{
+  std::vector<double> th(theta, theta + (2 << p));
+  th[1 << p] = 0.0;
+  int rmax = 0, K = 0;
+  for (int j = 0; j < p; ++j) { rmax += hist[j]; K = std::max(K, hist[j]); }
+  K = std::max(K, rmax);
+  std::vector<double> w, run;
+  ho_borel<double>(eta, gp ? K : 1, gp, w);
+  const double den = ho_cond(p, th.data(), w.data(), gp ? K : 1, hist, rmax, run);
+  mean = 0.0; var = 0.0;
+  for (int r = 0; r <= rmax; ++r) mean += r * run[r] / den;
+  for (int r = 0; r <= rmax; ++r) var += (r - mean) * (r - mean) * run[r] / den;
+}
+
+
 // Transition probabilities q(x | hist), x = 0..xmax, for component rates
 // theta (by mask, size 2^{p+1}) and eta; hist = (x_{t-p}, ..., x_{t-1}).
 // [[Rcpp::export]]
@@ -1300,15 +1340,109 @@ std::vector<double> ho_density(int p, std::vector<double> theta, double eta, boo
   if (p < 1 || p > 4) stop("order must be between 1 and 4");
   if (static_cast<int>(theta.size()) != (2 << p) || static_cast<int>(hist.size()) != p)
     stop("wrong dimensions");
-  int K = xmax;
-  for (int j = 0; j < p; ++j) K = std::max(K, hist[j]);
-  const int Ke = gp ? K : 1;
-  std::vector<double> w, run;
-  ho_borel<double>(eta, Ke, gp, w);
-  const double den = ho_cond(p, theta.data(), w.data(), Ke, hist.data(), xmax, run), pre = std::exp(-theta[1 << p]);
-  std::vector<double> out(xmax + 1);
-  for (int x = 0; x <= xmax; ++x) out[x] = pre * run[x] / den;
-  return out;
+  return ho_pmf(p, theta.data(), eta, gp, hist.data(), xmax);
+}
+
+
+// One-step predictive summaries of the observations t = p+1, ..., T (rows
+// i = t-p-1), computed in one pass without returning the pmfs. Columns:
+//   p(x_t), sum_x p(x)^2, ranked probability score, F(x_t - 1), F(x_t),
+//   conditional mean, conditional variance
+// (columns 1-5: sums of the pmf over 0..K, K the upper limit below; the moments are
+// exact, E R + lambda/(1-eta) and Var R + lambda/(1-eta)^3 with R the carried-over
+// part, see ho_rmoments; NA if moments = false). lambda: one value
+// (constant rate: one pmf per distinct history) or one per row (covariates,
+// lambda_t = link(x_t' beta): one pmf per row). The upper limit K of a pmf
+// starts at max(lower, x_t over the rows sharing the history) and doubles
+// until the mass is at least 1 - tol, at most MAX_COUNT; if the cap is hit
+// with less mass, one warning. Threads work on distinct pmfs and write
+// disjoint rows, so the result does not depend on the number of threads.
+// [[Rcpp::export]]
+NumericMatrix ho_assess(int p, bool gp, NumericVector lambda, NumericVector alpha, double eta,
+                        IntegerVector data, int lower, double tol, bool moments, int cores)
+{
+  if (p < 1 || p > 4) stop("order must be between 1 and 4");
+  if (static_cast<int>(alpha.size()) != (1 << p) - 1) stop("wrong number of alpha parameters");
+  const int T = data.size(), n = T - p;
+  if (n < 1) stop("the series is too short for the order");
+  const bool cov = lambda.size() != 1;
+  if (cov && lambda.size() != n) stop("lambda must have length 1 or length(data) - order");
+  if (lower < 0 || lower > MAX_COUNT) stop("lower must be between 0 and %d", MAX_COUNT);
+  for (int t = 0; t < T; ++t)
+    if (data[t] == NA_INTEGER || data[t] < 0 || data[t] > MAX_COUNT)
+      stop("counts must be integers between 0 and %d", MAX_COUNT);
+  std::vector<double> unit;
+  ho_rates_alpha<double>(p, &alpha[0], unit);
+  const std::vector<int> x(data.begin(), data.end());
+
+  // rows with the same pmf: the same history (constant rate) or one row each
+  std::vector<std::vector<int> > rows;
+  {
+    std::unordered_map<unsigned, int> seen;
+    for (int i = 0; i < n; ++i) {
+      unsigned key = i;
+      if (!cov) {
+        key = 0;
+        for (int j = 0; j < p; ++j) key = key * 256u + static_cast<unsigned>(x[i + j]);
+      }
+      auto it = seen.find(key);
+      if (it == seen.end()) {
+        it = seen.insert(std::make_pair(key, static_cast<int>(rows.size()))).first;
+        rows.push_back(std::vector<int>());
+      }
+      rows[it->second].push_back(i);
+    }
+  }
+  const int ng = static_cast<int>(rows.size());
+  NumericMatrix res(n, 7);
+  double* o = &res[0];
+  std::vector<char> capped(ng, 0);
+  parallel_for(ng, resolve_threads(ng, cores), [&](int, int g) {
+    const std::vector<int>& R = rows[g];
+    const int i0 = R[0];
+    const double lam = lambda[cov ? i0 : 0];
+    std::vector<double> theta(unit.size());
+    for (std::size_t m = 0; m < theta.size(); ++m) theta[m] = lam * unit[m];
+    int K = std::max(lower, 1);
+    for (std::size_t r = 0; r < R.size(); ++r) K = std::max(K, x[R[r] + p]);
+    std::vector<double> d;
+    for (;;) {
+      d = ho_pmf(p, theta.data(), eta, gp, &x[i0], K);
+      double mass = 0.0;
+      for (int k = 0; k <= K; ++k) mass += d[k];
+      if (!(mass < 1.0 - tol)) break;     // enough mass (or not finite: the caller checks)
+      if (K >= MAX_COUNT) { capped[g] = 1; break; }
+      K = std::min(std::max(2 * K, 8), MAX_COUNT);
+    }
+    std::vector<double> F(K + 1), suf(K + 2, 0.0);
+    double s = 0.0, s2 = 0.0, s2F = 0.0, mean = NA_REAL, var = NA_REAL;
+    for (int k = 0; k <= K; ++k) {
+      s += d[k]; F[k] = s; s2 += d[k] * d[k]; s2F += s * s;
+    }
+    for (int k = K; k >= 0; --k) suf[k] = suf[k + 1] + F[k];
+    if (moments) {
+      ho_rmoments(p, theta.data(), eta, gp, &x[i0], mean, var);
+      mean += lam / (1.0 - eta);
+      var += lam / std::pow(1.0 - eta, 3);
+    }
+    for (std::size_t r = 0; r < R.size(); ++r) {
+      const int i = R[r], xt = x[i + p];
+      o[i] = d[xt];
+      o[i + n] = s2;
+      o[i + 2 * n] = s2F - 2.0 * suf[xt] + (K + 1 - xt);
+      o[i + 3 * n] = xt > 0 ? F[xt - 1] : 0.0;
+      o[i + 4 * n] = F[xt];
+      o[i + 5 * n] = mean;
+      o[i + 6 * n] = var;
+    }
+  });
+  for (int g = 0; g < ng; ++g)
+    if (capped[g]) {
+      warning("The predictive pmf carries less than 1 - %g of its mass on 0..%d for some "
+              "observations; scores, PIT values and moments use the truncated pmf.", tol, MAX_COUNT);
+      break;
+    }
+  return res;
 }
 
 

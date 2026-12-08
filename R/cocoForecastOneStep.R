@@ -55,7 +55,9 @@ cocoForecastOneStep <- function(coco, max=NULL, epsilon=1e-12, xcast=NULL,
     type <- coco$type
     order <- coco$order
     if (type == "Poisson"){parameter <- c(parameter,0)}
-    if (order == 1){
+    if (order > 2){
+      past <- utils::tail(data, order)
+    } else if (order == 1){
       validate_gp1_par(parameter[1], parameter[2], parameter[3])
     } else {
       validate_gp2_par(parameter[1], parameter[2], parameter[3], parameter[4], parameter[5])
@@ -67,6 +69,9 @@ cocoForecastOneStep <- function(coco, max=NULL, epsilon=1e-12, xcast=NULL,
     if (use_julia){
       return(JuliaConnectoR::juliaGet(JuliaConnectoR::juliaCall("cocoPredictOneStep",
                                                                 coco$julia_reg, 0:m, xcast)))
+    }
+    if (order > 2){
+      return(coco_ho_pmf(past, parameter, m))
     }
     if (order == 1){
       return(as.numeric(dGP1h_vec(m, y, parameter[1], parameter[2], parameter[3])))

@@ -532,6 +532,26 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// ho_assess
+NumericMatrix ho_assess(int p, bool gp, NumericVector lambda, NumericVector alpha, double eta, IntegerVector data, int lower, double tol, bool moments, int cores);
+RcppExport SEXP _coconots_ho_assess(SEXP pSEXP, SEXP gpSEXP, SEXP lambdaSEXP, SEXP alphaSEXP, SEXP etaSEXP, SEXP dataSEXP, SEXP lowerSEXP, SEXP tolSEXP, SEXP momentsSEXP, SEXP coresSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< int >::type p(pSEXP);
+    Rcpp::traits::input_parameter< bool >::type gp(gpSEXP);
+    Rcpp::traits::input_parameter< NumericVector >::type lambda(lambdaSEXP);
+    Rcpp::traits::input_parameter< NumericVector >::type alpha(alphaSEXP);
+    Rcpp::traits::input_parameter< double >::type eta(etaSEXP);
+    Rcpp::traits::input_parameter< IntegerVector >::type data(dataSEXP);
+    Rcpp::traits::input_parameter< int >::type lower(lowerSEXP);
+    Rcpp::traits::input_parameter< double >::type tol(tolSEXP);
+    Rcpp::traits::input_parameter< bool >::type moments(momentsSEXP);
+    Rcpp::traits::input_parameter< int >::type cores(coresSEXP);
+    rcpp_result_gen = Rcpp::wrap(ho_assess(p, gp, lambda, alpha, eta, data, lower, tol, moments, cores));
+    return rcpp_result_gen;
+END_RCPP
+}
 // ho_new
 SEXP ho_new(std::vector<int> data, int p);
 RcppExport SEXP _coconots_ho_new(SEXP dataSEXP, SEXP pSEXP) {
@@ -594,6 +614,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_coconots_ho_lagsets", (DL_FUNC) &_coconots_ho_lagsets, 1},
     {"_coconots_ho_rates", (DL_FUNC) &_coconots_ho_rates, 4},
     {"_coconots_ho_density", (DL_FUNC) &_coconots_ho_density, 6},
+    {"_coconots_ho_assess", (DL_FUNC) &_coconots_ho_assess, 10},
     {"_coconots_ho_new", (DL_FUNC) &_coconots_ho_new, 2},
     {"_coconots_ho_eval", (DL_FUNC) &_coconots_ho_eval, 9},
     {NULL, NULL, 0}

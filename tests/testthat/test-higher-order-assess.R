@@ -1,0 +1,171 @@
+# Assessment and forecasting of the order-3 and order-4 models (RCPP backend):
+# the generic kernel ho_assess(), dGP()/pGP(), and the user functions.
+
+alpha3 <- c(0.15, 0.1, 0.08, 0.04, 0.03, 0.03, 0.02)
+alpha4 <- c(0.1, 0.08, 0.06, 0.05, rep(0.02, 11))
+
+# per-observation columns of ho_assess from ho_density over 0..xmax
+ho_direct <- function(x, p, lambda, alpha, eta, gp, xmax = 120) {
+  n <- length(x) - p
+  lambda <- rep_len(lambda, n)
+  t(vapply(seq_len(n), function(i) {
+    d <- ho_density(p, lambda[i] * ho_rates(alpha, p, TRUE), eta, gp, as.integer(x[i:(i + p - 1)]), xmax)
+    F <- cumsum(d)
+    xt <- x[i + p]
+    c(d[xt + 1], sum(d^2), sum((F - (0:xmax >= xt))^2), if (xt > 0) F[xt] else 0, F[xt + 1],
+      sum(0:xmax * d), sum((0:xmax - sum(0:xmax * d))^2 * d))
+  }, numeric(7)))
+}
+
+test_that("the generic kernel agrees with the dedicated order-1 and order-2 code", {
+  set.seed(11)
+  cases <- list(list(1, "Poisson", c(1.2, 0.4)), list(1, "GP", c(1.2, 0.4, 0.15)),
+                list(2, "GP", c(1.0, 0.25, 0.15, 0.1, 0.1)))
+  for (cs in cases) {
+    p <- cs[[1]]
+    type <- cs[[2]]
+    x <- cocoSim(order = p, type = type, par = cs[[3]], length = 120)
+    fit <- cocoReg(type, p, x, cores = 1)
+    nU <- 2^p - 1
+    eta <- if (type == "GP") unname(fit$par[nU + 2]) else 0
+    # order 2: alpha_1 = alpha1, alpha_2 = alpha2, alpha_12 = alpha3 (lag sets by size)
+    alpha <- unname(fit$par[1 + seq_len(nU)])
+    res <- ho_assess(p, type == "GP", fit$par[1], alpha, eta, as.integer(x), 50L, 1e-14, TRUE, 1L)
+    s <- cocoScore(fit)
+    r <- cocoResid(fit, val.num = 1e-14)
+    expect_equal(mean(-log(res[, 1])), s$log.score, tolerance = 1e-10)
+    expect_equal(mean(-2 * res[, 1] + res[, 2]), s$quad.score, tolerance = 1e-10)
+    expect_equal(mean(res[, 3]), s$rps.score, tolerance = 1e-10)
+    expect_equal(unname(res[, 6]), unname(r$fitted), tolerance = 1e-10)
+    # the dedicated order-1 variance of a GP model is the binomial-thinning formula,
+    # which differs from the variance of the predictive pmf
+    if (!(p == 1 && type == "GP")) expect_equal(unname(res[, 7]), unname(r$cond.var), tolerance = 1e-10)
+    if (p == 1 && type == "Poisson") {   # closed form alpha (1 - alpha) y + lambda
+      expect_equal(unname(res[, 7]), alpha * (1 - alpha) * x[1:119] + fit$par[1], tolerance = 1e-12)
+    }
+    # PIT: F(x_t - 1), F(x_t)
+    dens <- function(i, m) if (p == 1) dGP1h_vec(m, x[i - 1], fit$par[1], fit$par[2], eta) else
+      dGP2h_vec(m, x[i - 1], x[i - 2], fit$par[1], fit$par[2], fit$par[3], fit$par[4], eta)
+    F <- t(vapply((p + 1):length(x), function(i) {
+      cs <- cumsum(dens(i, x[i]))
+      c(if (x[i] > 0) cs[x[i]] else 0, cs[x[i] + 1])
+    }, numeric(2)))
+    expect_equal(unname(res[, 4:5]), unname(F), tolerance = 1e-10)
+    # one-step forecast pmf
+    pm <- predict(fit, epsilon = 1e-14)[[1]]$density
+    pg <- ho_density(p, fit$par[1] * ho_rates(alpha, p, TRUE), eta, type == "GP",
+                     as.integer(tail(x, p)), length(pm) - 1L)
+    expect_equal(pg, pm, tolerance = 1e-10)
+  }
+})
+
+test_that("the kernel columns at order 3 equal a direct computation from ho_density", {
+  set.seed(12)
+  x <- cocoSim(order = 3, type = "GP", par = c(1, alpha3, 0.1), length = 60)
+  res <- ho_assess(3L, TRUE, 1, alpha3, 0.1, as.integer(x), 0L, 1e-13, TRUE, 1L)
+  expect_equal(unname(res), unname(ho_direct(x, 3, 1, alpha3, 0.1, TRUE)), tolerance = 1e-9)
+  lam <- exp(0.2 * sin(seq_along(x)))
+  resc <- ho_assess(3L, TRUE, lam[-(1:3)], alpha3, 0.1, as.integer(x), 0L, 1e-13, TRUE, 1L)
+  expect_equal(unname(resc), unname(ho_direct(x, 3, lam[-(1:3)], alpha3, 0.1, TRUE)), tolerance = 1e-9)
+})
+
+test_that("the kernel result does not depend on the number of threads", {
+  set.seed(13)
+  x <- as.integer(cocoSim(order = 3, type = "Poisson", par = c(1, alpha3), length = 80))
+  lam <- exp(0.2 * sin(seq_along(x)))[-(1:3)]
+  expect_identical(ho_assess(3L, FALSE, 1, alpha3, 0, x, 20L, 1e-10, TRUE, 1L),
+                   ho_assess(3L, FALSE, 1, alpha3, 0, x, 20L, 1e-10, TRUE, 3L))
+  expect_identical(ho_assess(3L, FALSE, lam, alpha3, 0, x, 20L, 1e-10, TRUE, 1L),
+                   ho_assess(3L, FALSE, lam, alpha3, 0, x, 20L, 1e-10, TRUE, 3L))
+})
+
+test_that("the kernel warns once when the mass cap is reached", {
+  expect_warning(ho_assess(1L, TRUE, 20, 0.5, 0.9, rep(100L, 4), 0L, 1e-10, FALSE, 1L), "less than 1 -")
+})
+
+test_that("dGP and pGP agree with the dedicated functions and ho_density", {
+  par1 <- c(1.1, 0.4, 0.2)
+  par2 <- c(1, 0.25, 0.15, 0.1, 0.1)
+  expect_equal(dGP(0:6, 3, par1), vapply(0:6, function(k) coconots:::dGP1(k, 3, par1), 1), tolerance = 1e-12)
+  expect_equal(pGP(0:6, 3, par1), vapply(0:6, function(k) coconots:::pGP1(k, 3, par1), 1), tolerance = 1e-12)
+  expect_equal(dGP(0:6, c(2, 3), par2), vapply(0:6, function(k) coconots:::dGP2(k, 3, 2, par2), 1),
+               tolerance = 1e-12)
+  expect_equal(pGP(0:6, c(2, 3), par2), vapply(0:6, function(k) coconots:::pGP2(k, 3, 2, par2), 1),
+               tolerance = 1e-12)
+  par3 <- c(1, alpha3, 0.1)
+  par4 <- c(0.9, alpha4, 0)
+  expect_equal(dGP(0:15, c(1, 0, 2), par3),
+               ho_density(3, par3[1] * ho_rates(alpha3, 3, TRUE), 0.1, TRUE, c(1L, 0L, 2L), 15L))
+  expect_equal(dGP(0:15, c(1, 0, 2, 1), par4),
+               ho_density(4, par4[1] * ho_rates(alpha4, 4, TRUE), 0, FALSE, c(1L, 0L, 2L, 1L), 15L))
+  expect_equal(sum(dGP(0:120, c(1, 0, 2), par3)), 1, tolerance = 1e-8)
+  expect_equal(pGP(c(-1, 2, 2.7), c(1, 0, 2, 1), par4)[c(1, 2)], c(0, sum(dGP(0:2, c(1, 0, 2, 1), par4))))
+  expect_equal(pGP(2.7, c(1, 0, 2, 1), par4), pGP(2, c(1, 0, 2, 1), par4))
+  expect_error(dGP(1, c(1, 2), par3), "par must contain 5 values")
+  expect_error(dGP(1, rep(1, 5), par3), "order")
+  expect_error(dGP(1, c(1, -1, 2), par3), "non-negative")
+  expect_error(dGP(1, c(1, 0, 2), c(-1, alpha3, 0.1)), "lambda")
+  expect_error(dGP(1, c(1, 0, 2), c(1, rep(0.2, 7), 0.1)), "sum")
+  expect_error(dGP(1.5, 1, par1), "integer")
+})
+
+test_that("assessment and forecasts run for order 3 without and with covariates", {
+  set.seed(14)
+  X <- cbind(1 + 0.25 * sin(2 * pi * (1:70) / 30))
+  for (cov in c(FALSE, TRUE)) {
+    gp <- cov
+    x <- suppressWarnings(cocoSim(order = 3, type = if (gp) "GP" else "Poisson",
+                                  par = if (cov) c(alpha3, 0.1, 0) else c(1, alpha3), length = 70,
+                                  xreg = if (cov) X))
+    fit <- suppressWarnings(cocoReg(if (gp) "GP" else "Poisson", 3, x, xreg = if (cov) X, cores = 1))
+    s <- cocoScore(fit)
+    expect_named(s, c("log.score", "quad.score", "rps.score", "bic", "aic"), ignore.order = TRUE)
+    expect_true(all(is.finite(unlist(s))))
+    pit <- cocoPit(fit, J = 5)
+    expect_s3_class(pit, "cocoPit")
+    expect_length(pit[["PIT values"]], 5)
+    expect_equal(sum(pit[["PIT values"]]), 1)
+    r <- cocoResid(fit)
+    expect_s3_class(r, "cocoResid")
+    expect_length(r$pe.resid, 67)
+    expect_equal(fitted(fit), r$fitted)
+    expect_equal(rstandard(fit), r$pe.resid)
+    expect_equal(residuals(fit), r$residuals)
+    expect_output(print(summary(fit, score = TRUE)), "Logarithmic score")
+    b <- cocoBoot(fit, numb.lags = 5, rep.Bootstrap = 20)
+    expect_s3_class(b, "cocoBoot")
+    expect_equal(dim(b$df_plot), c(5, 4))
+    f <- predict(fit, k = 3, number_simulations = 100, xcast = if (cov) X[1:3, , drop = FALSE])
+    expect_s3_class(f, "cocoForecastCollection")
+    expect_length(f, 3)
+    expect_equal(sum(f[[1]]$density), 1, tolerance = 1e-6)
+    expect_equal(sum(f[[3]]$density), 1)
+    f1 <- predict(fit, xcast = if (cov) X[1, ])
+    expect_length(f1, 1)
+    expect_error(cocoPit(fit, julia = TRUE), "not yet available")
+    expect_error(cocoBoot(fit, julia = TRUE), "not yet available")
+  }
+})
+
+test_that("order 4 Poisson fit can be assessed and forecast", {
+  set.seed(15)
+  x <- cocoSim(order = 4, type = "Poisson", par = c(0.9, alpha4), length = 50)
+  fit <- suppressWarnings(cocoReg("Poisson", 4, x, cores = 1))
+  s <- cocoScore(fit, max_x = 20)
+  expect_true(all(is.finite(unlist(s))))
+  expect_length(cocoResid(fit)$pe.resid, 46)
+  expect_equal(sum(predict(fit)[[1]]$density), 1, tolerance = 1e-6)
+})
+
+test_that("cocoSoc fits the requested orders on a common sample", {
+  set.seed(16)
+  x <- cocoSim(order = 3, type = "Poisson", par = c(1, alpha3), length = 70)
+  soc <- suppressWarnings(cocoSoc(x, models = "Poisson", print.progress = FALSE, order = 1:3))
+  expect_named(soc$fits, c("PAR1", "PAR2", "PAR3"))
+  expect_equal(vapply(soc$fits, function(f) length(f$ts), 1), c(PAR1 = 68, PAR2 = 69, PAR3 = 70))
+  expect_equal(nrow(soc$scores_df), 3)
+  d <- suppressWarnings(cocoSoc(x, models = "Poisson", print.progress = FALSE))
+  expect_named(d$fits, c("PAR1", "PAR2"))
+  expect_equal(vapply(d$fits, function(f) length(f$ts), 1), c(PAR1 = 69, PAR2 = 70))
+  expect_error(cocoSoc(x, order = 5, print.progress = FALSE), "subset")
+})
