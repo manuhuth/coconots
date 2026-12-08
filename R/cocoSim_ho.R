@@ -23,14 +23,13 @@ coco_ho_stationary_start <- function(lambda, alpha, eta, p, gp) {
   vapply(seq_len(p), function(j) sum(W[bitwAnd(tt, bitwShiftL(1L, j - 1L)) > 0]), numeric(1))
 }
 #' Error unless alpha (lag-set coefficients) and eta are admissible for the order-p
-#' model: in [0, 1), sum(alpha) < 1, nonnegative component rates (up to 1e-7, the
-#' tolerance of the fit; as in the C++ simulator).
+#' model: in [0, 1), sum(alpha) < 1, nonnegative component rates (up to rounding, 1e-12).
 #' @noRd
 coco_ho_check_par <- function(alpha, eta, gp, p) {
   if (any(alpha < 0) || any(alpha >= 1)) stop("The alpha parameters must be within the unit interval")
   if (gp && (eta < 0 || eta >= 1)) stop("eta must be within the unit interval")
   if (sum(alpha) >= 1) stop("The condition sum(alpha) < 1 is not satisfied")
-  if (any(ho_rates(alpha, p, TRUE)[-1] < -1e-7)) {
+  if (any(ho_rates(alpha, p, TRUE)[-1] < -1e-12)) {
     stop(sprintf(paste("The alpha parameters imply a negative component rate for order %d",
                        "(they are outside the admissible region)"), p))
   }

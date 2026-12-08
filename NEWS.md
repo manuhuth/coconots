@@ -47,8 +47,8 @@
 
 ## Other changes
 
-* Order 3 and 4 component rates down to -1e-7 are accepted as admissible (the tolerance of the
-  fit); previously -1e-12, which rejected some fitted boundary estimates in `cocoSim()`.
+* Order 3 and 4 fits are projected onto the face of the active constraints, so that all component
+  rates of the estimate are nonnegative (within 1e-12, as required by `cocoSim()`).
 * `method.hessian` is deprecated and ignored with a warning; the Hessian is computed by
   automatic differentiation on both backends. The `numDeriv` dependency is removed.
 

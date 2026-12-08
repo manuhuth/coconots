@@ -805,16 +805,13 @@ void ho_borel(const S& eta, int K, bool gp, std::vector<S>& w) {
   }
 }
 
-// Unit rates must be nonnegative and sum(alpha) < 1 (simulation input check). A derived
-// rate down to -HO_RATE_TOL is accepted: the fit (coco_ho_newton) satisfies its rate
-// constraints up to 1e-7.
-const double HO_RATE_TOL = 1e-7;
+// Unit rates must be nonnegative and sum(alpha) < 1 (simulation input check).
 void ho_check_rates(int p, const std::vector<double>& alpha, const std::vector<double>& c) {
   double s = 0.0;
   for (std::size_t i = 0; i < alpha.size(); ++i) s += alpha[i];
   if (!(s < 1.0)) stop("1 - sum(alpha) must be positive");
   for (std::size_t m = 1; m < c.size(); ++m)
-    if (!(c[m] >= -HO_RATE_TOL))
+    if (!(c[m] >= -1e-12))
       stop("The alpha parameters imply a negative component rate for order %d "
            "(they are outside the admissible region)", p);
 }

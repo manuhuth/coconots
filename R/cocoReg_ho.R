@@ -385,14 +385,22 @@ cocoReg_ho <- function(type, order, data, xreg = NULL, start = NULL, b.beta = -1
                   "reduced Hessian and Newton decrement, in the natural parameters) failed; the",
                   "estimate may not be a local maximum of the likelihood."))
   }
-  # coefficients with an active bound (alpha >= 0, lambda >= 0, 0 <= eta <= 1), or within
-  # rounding of it, exactly on the face; constraints on combinations of the alphas are
-  # left as they are (a derived rate of -1e-12 is tolerated, as in cocoSim)
+  # exactly admissible estimate: project onto the face of the active rows and of the rows
+  # violated at the Newton point (the active-set steps leave slacks of order 1e-9), then put
+  # coefficients with an active single-coordinate bound exactly on it
   pars <- nt$par
-  for (j in which(rowSums(con$A != 0) == 1)) {
+  act <- nt$active
+  for (it in 1:5) {
+    act <- union(act, which(drop(con$A %*% pars + con$b) < 0))
+    AW <- con$A[act, , drop = FALSE]
+    if (!nrow(AW)) break
+    qa <- qr(t(AW))
+    Q1 <- qr.Q(qa)[, seq_len(qa$rank), drop = FALSE]
+    pars <- pars + drop(Q1 %*% qr.solve(AW %*% Q1, -drop(AW %*% pars + con$b[act])))
+  }
+  for (j in intersect(act, which(rowSums(con$A != 0) == 1))) {
     i <- which(con$A[j, ] != 0)
-    sl <- con$A[j, i] * pars[i] + con$b[j]
-    if (j %in% nt$active || (sl < 0 && sl >= -1e-12)) pars[i] <- -con$b[j] / con$A[j, i]
+    pars[i] <- -con$b[j] / con$A[j, i]
   }
   fit_nat <- nt$derivs
   if (is.null(fit_nat) || any(pars != nt$par)) {
@@ -405,7 +413,7 @@ cocoReg_ho <- function(type, order, data, xreg = NULL, start = NULL, b.beta = -1
   names(pars) <- coco_ho_par_names(p, gp, k)
 
   hes <- fit_nat$hessian
-  vc <- coco_ho_face_vcov(hes, con$A[nt$active, , drop = FALSE])
+  vc <- coco_ho_face_vcov(hes, con$A[act, , drop = FALSE])
   inv_hes <- vc$vcov
   se <- suppressWarnings(sqrt(diag(inv_hes)))
   if (any(!is.finite(se) & !vc$pinned)) {
@@ -418,13 +426,13 @@ cocoReg_ho <- function(type, order, data, xreg = NULL, start = NULL, b.beta = -1
   for (nm in names(pars)[seq_len(nU + gp) + (if (cov) 0L else 1L)]) {
     if (pars[[nm]] < 1e-5 || pars[[nm]] > 1 - 1e-5) {
       warned <- TRUE
-      warning(sprintf("The estimate of %s is close to the boundary. %s", nm, if (length(nt$active)) {
+      warning(sprintf("The estimate of %s is close to the boundary. %s", nm, if (length(act)) {
         paste("Standard errors are those of the model restricted to the active boundary face",
               "(boundary coefficients fixed) and are conditional on it.")
       } else "Standard errors might not be valid."))
     }
   }
-  if (length(nt$active) && !warned) {
+  if (length(act) && !warned) {
     warning(paste("Constraints on the component rates are active at the estimate. Standard errors are",
                   "those of the model restricted to the active boundary face and are conditional on it."))
   }

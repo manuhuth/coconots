@@ -170,6 +170,23 @@ test_that("cocoSoc fits the requested orders on a common sample", {
   expect_error(cocoSoc(x, order = 5, print.progress = FALSE), "subset")
 })
 
+test_that("fitted order 3 estimates are exactly admissible and usable by the assessment tools", {
+  set.seed(16)
+  x <- cocoSim(order = 3, type = "Poisson", par = c(1, alpha3), length = 70)
+  soc <- suppressWarnings(cocoSoc(x, models = "Poisson", print.progress = FALSE, order = 1:3))
+  fits <- c(list(soc$fits$PAR3), list(suppressWarnings(cocoReg("GP", 3, x, cores = 1))))
+  for (fit in fits) {
+    a <- unname(coef(fit)[seq_len(7) + 1])
+    expect_gte(min(ho_rates(a, 3L, TRUE)), 0)
+    expect_true(all(a >= 0) && all(unname(coef(fit)) >= 0) && is.finite(fit$likelihood))
+    sim <- cocoSim(order = 3, type = fit$type, par = unname(coef(fit)), length = 20)
+    expect_length(sim, 20)
+    expect_true(all(is.finite(unlist(cocoScore(fit, max_x = 20)))))
+    expect_s3_class(cocoBoot(fit, rep.Bootstrap = 5, numb.lags = 3), "cocoBoot")
+    expect_equal(sum(predict(fit)[[1]]$density), 1, tolerance = 1e-6)
+  }
+})
+
 test_that("the size-biasing moments of the kernel equal the finite sum over r", {
   # reference: mean and variance of R from the pmf of R summed over 0..sum(history)
   # (ho_rmoments_ref), plus the innovation mean lambda / (1 - eta) and variance lambda / (1 - eta)^3
@@ -207,4 +224,17 @@ test_that("the size-biasing moments of the kernel equal the finite sum over r", 
     expect_equal(unname(res[, 6]), unname(r$fitted), tolerance = 1e-8)
     expect_equal(unname(res[, 7]), unname(r$cond.var), tolerance = 1e-8)
   }
+})
+
+test_that("the moments use per-history boxes when the shared box is too large", {
+  chk <- function(x, p, alpha, lambda) {
+    res <- ho_assess(p, FALSE, lambda, alpha, 0, x, 0L, 1e-12, TRUE, 1L)
+    ref <- t(vapply(seq_len(length(x) - p), function(i) {
+      m <- ho_rmoments_ref(p, lambda * ho_rates(alpha, p, TRUE), 0, FALSE, x[i:(i + p - 1)])
+      c(m[1] + lambda, m[2] + lambda)
+    }, numeric(2)))
+    expect_equal(unname(res[, 6:7]), ref, tolerance = 1e-8)
+  }
+  # order 4: shared box over 2^24 cells, each history alone small (per-history boxes)
+  chk(as.integer(c(170, 0, 0, 0, 170, 0, 0, 0, 1, 2)), 4L, alpha4, 5)
 })
