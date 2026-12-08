@@ -1138,17 +1138,43 @@ void ho_box_fill(BoxPair& B, int p, const double* th, const double* w, int Ke, c
   ho_fill<double>(B.l0, m.data(), w, Ke, B.p0.data(), 1);
 }
 
+// Memory budget shared by the threads of ho_assess: a table evaluation waits until the bytes of its
+// tables are free. A request is at most the cap (checked by the caller), others release when done.
+struct MemGate {
+  std::mutex mu;
+  std::condition_variable cv;
+  double cap, free_bytes;
+  explicit MemGate(double c) : cap(c), free_bytes(c) {}
+  void acquire(double b) {
+    std::unique_lock<std::mutex> lk(mu);
+    cv.wait(lk, [&] { return free_bytes >= b; });
+    free_bytes -= b;
+  }
+  void release(double b) {
+    { std::lock_guard<std::mutex> lk(mu); free_bytes += b; }
+    cv.notify_all();
+  }
+};
+
 // Tables of the single window (h, rmax) on its closure: run = P~(h, 0..rmax) of
 // the window table (rates th), returns P~_p(h) of the lag table (margin rates).
 // Runs inside the filled box B (same rates), if given, are copied from it.
 double ho_cond(int p, const double* th, const double* w, int Ke, const int* h, int rmax, std::vector<double>& run,
-               const BoxPair* B = 0) {
+               const BoxPair* B = 0, MemGate* gate = 0) {
   const int top = 1 << p;
   std::vector<int> win(h, h + p);
   win.push_back(rmax);
   Layout l1, l0;
   l1.build(p + 1, win.data(), 1, Ke, p, true);
   l0.build(p, h, 1, Ke, p, true, l1.bytes() + 8.0 * l1.ncells);
+  double held = 0.0;   // bytes charged to the gate (tables and layouts of this call)
+  struct Release { MemGate* g; double& b; ~Release() { if (g && b > 0.0) g->release(b); } } rel{gate, held};
+  if (gate) {
+    const double need = l1.bytes() + l0.bytes() + 8.0 * (static_cast<double>(l1.ncells) + l0.ncells);
+    ho_check_mem(need + (HO_MEM_CAP - gate->cap), p);
+    gate->acquire(need);
+    held = need;
+  }
   std::vector<double> m(top, 0.0), p1(l1.ncells), p0(l0.ncells);
   for (int T = 1; T < top; ++T) m[T] = th[T] + th[T | top];
   // the runs in level order (as ho_fill, one thread)
@@ -1488,6 +1514,46 @@ std::vector<double> ho_pmf(int p, const double* theta, double eta, bool gp, cons
 }
 
 
+// Law of the carried-over part R given hist: g[r] = P(R = r | hist) for r = 0..rmax, as in
+// ho_rmoments (window rates without the singleton {p+1}). X_t = R + Z with Z ~ GP(theta[2^p], eta)
+// independent of R, so q(x | hist) = sum_r g[r] z[x - r] and the table does not depend on x.
+// rmax starts at least at rmin (the largest observed count, which makes p(x_t) exact), is capped by
+// sum(hist) and grows until g carries 1 - HO_G_TAIL of its mass (then from its mean and sd).
+const double HO_G_TAIL = 1e-14;
+void ho_rlaw(int p, const double* theta, double eta, bool gp, const int* hist, int rmin,
+             std::vector<double>& g, MemGate* gate) {
+  std::vector<double> th(theta, theta + (2 << p)), w, run;
+  th[1 << p] = 0.0;
+  int hsum = 0, hmax = 0;
+  for (int j = 0; j < p; ++j) { hsum += hist[j]; hmax = std::max(hmax, hist[j]); }
+  // first rmax: mean + 10 sd of R if the series is near stationarity (E R about E X - E Z, sd about sqrt(E R)
+  // over (1 - eta)^1.5); a short start is extended below
+  const double mR = std::max(hsum / static_cast<double>(p) - theta[1 << p] / (1.0 - eta), 1.0);
+  int rmax = std::min(std::max(std::max(rmin, 1), static_cast<int>(std::ceil(mR + 10.0 * std::sqrt(mR) / std::pow(1.0 - eta, 1.5)))), hsum);
+  for (;;) {
+    const int Ke = gp ? std::max(hmax, rmax) : 1;
+    ho_borel<double>(eta, Ke, gp, w);
+    const double den = ho_cond(p, th.data(), w.data(), Ke, hist, rmax, run, 0, gate);
+    double mass = 0.0, mean = 0.0, m2 = 0.0;
+    g.resize(rmax + 1);
+    for (int r = 0; r <= rmax; ++r) {
+      g[r] = run[r] / den; mass += g[r]; mean += r * g[r]; m2 += r * r * g[r];
+    }
+    if (rmax >= hsum || !(mass < 1.0 - HO_G_TAIL)) return;   // (not finite: the caller checks)
+    const double sd = std::sqrt(std::max(m2 / mass - (mean / mass) * (mean / mass), 0.0));
+    rmax = std::min(hsum, std::max(rmax + 1 + rmax / 8, static_cast<int>(std::ceil(mean / mass + 10.0 * sd))));
+  }
+}
+
+// pmf of GP(theta, eta) (Poisson for eta = 0, !gp) on 0..K
+void ho_innov(double theta, double eta, bool gp, int K, std::vector<double>& z) {
+  z.resize(K + 1);
+  z[0] = std::exp(-theta);
+  for (int k = 1; k <= K; ++k)
+    z[k] = gp ? std::exp(std::log(theta) + (k - 1) * std::log(theta + eta * k) - theta - eta * k - std::lgamma(k + 1.0))
+              : std::exp(k * std::log(theta) - theta - std::lgamma(k + 1.0));
+}
+
 // Mean and variance of the carried-over part R given hist (X_t = R + innovation, the
 // innovation GP(theta[2^p], eta) independent of R): g(r | hist) = P~^R(hist, r) / P~_p(hist)
 // from the window rates without the singleton {p+1}. R is the sum of components bounded by
@@ -1691,15 +1757,7 @@ NumericMatrix ho_assess(int p, bool gp, NumericVector lambda, NumericVector alph
     }
   }
   // moments of a history whose own box is above HO_BOX_OWN cells: the counts are too large (checked here, on
-  // the main thread; the finite sum over r needs R up to sum(hist), which exceeds MAX_COUNT for such boxes)
-  // and the threads: every worker holds the tables of one pmf, (history box) x (K + 2) cells with K at most
-  // twice the largest count (the limit starts at the largest count of the rows and doubles until the pmf has
-  // its mass; capped by MAX_COUNT). Worst case: the workers hold the largest boxes at the same time, so
-  // the number of threads is the largest n such that the n largest boxes fit under the cap together.
-  int kmax = std::max(lower, 8);
-  for (std::size_t i = 0; i < x.size(); ++i) kmax = std::max(kmax, x[i]);
-  const double ktab = std::min<double>(2.0 * kmax, MAX_COUNT) + 2.0;
-  std::vector<double> boxes(ng);
+  // the main thread; the finite sum over r needs R up to sum(hist), which exceeds MAX_COUNT for such boxes).
   for (int g = 0; g < ng; ++g) {
     double npref = 1.0;
     for (int j = 0; j < p; ++j) npref *= x[rows[g][0] + j] + 1.0;
@@ -1707,16 +1765,13 @@ NumericMatrix ho_assess(int p, bool gp, NumericVector lambda, NumericVector alph
       ho_error("the counts are too large for conditional moments at order " + std::to_string(p) +
                ": the box of the history has " + std::to_string(static_cast<long long>(npref)) +
                " cells (product of count + 1), above " + std::to_string(static_cast<long long>(HO_BOX_OWN)));
-    boxes[g] = npref;
   }
-  std::sort(boxes.begin(), boxes.end(), [](double a, double b) { return a > b; });
-  const double fixed = 8.0 * shared.P.size() + 16.0 * n + 1e6;
-  int nthreads = resolve_threads(ng, cores), fit = 0;
-  for (double used = fixed; fit < nthreads; ++fit) {
-    used += boxes[fit] * (8.0 * ktab + 80.0);
-    if (used > HO_MEM_CAP) break;
-  }
-  nthreads = std::max(1, fit);
+  // memory: the tables of one history (ho_cond, p > 1) are charged to a shared budget, a worker waits
+  // until its tables fit, so the threads together stay under the cap whatever the counts are. Outside
+  // the budget: the result, the shared box and (own box) one box of at most HO_BOX_OWN cells per thread.
+  int nthreads = resolve_threads(ng, cores);
+  MemGate gate(std::max(0.0, HO_MEM_CAP - (8.0 * shared.P.size() + 16.0 * n + 1e6 +
+                                           (moments && !use_shared ? nthreads * 8.0 * HO_BOX_OWN : 0.0))));
   parallel_for(ng, nthreads, [&](int, int g) {
     const std::vector<int>& R = rows[g];
     const int i0 = R[0];
@@ -1725,9 +1780,25 @@ NumericMatrix ho_assess(int p, bool gp, NumericVector lambda, NumericVector alph
     for (std::size_t m = 0; m < theta.size(); ++m) theta[m] = lam * unit[m];
     int K = std::max(lower, 1);
     for (std::size_t r = 0; r < R.size(); ++r) K = std::max(K, x[R[r] + p]);
-    std::vector<double> d;
+    std::vector<double> d, gr, z;
+    if (p > 1) {
+      int rmin = 0;
+      for (std::size_t r = 0; r < R.size(); ++r) rmin = std::max(rmin, x[R[r] + p]);
+      ho_rlaw(p, theta.data(), eta, gp, &x[i0], rmin, gr, &gate);
+    }
     for (;;) {
-      d = ho_pmf(p, theta.data(), eta, gp, &x[i0], K);
+      if (p > 1) {
+        ho_innov(theta[1 << p], eta, gp, K, z);
+        d.assign(K + 1, 0.0);
+        const int rm = static_cast<int>(gr.size()) - 1;
+        for (int k = 0; k <= K; ++k) {
+          double v = 0.0;
+          for (int r = 0; r <= std::min(k, rm); ++r) v += gr[r] * z[k - r];
+          d[k] = v;
+        }
+      } else {
+        d = ho_pmf(p, theta.data(), eta, gp, &x[i0], K);
+      }
       double mass = 0.0;
       for (int k = 0; k <= K; ++k) mass += d[k];
       if (!(mass < 1.0 - tol)) break;     // enough mass (or not finite: the caller checks)

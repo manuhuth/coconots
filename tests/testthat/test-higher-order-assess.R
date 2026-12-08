@@ -77,6 +77,26 @@ test_that("the kernel result does not depend on the number of threads", {
                    ho_assess(3L, FALSE, lam, alpha3, 0, x, 20L, 1e-10, TRUE, 3L))
 })
 
+test_that("the carried-over-part decomposition agrees with ho_density at orders 3 and 4", {
+  set.seed(14)
+  for (cs in list(list(3L, alpha3, FALSE, 0), list(3L, alpha3, TRUE, 0.15),
+                  list(4L, alpha4, FALSE, 0), list(4L, alpha4, TRUE, 0.1))) {
+    p <- cs[[1]]
+    x <- as.integer(cocoSim(order = p, type = if (cs[[3]]) "GP" else "Poisson", par = c(3, cs[[2]], if (cs[[3]]) cs[[4]]),
+                            length = 40))
+    x[p + 7] <- x[p + 7] + 15L   # an outlier: p(x_t) needs the carried-over part far in its tail
+    lam <- 3 * exp(0.2 * sin(seq_along(x)))[-seq_len(p)]
+    for (l in list(3, lam)) {
+      res <- ho_assess(p, cs[[3]], l, cs[[2]], cs[[4]], x, 0L, 1e-13, TRUE, 1L)
+      expect_equal(unname(res), unname(ho_direct(x, p, l, cs[[2]], cs[[4]], cs[[3]], 150)), tolerance = 1e-9)
+    }
+  }
+  # the threads share a memory budget; the result does not depend on their number
+  x <- as.integer(cocoSim(order = 4, type = "GP", par = c(2, alpha4, 0.1), length = 60))
+  expect_identical(ho_assess(4L, TRUE, 2, alpha4, 0.1, x, 0L, 1e-10, FALSE, 1L),
+                   ho_assess(4L, TRUE, 2, alpha4, 0.1, x, 0L, 1e-10, FALSE, 4L))
+})
+
 test_that("the kernel warns once when the mass cap is reached", {
   expect_warning(ho_assess(1L, TRUE, 20, 0.5, 0.9, rep(100L, 4), 0L, 1e-10, FALSE, 1L), "less than 1 -")
 })
