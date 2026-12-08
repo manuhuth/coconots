@@ -116,7 +116,7 @@ inline void check_sim_lambda(double lam) {
 
 inline int resolve_threads(int n, int cores) {
   int nthreads = std::max(1, cores);
-  const unsigned hc = std::thread::hardware_concurrency();
+  static const unsigned hc = std::thread::hardware_concurrency();   // cached: a system call on some platforms
   if (hc > 0) nthreads = std::min(nthreads, static_cast<int>(hc));
   return std::max(1, std::min(nthreads, n));
 }

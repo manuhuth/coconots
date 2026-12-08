@@ -698,6 +698,74 @@ S ho_pair(const Layout& L1, const Layout& L0, int p, const S* theta, const S* w,
   return val;
 }
 
+// Order 1: the window (x_{t-1}, x_t) = (y, x) is the sum of three independent components with
+// the rates th[1] (lag only), th[3] (shared) and th[2] (new only), so that
+// q = exp(-th[2]) sum_r A(y-r) B(r) D(x-r) / M(y), with the scaled one-dimensional tables A, B, D
+// of th[1], th[3], th[2] and M of th[1] + th[3] (Panjer recursion of the zero prefix above). No
+// two-dimensional table: the cost per window is quadratic, not cubic, in the counts.
+template <class S>
+void ho_pan1(const S& th, const S* w, int K, int n, S* out) {
+  out[0] = S(1.0);
+  for (int x = 1; x <= n; ++x) {
+    S a = S(0.0);
+    const int m = std::min(x, K);
+    for (int k = 1; k <= m; ++k) a = a + w[k] * out[x - k];
+    out[x] = th * a * (1.0 / x);
+  }
+}
+// Adjoint of ho_pan1: bar (adjoint of out) is consumed; gth and gw (size K + 1) accumulate.
+template <class S>
+void ho_pan1_adj(const S& th, const S* w, int K, int n, const S* out, S* bar, S& gth, S* gw) {
+  for (int x = n; x >= 1; --x) {
+    const S f = bar[x] * (1.0 / x);
+    const int m = std::min(x, K);
+    S a = S(0.0);
+    for (int k = 1; k <= m; ++k) {
+      a = a + w[k] * out[x - k];
+      bar[x - k] = bar[x - k] + th * w[k] * f;
+      gw[k] = gw[k] + th * out[x - k] * f;
+    }
+    gth = gth + a * f;
+  }
+}
+// log q of the window (y, x); scratch: 8 * (max(x, y) + 1) values. With wantg: gth (size 4, by
+// mask) and gw (size K + 1) are overwritten by the gradient with respect to th and w.
+template <class S>
+S ho_term1(int y, int x, const S* th, const S* w, int K, std::vector<S>& sc, bool wantg, S* gth, S* gw) {
+  const int n1 = std::max(x, y) + 1, m = std::min(x, y);
+  if (static_cast<int>(sc.size()) < 8 * n1) sc.resize(8 * n1);
+  S *A = &sc[0], *B = A + n1, *D = B + n1, *M = D + n1;
+  const S thM = th[1] + th[3];
+  ho_pan1<S>(th[1], w, K, y, A);
+  ho_pan1<S>(th[3], w, K, m, B);
+  ho_pan1<S>(th[2], w, K, x, D);
+  ho_pan1<S>(thM, w, K, y, M);
+  S sum = S(0.0);
+  for (int r = 0; r <= m; ++r) sum = sum + A[y - r] * B[r] * D[x - r];
+  const S val = log(sum) - log(M[y]) - th[2];
+  if (!wantg) return val;
+  S *bA = M + n1, *bB = bA + n1, *bD = bB + n1, *bM = bD + n1;
+  for (int i = 0; i < 4 * n1; ++i) bA[i] = S(0.0);
+  const S is = 1.0 / sum;
+  for (int r = 0; r <= m; ++r) {
+    bA[y - r] = bA[y - r] + B[r] * D[x - r] * is;
+    bB[r] = bB[r] + A[y - r] * D[x - r] * is;
+    bD[x - r] = bD[x - r] + A[y - r] * B[r] * is;
+  }
+  bM[y] = S(0.0) - 1.0 / M[y];
+  for (int k = 0; k < 4; ++k) gth[k] = S(0.0);
+  for (int k = 0; k <= K; ++k) gw[k] = S(0.0);
+  S gM = S(0.0);
+  ho_pan1_adj<S>(th[1], w, K, y, A, bA, gth[1], gw);
+  ho_pan1_adj<S>(th[3], w, K, m, B, bB, gth[3], gw);
+  ho_pan1_adj<S>(th[2], w, K, x, D, bD, gth[2], gw);
+  ho_pan1_adj<S>(thM, w, K, y, M, bM, gM, gw);
+  gth[1] = gth[1] + gM;
+  gth[3] = gth[3] + gM;
+  gth[2] = gth[2] - 1.0;
+  return val;
+}
+
 // ------------------------------------------------------- rates and weights
 // Lag sets (masks over lags, bit l-1 <-> lag l) by size, then lexicographic.
 std::vector<int> ho_lagsets_vec(int p) {
@@ -962,7 +1030,8 @@ S ho_negloglik(HOProblem& pr, const HOSpec& sp, const std::vector<S>& q, std::ve
   } else {
     const int nterms = pr.nterms;
     // every thread holds the tables of one window; fewer threads if they do not fit under the cap
-    pr.ensure_windows(Ke);
+    const bool one = p == 1;   // order 1: closed-form window term (ho_term1), no window tables
+    if (!one) pr.ensure_windows(Ke);
     const double fixed = sz * static_cast<double>(nterms) * (nth + 6) + pr.W1.bytes() + pr.W0.bytes() + 1e6,
       per_thread = sz * (pr.W1.maxcells + pr.W0.maxcells + 4.0 * (Ke + 1) * nth) +
                    5.0 * (pr.W1.maxnpref + pr.W0.maxnpref);
@@ -979,6 +1048,8 @@ S ho_negloglik(HOProblem& pr, const HOSpec& sp, const std::vector<S>& q, std::ve
     std::vector<S> gt(static_cast<std::size_t>(nterms) * nth);
     std::vector<Layout> l1(nthreads), l0(nthreads);
     std::vector<std::vector<S> > th(nthreads, std::vector<S>(nth, S(0.0)));
+    std::vector<std::vector<S> > sc(one ? nthreads : 0), tg(one ? nthreads : 0, std::vector<S>(nth)),
+      tw(one ? nthreads : 0, std::vector<S>(Ke + 1));
     parallel_for(nterms, nthreads, [&](int tid, int i) {
       S mh = S(0.0);
       for (std::size_t j = 0; j < nb; ++j) mh = mh + (*sp.X)(p + i, static_cast<int>(j)) * beta[j];
@@ -987,6 +1058,15 @@ S ho_negloglik(HOProblem& pr, const HOSpec& sp, const std::vector<S>& q, std::ve
       const coco_ad::Dual<S, 1> r = applyLink(d1, sp.link);
       lt[i] = r.v; dl[i] = r.d[0];
       for (int m = 1; m < nth; ++m) th[tid][m] = lt[i] * c[m];
+      if (one) {
+        vt[i] = ho_term1<S>(pr.win[2 * i], pr.win[2 * i + 1], th[tid].data(), w.data(), Ke, sc[tid], wantg,
+                            tg[tid].data(), tw[tid].data());
+        if (wantg) {
+          for (int m = 0; m < nth; ++m) gt[static_cast<std::size_t>(i) * nth + m] = tg[tid][m];
+          if (sp.gp) for (int k = 1; k <= Ke; ++k) et[i] = et[i] + tw[tid][k] * dw[k];
+        }
+        return;
+      }
       l1[tid].set_window(p + 1, &pr.win[static_cast<std::size_t>(i) * (p + 1)], &pr.W1.po[pr.W1.off[i]],
                          &pr.W1.len[pr.W1.off[i]], pr.W1.off[i + 1] - pr.W1.off[i], pr.W1.maxnpref, Ke);
       l0[tid].set_window(p, &pr.lag[static_cast<std::size_t>(i) * p], &pr.W0.po[pr.W0.off[i]],
@@ -1300,6 +1380,21 @@ std::vector<double> ho_pmf(int p, const double* theta, double eta, bool gp, cons
   const int Ke = gp ? K : 1;
   std::vector<double> w, run;
   ho_borel<double>(eta, Ke, gp, w);
+  if (p == 1) {   // as ho_term1: one-dimensional tables and a convolution over r
+    const int y = hist[0], m = std::min(xmax, y);
+    std::vector<double> A(y + 1), B(m + 1), D(xmax + 1), M(y + 1), out(xmax + 1);
+    ho_pan1<double>(theta[1], w.data(), Ke, y, A.data());
+    ho_pan1<double>(theta[3], w.data(), Ke, m, B.data());
+    ho_pan1<double>(theta[2], w.data(), Ke, xmax, D.data());
+    ho_pan1<double>(theta[1] + theta[3], w.data(), Ke, y, M.data());
+    const double pre = std::exp(-theta[2]) / M[y];
+    for (int x = 0; x <= xmax; ++x) {
+      double s = 0.0;
+      for (int r = 0; r <= std::min(x, y); ++r) s += A[y - r] * B[r] * D[x - r];
+      out[x] = pre * s;
+    }
+    return out;
+  }
   const double den = ho_cond(p, theta, w.data(), Ke, hist, xmax, run), pre = std::exp(-theta[1 << p]);
   std::vector<double> out(xmax + 1);
   for (int x = 0; x <= xmax; ++x) out[x] = pre * run[x] / den;
