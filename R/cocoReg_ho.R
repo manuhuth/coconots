@@ -415,7 +415,10 @@ cocoReg_ho <- function(type, order, data, xreg = NULL, start = NULL, b.beta = -1
   # No certificate: near the unit root (sum of the alphas close to 1, innovation rate close to 0) the
   # likelihood has plateaus where the first run can stop. Restart from starting values with the alphas
   # shrunk (at most two runs, only after a failed certificate); keep a certified result, else the lowest value.
-  if (nt$status != "ok" && is.null(start)) {
+  # (only when the tables are small: mean over t of prod(window + 1) at most 5000; a fit with large counts
+  # at order 3 or 4 costs minutes per run)
+  cost <- mean(Reduce(`*`, lapply(seq_len(p) - 1L, function(j) y[seq_len(length(y) - p) + j] + 1)))
+  if (nt$status != "ok" && is.null(start) && cost <= 5000) {
     for (shrink in c(0.5, 0.1)) {
       nat1 <- tryCatch(coco_ho_start(y, p, gp, X, link_function, b.beta, shrink), error = function(e) NULL)
       if (is.null(nat1) || !lambda_ok(nat1)) next
@@ -430,8 +433,11 @@ cocoReg_ho <- function(type, order, data, xreg = NULL, start = NULL, b.beta = -1
   }
   if (nt$status != "ok") {
     warning(paste("The optimality check (KKT conditions on the active constraints, positive definite",
-                  "reduced Hessian and Newton decrement, in the natural parameters) failed; the",
-                  "estimate may not be a local maximum of the likelihood."))
+                  "reduced Hessian and Newton decrement, in the natural parameters) failed",
+                  sprintf("(%s); the estimate may not be a local maximum of the likelihood.",
+                          switch(nt$status, maxit = "iteration limit of the Newton method reached",
+                                 not_pd = "reduced Hessian not positive definite",
+                                 no_decrease = "no decrease of the likelihood along the step", nt$status))))
   }
   # exactly admissible estimate: project onto the face of the active rows and of the rows
   # violated at the Newton point (the active-set steps leave slacks of order 1e-9), then put
