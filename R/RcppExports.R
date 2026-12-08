@@ -113,6 +113,14 @@ simHOcov <- function(p, gp, alpha, eta, beta, T, N, data, xreg, uniform, innovat
     .Call(`_coconots_simHOcov`, p, gp, alpha, eta, beta, T, N, data, xreg, uniform, innovations, link_function)
 }
 
+ho_set_direct_mode <- function(mode) {
+    invisible(.Call(`_coconots_ho_set_direct_mode`, mode))
+}
+
+ho_g2 <- function(theta, eta, gp, hist, direct) {
+    .Call(`_coconots_ho_g2`, theta, eta, gp, hist, direct)
+}
+
 ho_lagsets <- function(p) {
     .Call(`_coconots_ho_lagsets`, p)
 }

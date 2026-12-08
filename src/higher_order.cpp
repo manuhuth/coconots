@@ -1407,6 +1407,116 @@ inline int ho_draw_r(const double* run, double den, int rm, double unif) {
   return -1;
 }
 
+// Order 2, one history: g(r | y0, y1) = P(y0, y1, r) / P(y0, y1) as a sum over the six components of the window
+// (masks 1, 2, 3 without and 5, 6, 7 with the new coordinate; y0 = x_{t-2}, y1 = x_{t-1}), each GP(theta_mask, eta):
+//   P(y0, y1, r) = sum_{a + b + e = r} q5[a] q6[b] q7[e] V(y0 - a - e, y1 - b - e),
+//   V(n0, n1)    = sum_s q1[n0 - s] q2[n1 - s] q3[s],
+//   P(y0, y1)    = sum_s Q1[y0 - s] Q2[y1 - s] Q3[s]   (Q_T: rate theta_T + theta_{T+}),
+// with the GP pmf tables q (several rates coincide, then one table serves). Only the columns r up to the draw are
+// summed (V is memoized over r), so the cost is quadratic in the counts, the table of ho_cond cubic in them.
+struct HoDirect2 {
+  double eta = 0.0;
+  bool poisson = true;                              // eta == 0: recurrence q[i] = q[i-1] theta / i
+  std::vector<double> en, ifac, lf;                 // exp(-i eta), 1 / i!, lgamma(i + 1)
+  struct Tab { double th = 0.0; std::vector<double> q; };
+  Tab tab[9];
+  int nt = 0;
+  int id[9];                                        // table of th1, th2, th3, th5, th6, th7, Q1, Q2, Q3
+  std::vector<double> V;
+  std::vector<unsigned> stamp;
+  unsigned now = 0;
+  int y0 = 0, y1 = 0;
+
+  void init(bool gp, double e) {
+    eta = gp ? e : 0.0;
+    poisson = eta == 0.0;
+    const int n = MAX_COUNT + 1;
+    en.resize(n); ifac.resize(n); lf.resize(n);
+    double f = 1.0;
+    for (int i = 0; i < n; ++i) {
+      if (i > 0) f *= i;
+      en[i] = std::exp(-eta * i);
+      ifac[i] = 1.0 / f;
+      lf[i] = std::lgamma(i + 1.0);
+    }
+  }
+  // the table of rate th (an earlier one if the rates agree to rounding: c[T] sums of unit rates)
+  int add(double th) {
+    for (int i = 0; i < nt; ++i)
+      if (std::fabs(tab[i].th - th) <= 8 * 2.2e-16 * std::max(std::fabs(th), std::fabs(tab[i].th))) return i;
+    Tab& t = tab[nt];
+    t.th = th;
+    t.q.assign(1, std::exp(-th));
+    return nt++;
+  }
+  // fill the table to index n
+  void ensure(int i0, int n) {
+    Tab& t = tab[i0];
+    std::vector<double>& q = t.q;
+    const double th = t.th;
+    for (int i = static_cast<int>(q.size()); i <= n; ++i) {
+      double v;
+      if (poisson) v = q[i - 1] * th / i;
+      else if (th == 0.0) v = 0.0;
+      else {
+        const double x = th + i * eta, pw = std::pow(x, i - 1);
+        v = pw < 1e290 ? th * pw * ifac[i] * (std::exp(-th) * en[i])
+                       : std::exp(std::log(th) + (i - 1) * std::log(x) - x - lf[i]);
+      }
+      q.push_back(v);
+    }
+  }
+  // th: rates by mask (th[4] unused). The rates must be nonnegative.
+  void set(const double* th, int a0, int a1) {
+    nt = 0; ++now; y0 = a0; y1 = a1;
+    id[0] = add(th[1]); id[1] = add(th[2]); id[2] = add(th[3]); id[3] = add(th[5]); id[4] = add(th[6]); id[5] = add(th[7]);
+    id[6] = add(th[1] + th[5]); id[7] = add(th[2] + th[6]); id[8] = add(th[3] + th[7]);
+    const std::size_t nv = static_cast<std::size_t>(a0 + 1) * (a1 + 1);
+    if (V.size() < nv) { V.resize(nv); stamp.assign(nv, 0); }
+    ensure(id[0], a0); ensure(id[1], a1); ensure(id[2], std::min(a0, a1));
+    ensure(id[6], a0); ensure(id[7], a1); ensure(id[8], std::min(a0, a1));
+  }
+  // P(y0, y1) / (the common factor)
+  double den() const {
+    double d = 0.0;
+    const double *Q1 = tab[id[6]].q.data(), *Q2 = tab[id[7]].q.data(), *Q3 = tab[id[8]].q.data();
+    for (int s = 0; s <= std::min(y0, y1); ++s) d += Q1[y0 - s] * Q2[y1 - s] * Q3[s];
+    return d;
+  }
+  double v(int n0, int n1) {
+    const std::size_t k = static_cast<std::size_t>(n0) * (y1 + 1) + n1;
+    if (stamp[k] == now) return V[k];
+    const double *q1 = tab[id[0]].q.data(), *q2 = tab[id[1]].q.data(), *q3 = tab[id[2]].q.data();
+    double a = 0.0;
+    for (int s = 0; s <= std::min(n0, n1); ++s) a += q1[n0 - s] * q2[n1 - s] * q3[s];
+    stamp[k] = now; V[k] = a;
+    return a;
+  }
+  // P(y0, y1, r) / (the common factor), r = 0..y0 + y1 in turn
+  double col(int r) {
+    ensure(id[3], std::min(r, y0)); ensure(id[4], std::min(r, y1)); ensure(id[5], std::min(r, std::min(y0, y1)));
+    const double *q5 = tab[id[3]].q.data(), *q6 = tab[id[4]].q.data(), *q7 = tab[id[5]].q.data();
+    double sum = 0.0;
+    for (int e = 0; e <= std::min(std::min(y0, y1), r); ++e) {
+      double in = 0.0;
+      const int alo = std::max(0, r - y1), ahi = std::min(r - e, y0 - e);
+      for (int a = alo; a <= ahi; ++a) in += q5[a] * q6[r - e - a] * v(y0 - a - e, y1 - (r - e - a) - e);
+      sum += q7[e] * in;
+    }
+    return sum;
+  }
+};
+int ho_direct_mode = 0;   // 0: by cost estimate, 1: direct evaluation always (order 2), 2: tables always (tests)
+// cost estimates (cycles, fitted to timings at counts 2..75, Poisson and GP) of the direct evaluation and of the
+// tables of ho_cond for one history (order 2): the pmf tables are linear in the counts, the sums and the tables of
+// ho_cond cubic; the direct sums have the smaller constant.
+inline double ho_direct2_cost(int y0, int y1) {
+  return 40.0 * (y0 + y1 + 2) + 0.5 * (y0 + 1.0) * (y1 + 1.0) * (std::min(y0, y1) + 1.0);
+}
+inline double ho_table2_cost(int y0, int y1) {
+  return 300.0 + 2.4 * (y0 + 1.0) * (y1 + 1.0) * (std::min(y0, y1) + 1.0);
+}
+
 const double HO_SIM_BOX = 2.56e8;    // bytes of the dense box of simHO; larger: tables per history
 const double HO_SIM_CACHE = 2.56e8;  // bytes of the per-history cache of simHO
 const double HO_SIM_Q = 0.99;        // quantile of the histories per coordinate that the per-t box covers (simHOcovmulti)
@@ -1558,6 +1668,8 @@ IntegerMatrix simHOcovmulti(int p, bool gp, NumericVector alpha, double eta, Num
   std::vector<double> sc1;   // order 1, one path: scratch of the closed form
   BoxPair B;
   HoWork ws;   // layouts and tables reused over the steps
+  HoDirect2 d2;
+  if (p == 2 && nrep == 1) d2.init(gp, eta);
   for (int t = N + 1; t <= T; ++t) {
     const double lam = applyLink(rowInnerProduct(xreg, t - N - 1, beta), link);
     check_sim_lambda(lam);
@@ -1612,6 +1724,17 @@ IntegerMatrix simHOcovmulti(int p, bool gp, NumericVector alpha, double eta, Num
           }
         }
         if (r >= 0) { data(0, t - 1) = r + innovations(0, t - N - 1); continue; }
+      }
+      if (p == 2 && ho_direct_mode != 2 && th[1] >= 0 && th[2] >= 0 && th[3] >= 0 && th[5] >= 0 && th[6] >= 0 && th[7] >= 0 &&
+          (ho_direct_mode == 1 || ho_direct2_cost(h[0], h[1]) < ho_table2_cost(h[0], h[1]))) {
+        d2.set(th.data(), h[0], h[1]);
+        const double den = d2.den();
+        if (den > 1e-280) {
+          double nain = 0.0;
+          int rd = -1;
+          for (int k = 0; k <= hsum; ++k) { nain += d2.col(k) / den; if (nain > u) { rd = k; break; } }
+          if (rd >= 0 || std::isfinite(nain)) { data(0, t - 1) = (rd >= 0 ? rd : hsum) + innovations(0, t - N - 1); continue; }
+        }
       }
       Cond& e = one;
       // extent of the first try: about the 1 - 1e-3 quantile of the shared part (normal bound), rounded up to
@@ -1734,6 +1857,35 @@ std::vector<int> simHOcov(int p, bool gp, NumericVector alpha, double eta, Numer
   for (std::size_t i = 0; i < innovations.size(); ++i) I(0, i) = innovations[i];
   IntegerMatrix out = simHOcovmulti(p, gp, alpha, eta, beta, T, N, D, xreg, U, I, link_function);
   return std::vector<int>(out.begin(), out.end());
+}
+
+
+// Evaluation route of the one-path draw of order 2 (0 by cost estimate, 1 direct, 2 tables); for tests.
+// [[Rcpp::export]]
+void ho_set_direct_mode(int mode) { ho_direct_mode = mode; }
+
+// Law of the carried-over part R of order 2, g[r] = P(R = r | hist), r = 0..sum(hist), from the window rates
+// theta (by mask, size 8; theta[4] is ignored) by the direct sum (direct) or the tables of ho_cond; for tests.
+// [[Rcpp::export]]
+std::vector<double> ho_g2(std::vector<double> theta, double eta, bool gp, std::vector<int> hist, bool direct)
+{
+  if (theta.size() != 8 || hist.size() != 2 || hist[0] < 0 || hist[1] < 0) stop("order 2: theta of size 8 and two counts");
+  const int rm = hist[0] + hist[1];
+  theta[4] = 0.0;
+  std::vector<double> g(rm + 1);
+  if (direct) {
+    HoDirect2 d;
+    d.init(gp, eta);
+    d.set(theta.data(), hist[0], hist[1]);
+    const double den = d.den();
+    for (int r = 0; r <= rm; ++r) g[r] = d.col(r) / den;
+  } else {
+    std::vector<double> w, run;
+    ho_borel<double>(eta, gp ? MAX_COUNT : 1, gp, w);
+    const double den = ho_cond(2, theta.data(), w.data(), gp ? MAX_COUNT : 1, hist.data(), rm, run);
+    for (int r = 0; r <= rm; ++r) g[r] = run[r] / den;
+  }
+  return g;
 }
 
 

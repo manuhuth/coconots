@@ -533,6 +533,31 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// ho_set_direct_mode
+void ho_set_direct_mode(int mode);
+RcppExport SEXP _coconots_ho_set_direct_mode(SEXP modeSEXP) {
+BEGIN_RCPP
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< int >::type mode(modeSEXP);
+    ho_set_direct_mode(mode);
+    return R_NilValue;
+END_RCPP
+}
+// ho_g2
+std::vector<double> ho_g2(std::vector<double> theta, double eta, bool gp, std::vector<int> hist, bool direct);
+RcppExport SEXP _coconots_ho_g2(SEXP thetaSEXP, SEXP etaSEXP, SEXP gpSEXP, SEXP histSEXP, SEXP directSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< std::vector<double> >::type theta(thetaSEXP);
+    Rcpp::traits::input_parameter< double >::type eta(etaSEXP);
+    Rcpp::traits::input_parameter< bool >::type gp(gpSEXP);
+    Rcpp::traits::input_parameter< std::vector<int> >::type hist(histSEXP);
+    Rcpp::traits::input_parameter< bool >::type direct(directSEXP);
+    rcpp_result_gen = Rcpp::wrap(ho_g2(theta, eta, gp, hist, direct));
+    return rcpp_result_gen;
+END_RCPP
+}
 // ho_lagsets
 std::vector<int> ho_lagsets(int p);
 RcppExport SEXP _coconots_ho_lagsets(SEXP pSEXP) {
@@ -670,6 +695,8 @@ static const R_CallMethodDef CallEntries[] = {
     {"_coconots_simHO", (DL_FUNC) &_coconots_simHO, 10},
     {"_coconots_simHOcovmulti", (DL_FUNC) &_coconots_simHOcovmulti, 12},
     {"_coconots_simHOcov", (DL_FUNC) &_coconots_simHOcov, 12},
+    {"_coconots_ho_set_direct_mode", (DL_FUNC) &_coconots_ho_set_direct_mode, 1},
+    {"_coconots_ho_g2", (DL_FUNC) &_coconots_ho_g2, 5},
     {"_coconots_ho_lagsets", (DL_FUNC) &_coconots_ho_lagsets, 1},
     {"_coconots_ho_rates", (DL_FUNC) &_coconots_ho_rates, 4},
     {"_coconots_ho_rmoments_ref", (DL_FUNC) &_coconots_ho_rmoments_ref, 5},

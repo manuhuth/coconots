@@ -142,3 +142,39 @@ test_that("early-stopped one-path draws with several column blocks equal the ful
     expect_identical(one[1, ], m[1, ])
   }
 })
+
+test_that("the direct evaluation of the law of R for order 2 equals the tables", {
+  worst <- 0
+  for (eta in c(0, 0.2, 0.6, 0.9)) for (mean in c(2, 15, 60)) {
+    for (a in list(c(.3, .2, .1), c(.45, .45, .05), c(.2, .2, .59), c(0, 0, 0), c(.5, 0, 0), c(0, .5, 0), c(0, 0, .5))) {
+      th <- mean * (1 - eta) * (1 - sum(a)) * ho_rates(a, 2, TRUE)
+      th[5] <- 0
+      th <- pmax(th, 0)
+      for (h in list(c(0, 0), c(1, 0), c(0, 3), c(2, 2), round(c(mean, mean)), round(c(mean / 2, mean * 1.5)))) {
+        h <- as.integer(h)
+        g1 <- ho_g2(th, eta, eta > 0, h, TRUE); g0 <- ho_g2(th, eta, eta > 0, h, FALSE)
+        expect_equal(sum(g1), 1, tolerance = 1e-12)
+        worst <- max(worst, max(abs(cumsum(g1) - cumsum(g0))))
+      }
+    }
+  }
+  expect_lt(worst, 1e-13)
+})
+
+test_that("one-path covariate draws of order 2 are the same by the direct sums and by the tables", {
+  on.exit(ho_set_direct_mode(0L))
+  set.seed(8); n <- 400
+  x <- matrix(1 + 0.1 * rnorm(n), ncol = 1)
+  for (pr in list(list(c(.3, .2, .1), .2, 4.8), list(c(.3, .2, .1), 0, 4.8), list(c(0, 0, 0), .2, 9), list(c(.5, 0, 0), .4, 3),
+                  list(c(0, 0, .5), 0, 3), list(c(.2, .2, .59), .3, .3))) {
+    a <- pr[[1]]; eta <- pr[[2]]
+    par <- c(a, if (eta > 0) eta, log(pr[[3]]))
+    ty <- if (eta > 0) "GP" else "Poisson"
+    out <- lapply(0:2, function(m) {
+      ho_set_direct_mode(as.integer(m)); set.seed(9)
+      suppressWarnings(cocoSim(ty, 2, par, n, xreg = x, init = c(5, 5)))
+    })
+    expect_identical(out[[2]], out[[3]])
+    expect_identical(out[[1]], out[[3]])
+  }
+})
