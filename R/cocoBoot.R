@@ -140,7 +140,7 @@ cocoBoot <- function(coco, numb.lags = 21, rep.Bootstrap = 1000,
 
   } #end julia
   acfdata <- forecast::Acf(data, plot = FALSE, lag.max = numb.lags)$acf[2:(numb.lags + 1)]
-  confidence_bands <- data.frame(matrixStats::rowQuantiles(ac, probs = c((1-confidence)/2, 1-(1-confidence)/2)))
+  confidence_bands <- data.frame(matrixStats::rowQuantiles(ac, probs = c((1-confidence)/2, 1-(1-confidence)/2), drop = FALSE))
   df_plot <- cbind(acfdata, 1:numb.lags, confidence_bands)
   colnames(df_plot) <- c("y", "x", "lower", "upper")
   

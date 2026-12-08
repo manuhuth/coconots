@@ -477,3 +477,13 @@ test_that("coco_default_cores honours the CPUs allocated by the batch system", {
   Sys.unsetenv("SLURM_CPUS_PER_TASK")
   expect_true(coco_default_cores() >= 1L)
 })
+
+test_that("cocoBoot works with a single lag", {
+  y <- c(6, 3, 5, 7, 4, 6, 2, 5, 8, 4)
+  for (legacy in c(FALSE, TRUE)) {
+    fit <- suppressWarnings(cocoReg("Poisson", 1, y, cores = 1, legacy = legacy))
+    b <- cocoBoot(fit, numb.lags = 1, rep.Bootstrap = 20)
+    expect_equal(dim(b$df_plot), c(1, 4))
+    expect_equal(dim(b$confidence), c(1, 2))
+  }
+})
