@@ -123,3 +123,22 @@ test_that("one-path covariate simulation (closed form at order 1, kept layouts) 
     expect_identical(one[1, ], m[1, ])
   }
 })
+
+test_that("early-stopped one-path draws with several column blocks equal the full multi-path tables", {
+  set.seed(21)
+  Tn <- 300
+  x <- cbind(1, sin(2 * pi * (1:Tn) / 30))
+  for (cfg in list(list(2, TRUE, c(0.25, 0.15, 0.1), 0.3, Tn), list(2, FALSE, c(0.3, 0.1, 0.2), 0, Tn),
+                   list(3, TRUE, rep(0.05, 7), 0.2, 60))) {
+    p <- cfg[[1]]; n <- cfg[[5]]
+    beta <- c(log(4), 0.3)   # counts around 10 to 20: more than one block of columns
+    U <- matrix(stats::runif(2 * n), 2, n)
+    I <- matrix(stats::rpois(2 * n, 6), 2, n)
+    D <- cbind(matrix(rep(12L, p), 2, p, byrow = TRUE), matrix(NA_integer_, 2, n - p))
+    m <- simHOcovmulti(p, cfg[[2]], cfg[[3]], cfg[[4]], beta, n, p, D, x[seq_len(n), ], U, I, "log")
+    one <- simHOcovmulti(p, cfg[[2]], cfg[[3]], cfg[[4]], beta, n, p, D[1, , drop = FALSE], x[seq_len(n), ],
+                         U[1, , drop = FALSE], I[1, , drop = FALSE], "log")
+    expect_gt(mean(m[1, ]), 8)
+    expect_identical(one[1, ], m[1, ])
+  }
+})

@@ -27,6 +27,7 @@
 // Gradient: adjoint of the recursion, a template over the scalar type; with
 // coco_ad::Dual tangents it gives exact Hessian columns (forward over adjoint).
 
+# include <memory>
 # include "coco_common.h"
 # include <cstdint>
 # include <cstring>
@@ -371,30 +372,36 @@ struct Layout {
       pstart.assign(npref, -1);
       for (std::size_t k = 0; k < pref.size(); ++k) { pstart[pref[k]] = at; at += plen[pref[k]]; }
     }
-    // chunks of about HO_CHUNK_WORK terms inside every level, at most about
-    // HO_LEVEL_CHUNKS per level (the gradient keeps one accumulator per chunk)
-    std::vector<double>& wk = wks;
-    wk.resize(pref.size());
-    int c[HO_MAX_D];
-    work = 0;
-    for (std::size_t k = 0; k < pref.size(); ++k) {
-      int32_t st; int len;
-      run(pref[k], st, len);
-      decode(pref[k], c);
-      wk[k] = ho_run_work(c, pd, rule, K, len);
-      work += wk[k];
-    }
-    cpos.assign(1, 0); clev.assign(1, 0);
-    std::size_t k = 0;
-    for (std::size_t l = 0; l < lv.size(); ++l) {
-      double cw = 0, cum = 0;
-      for (std::size_t i = 0; i < lv[l].size(); ++i) cw += wk[k + i];
-      cw = std::max(HO_CHUNK_WORK, cw / HO_LEVEL_CHUNKS);
-      for (std::size_t i = 0; i < lv[l].size(); ++i, ++k) {
-        cum += wk[k];
-        if (cum >= cw || i + 1 == lv[l].size()) { cpos.push_back(static_cast<int>(k) + 1); cum = 0; }
+    if (single) {   // the single windows are filled serially in level order: no chunks
+      work = 0;
+      cpos.assign(2, 0); cpos[1] = static_cast<int>(pref.size());
+      clev.assign(2, 0); clev[1] = 1;
+    } else {
+      // chunks of about HO_CHUNK_WORK terms inside every level, at most about
+      // HO_LEVEL_CHUNKS per level (the gradient keeps one accumulator per chunk)
+      std::vector<double>& wk = wks;
+      wk.resize(pref.size());
+      int c[HO_MAX_D];
+      work = 0;
+      for (std::size_t k = 0; k < pref.size(); ++k) {
+        int32_t st; int len;
+        run(pref[k], st, len);
+        decode(pref[k], c);
+        wk[k] = ho_run_work(c, pd, rule, K, len);
+        work += wk[k];
       }
-      clev.push_back(static_cast<int>(cpos.size()) - 1);
+      cpos.assign(1, 0); clev.assign(1, 0);
+      std::size_t k = 0;
+      for (std::size_t l = 0; l < lv.size(); ++l) {
+        double cw = 0, cum = 0;
+        for (std::size_t i = 0; i < lv[l].size(); ++i) cw += wk[k + i];
+        cw = std::max(HO_CHUNK_WORK, cw / HO_LEVEL_CHUNKS);
+        for (std::size_t i = 0; i < lv[l].size(); ++i, ++k) {
+          cum += wk[k];
+          if (cum >= cw || i + 1 == lv[l].size()) { cpos.push_back(static_cast<int>(k) + 1); cum = 0; }
+        }
+        clev.push_back(static_cast<int>(cpos.size()) - 1);
+      }
     }
     // distinct windows with multiplicities
     std::vector<int32_t>& cell = cscr;
@@ -543,24 +550,70 @@ void ho_waves(const Layout& L, bool rev, int cores, F body) {
   if (failed.load()) ho_error(msg.empty() ? "a worker thread failed" : msg);
 }
 
+#if defined(__GNUC__)
+# define HO_NOINLINE __attribute__((noinline))
+#else
+# define HO_NOINLINE
+#endif
+
+const int HO_FWD_BLOCK = 8;   // columns of the run held in registers by ho_fwd_blocks
+
+// ho_fwd_run for few columns xa..xs-1: blocks of HO_FWD_BLOCK columns held in registers over all terms (sub, k)
+// (separate from the pass over the columns, which is what the long runs of the fills use).
+template <class S, bool H>
+HO_NOINLINE void ho_fwd_blocks(const Layout& L, int po, const S* th, const S* w, int K, S* P, int xa, int xs, S* out, int pd,
+                               const int* mk, const int* mn, const int* ss, double inv) {
+  // for every column the terms are added in the order (sub, k), a0 term then a1 term, as in a pass over the whole run
+  for (int x0 = xa; x0 < xs; x0 += HO_FWD_BLOCK) {
+    const int nb = std::min(HO_FWD_BLOCK, xs - x0);
+    S a[HO_FWD_BLOCK];
+    for (int i = 0; i < HO_FWD_BLOCK; ++i) a[i] = S(0.0);
+    for (int sub = 0; sub < (1 << (pd - 1)); ++sub) {
+      const int mask0 = mk[sub], mask1 = mask0 | (1 << pd);
+      if (is_exact_zero(th[mask0]) && is_exact_zero(th[mask1])) continue;
+      const int m = std::min(mn[sub], K);
+      for (int k = 1; k <= m; ++k) {
+        int32_t rs; int rlen;
+        L.template runh<H>(po - k * ss[sub], rs, rlen);
+        const S* R = P + rs + x0;
+        const S a0 = th[mask0] * w[k], a1 = th[mask1] * w[k];
+        if (nb == HO_FWD_BLOCK && x0 >= k) {
+          for (int i = 0; i < HO_FWD_BLOCK; ++i) { a[i] = a[i] + a0 * R[i]; a[i] = a[i] + a1 * R[i - k]; }
+        } else {
+          for (int i = 0; i < nb; ++i) {
+            a[i] = a[i] + a0 * R[i];
+            if (x0 + i >= k) a[i] = a[i] + a1 * R[i - k];
+          }
+        }
+      }
+    }
+    for (int i = 0; i < nb; ++i) out[x0 + i] = a[i] * inv;
+  }
+}
+
 // ------------------------------------------------------- Panjer recursion
 // Forward: the run of prefix po. Coordinate j = ho_rule(prefix); sets S = {j} ∪ sub
 // (sub ⊆ the other prefix coordinates), with and without the last coordinate.
-// acc has room for the run.
+// acc has room for the run. Columns xa..xb-1 of the run only (the earlier ones must be filled). blocks: for a
+// few columns (the draw of ho_cond), their sums are kept in registers over all terms instead of acc.
 template <class S, bool H>
-void ho_fwd_run(const Layout& L, int po, const S* th, const S* w, int K, S* P, S* acc) {
+void ho_fwd_run(const Layout& L, int po, const S* th, const S* w, int K, S* P, S* acc, int xa = 0, int xb = 0x7fffffff,
+                bool blocks = false) {
   const int pd = L.pd;
   int c[HO_MAX_D];
   L.decode(po, c);
   int32_t st; int len;
   L.template runh<H>(po, st, len);
   S* out = P + st;
+  xb = std::min(xb, len);   // columns xa..xb-1 of the run (earlier columns are already filled)
+  if (xa >= xb) return;
   const int j = ho_rule(c, pd, L.rule);
+  const S t5 = th[1 << pd];
+  const bool zero = is_exact_zero(t5);
   if (j == pd) {                       // zero prefix: one-dimensional recursion
-    out[0] = S(1.0);
-    const S t5 = th[1 << pd];
-    const bool zero = is_exact_zero(t5);
-    for (int x = 1; x < len; ++x) {
+    int x = xa;
+    if (x == 0) { out[0] = S(1.0); x = 1; }
+    for (; x < xb; ++x) {
       S a = S(0.0);
       if (!zero) {
         const int m = std::min(x, K);
@@ -570,34 +623,49 @@ void ho_fwd_run(const Layout& L, int po, const S* th, const S* w, int K, S* P, S
     }
     return;
   }
-  for (int x = 0; x < len; ++x) acc[x] = S(0.0);
+  // With a zero rate of the component that has no lag (t5), the run coordinate is at most the sum of the
+  // prefix, so the cells beyond are exactly zero (every term of the recursion is zero there): not computed.
+  int xs = xb;
+  if (zero) {
+    int sm = 0;
+    for (int i = 0; i < pd; ++i) sm += c[i];
+    xs = std::min(xb, sm + 1);
+    for (int x = std::max(xs, xa); x < xb; ++x) out[x] = S(0.0);
+    if (xa >= xs) return;
+  }
   int oth[HO_MAX_D], no = 0;
   for (int i = 0; i < pd; ++i) if (i != j) oth[no++] = i;
   int mn[8], ss[8], mk[8];
   mn[0] = c[j];
   ss[0] = L.pstr[j];
   mk[0] = 1 << j;
-  for (int sub = 0; sub < (1 << (pd - 1)); ++sub) {
-    if (sub > 0) {
-      const int b = oth[ho_ctz(sub)], rest = sub & (sub - 1);
-      mn[sub] = std::min(mn[rest], c[b]);
-      ss[sub] = ss[rest] + L.pstr[b];
-      mk[sub] = mk[rest] | (1 << b);
-    }
-    const int mask0 = mk[sub], mask1 = mask0 | (1 << pd);
-    if (is_exact_zero(th[mask0]) && is_exact_zero(th[mask1])) continue;
-    const int m = std::min(mn[sub], K);
-    for (int k = 1; k <= m; ++k) {
-      int32_t rs; int rlen;
-      L.template runh<H>(po - k * ss[sub], rs, rlen);
-      const S* R = P + rs;
-      const S a0 = th[mask0] * w[k], a1 = th[mask1] * w[k];
-      for (int x = 0; x < len; ++x) acc[x] = acc[x] + a0 * R[x];
-      for (int x = k; x < len; ++x) acc[x] = acc[x] + a1 * R[x - k];
-    }
+  for (int sub = 1; sub < (1 << (pd - 1)); ++sub) {
+    const int b = oth[ho_ctz(sub)], rest = sub & (sub - 1);
+    mn[sub] = std::min(mn[rest], c[b]);
+    ss[sub] = ss[rest] + L.pstr[b];
+    mk[sub] = mk[rest] | (1 << b);
   }
   const double inv = 1.0 / c[j];
-  for (int x = 0; x < len; ++x) out[x] = acc[x] * inv;
+  if (blocks) { ho_fwd_blocks<S, H>(L, po, th, w, K, P, xa, xs, out, pd, mk, mn, ss, inv); return; }
+  {
+    // one pass over the columns per term (the lookup of a term is amortized over the columns)
+    for (int x = xa; x < xs; ++x) acc[x] = S(0.0);
+    for (int sub = 0; sub < (1 << (pd - 1)); ++sub) {
+      const int mask0 = mk[sub], mask1 = mask0 | (1 << pd);
+      if (is_exact_zero(th[mask0]) && is_exact_zero(th[mask1])) continue;
+      const int m = std::min(mn[sub], K);
+      for (int k = 1; k <= m; ++k) {
+        int32_t rs; int rlen;
+        L.template runh<H>(po - k * ss[sub], rs, rlen);
+        const S* R = P + rs;
+        const S a0 = th[mask0] * w[k], a1 = th[mask1] * w[k];
+        for (int x = xa; x < xs; ++x) acc[x] = acc[x] + a0 * R[x];
+        for (int x = std::max(k, xa); x < xs; ++x) acc[x] = acc[x] + a1 * R[x - k];
+      }
+    }
+    for (int x = xa; x < xs; ++x) out[x] = acc[x] * inv;
+    return;
+  }
 }
 
 // Backward: adjoint of the run of prefix po, pulled from the runs above it: the
@@ -1197,6 +1265,8 @@ inline void ho_return_memory() {
 #endif
 }
 
+const int HO_DRAW_BLOCK = 8;   // columns per block of the early-stopping draw of ho_cond
+
 // Workspace of one worker for ho_cond: the layouts and tables are reused from history to history
 // (vectors only grow, never freed inside the loop), so the allocator sees no cycle of differently sized
 // blocks. charged: bytes charged to the MemGate.
@@ -1222,11 +1292,17 @@ void ho_cond_layouts(int p, const int* h, int rmax, int Ke, Layout& l1, Layout& 
 // Tables of the single window (h, rmax) on its closure: run = P~(h, 0..rmax) of
 // the window table (rates th), returns P~_p(h) of the lag table (margin rates).
 // Runs inside the filled box B (same rates), if given, are copied from it.
+// With udraw, only the draw is made: the runs are filled in blocks of HO_DRAW_BLOCK columns of the run
+// coordinate and the cumulative sum of run / den is scanned after each block, so that the columns beyond the
+// drawn r are not computed; *rdraw is that r, or -1 if the sum stays <= *udraw up to rmax (then run is not set).
+// The values are those of the full fill, so the draw is that of ho_draw_r on the full run.
 double ho_cond(int p, const double* th, const double* w, int Ke, const int* h, int rmax, std::vector<double>& run,
-               const BoxPair* B = 0, MemGate* gate = 0, HoWork* ws = 0, const Layout* c1 = 0, const Layout* c0 = 0) {
+               const BoxPair* B = 0, MemGate* gate = 0, HoWork* ws = 0, const Layout* c1 = 0, const Layout* c0 = 0,
+               const double* udraw = 0, int* rdraw = 0) {
   const int top = 1 << p;
-  HoWork local;
-  HoWork& W = ws ? *ws : local;
+  std::unique_ptr<HoWork> local;
+  if (!ws) local.reset(new HoWork);
+  HoWork& W = ws ? *ws : *local;
   Layout &b1 = W.l1, &b0 = W.l0;
   int win[HO_MAX_D + 1];
   for (int j = 0; j < p; ++j) win[j] = h[j];
@@ -1257,15 +1333,16 @@ double ho_cond(int p, const double* th, const double* w, int Ke, const int* h, i
   const Layout &l1 = c1 ? *c1 : b1, &l0 = c0 ? *c0 : b0;
   double m[1 << HO_MAX_D];
   for (int T = 0; T < top; ++T) m[T] = 0.0;
-  auto fit = [](std::vector<double>& v, std::size_t n) {   // room for n cells, capacity grows only
-    if (v.capacity() < n) { std::vector<double>().swap(v); ho_return_memory(); v.reserve(n + n / 4); }
+  auto fit = [gate](std::vector<double>& v, std::size_t n) {   // room for n cells, capacity grows only
+    if (v.capacity() < n) { std::vector<double>().swap(v); if (gate) ho_return_memory(); v.reserve(n + n / 4); }   // (the budgeted workers hand blocks back)
     if (v.size() < n) v.resize(n);   // every cell is written by the runs below, no zero fill
   };
   fit(W.p1, l1.ncells); fit(W.p0, l0.ncells);
   std::vector<double>& p1 = W.p1; std::vector<double>& p0 = W.p0;
   for (int T = 1; T < top; ++T) m[T] = th[T] + th[T | top];
   // the runs in level order (as ho_fill, one thread)
-  auto fill = [&](const Layout& L, const double* rates, double* P, const Layout* bl, const double* bp) {
+  auto fill = [&](const Layout& L, const double* rates, double* P, const Layout* bl, const double* bp, int xa = 0, int xb = 0x7fffffff,
+                  bool blocks = false) {
     std::vector<double>& acc = W.acc;
     if (static_cast<int>(acc.size()) < L.maxlen) acc.resize(L.maxlen);
     int c[HO_MAX_D];
@@ -1280,15 +1357,26 @@ double ho_cond(int p, const double* th, const double* w, int Ke, const int* h, i
         for (int j = 0; j < L.pd && in; ++j) { in = c[j] < bl->ext[j]; bo += static_cast<long long>(c[j]) * bl->pstr[j]; }
         if (in) { std::copy(bp + bo * bl->rl, bp + bo * bl->rl + len, P + st); continue; }
       }
-      if (L.hashed) ho_fwd_run<double, true>(L, po, rates, w, Ke, P, acc.data());
-      else ho_fwd_run<double, false>(L, po, rates, w, Ke, P, acc.data());
+      if (L.hashed) ho_fwd_run<double, true>(L, po, rates, w, Ke, P, acc.data(), xa, xb, blocks);
+      else ho_fwd_run<double, false>(L, po, rates, w, Ke, P, acc.data(), xa, xb, blocks);
     }
   };
-  fill(l1, th, p1.data(), B ? &B->l1 : 0, B ? B->p1.data() : 0);
   fill(l0, m, p0.data(), B ? &B->l0 : 0, B ? B->p0.data() : 0);
-  const double* row = &p1[l1.wcell[0] - rmax];
-  run.assign(row, row + rmax + 1);
   const double res = p0[l0.wcell[0]];
+  const double* row = &p1[l1.wcell[0] - rmax];
+  if (udraw) {   // (not with a box)
+    double nain = 0.0;
+    int r = -1;
+    for (int xa = 0; xa <= rmax && r < 0; xa += HO_DRAW_BLOCK) {
+      const int xb = std::min(rmax + 1, xa + HO_DRAW_BLOCK);
+      fill(l1, th, p1.data(), 0, 0, xa, xb, true);
+      for (int x = xa; x < xb; ++x) { nain += row[x] / res; if (nain > *udraw) { r = x; break; } }
+    }
+    *rdraw = r;
+  } else {
+    fill(l1, th, p1.data(), B ? &B->l1 : 0, B ? B->p1.data() : 0);
+    run.assign(row, row + rmax + 1);
+  }
   // a workspace much larger than this call needed is given back if a worker waits (the next histories are smaller)
   if (charge && gate->waiting > 0) {
     const double used = 8.0 * (static_cast<double>(l1.ncells) + l0.ncells) + 12.0 * (l1.pref.size() + l0.pref.size());
@@ -1467,7 +1555,7 @@ IntegerMatrix simHOcovmulti(int p, bool gp, NumericVector alpha, double eta, Num
   struct LayPair { Layout l1, l0; bool seen = false, built = false; };
   std::unordered_map<uint64_t, LayPair> lays;
   double lay_bytes = 0.0;
-  std::vector<double> sc1, bv;   // order 1, one path: scratch of the closed form
+  std::vector<double> sc1;   // order 1, one path: scratch of the closed form
   BoxPair B;
   HoWork ws;   // layouts and tables reused over the steps
   for (int t = N + 1; t <= T; ++t) {
@@ -1493,22 +1581,29 @@ IntegerMatrix simHOcovmulti(int p, bool gp, NumericVector alpha, double eta, Num
         // Panjer tables, B computed while the cumulative sum runs. Taken only if u is clear of the
         // cumulative boundaries (rounding differs from the table of ho_cond); else ho_cond decides.
         const int y = h[0];
-        if (static_cast<int>(sc1.size()) < 2 * y + 2) sc1.resize(2 * y + 2);
-        double *A = &sc1[0], *M = A + y + 1;
-        ho_pan1<double>(th[1], w.data(), Ke, y, A);
-        ho_pan1<double>(th[1] + th[3], w.data(), Ke, y, M);
+        if (static_cast<int>(sc1.size()) < 3 * y + 3) sc1.resize(3 * y + 3);
+        double *A = &sc1[0], *M = A + y + 1, *Bv = M + y + 1;
+        // the three Panjer tables of ho_pan1 (rates th[1], th[1] + th[3], th[3]) in one loop: independent
+        // chains, same arithmetic per table
+        const double tA = th[1], tM = th[1] + th[3], tB = th[3];
+        A[0] = M[0] = Bv[0] = 1.0;
+        for (int x = 1; x <= y; ++x) {
+          // two partial sums per table (shorter dependency chains): the rounding differs from ho_pan1, which is
+          // harmless here because a draw within eps of a cumulative boundary is left to ho_cond
+          double sa = 0.0, sm = 0.0, sb = 0.0, ta = 0.0, tm = 0.0, tb = 0.0;
+          const int m = std::min(x, Ke);
+          int k = 1;
+          for (; k + 1 <= m; k += 2) {
+            sa = sa + w[k] * A[x - k]; sm = sm + w[k] * M[x - k]; sb = sb + w[k] * Bv[x - k];
+            ta = ta + w[k + 1] * A[x - k - 1]; tm = tm + w[k + 1] * M[x - k - 1]; tb = tb + w[k + 1] * Bv[x - k - 1];
+          }
+          if (k <= m) { sa = sa + w[k] * A[x - k]; sm = sm + w[k] * M[x - k]; sb = sb + w[k] * Bv[x - k]; }
+          sa = sa + ta; sm = sm + tm; sb = sb + tb;
+          A[x] = tA * sa * (1.0 / x); M[x] = tM * sm * (1.0 / x); Bv[x] = tB * sb * (1.0 / x);
+        }
         const double den = M[y], eps = 1e-10;
-        std::vector<double>& Bv = bv;
-        if (static_cast<int>(Bv.size()) < y + 1) Bv.resize(y + 1);
         double nain = 0.0;
         for (int rr = 0; rr <= y; ++rr) {
-          if (rr == 0) Bv[0] = 1.0;
-          else {
-            double a1 = 0.0;
-            const int m = std::min(rr, Ke);
-            for (int k = 1; k <= m; ++k) a1 = a1 + w[k] * Bv[rr - k];
-            Bv[rr] = th[3] * a1 * (1.0 / rr);
-          }
           const double prev = nain;
           nain += A[y - rr] * Bv[rr] / den;
           if (nain > u) {
@@ -1519,30 +1614,40 @@ IntegerMatrix simHOcovmulti(int p, bool gp, NumericVector alpha, double eta, Num
         if (r >= 0) { data(0, t - 1) = r + innovations(0, t - N - 1); continue; }
       }
       Cond& e = one;
-      const int rq = ho_gp_quantile(mu - lam, eta, gp, 1e-3);
-      // the layouts of a window (history, rmax) do not depend on the rates: kept per window (bounded)
+      // extent of the first try: about the 1 - 1e-3 quantile of the shared part (normal bound), rounded up to
+      // a multiple of HO_DRAW_BLOCK, so that the windows (and their layouts) repeat from step to step. Only
+      // the columns up to the draw are computed, the extent does not change the draw (a miss is retried).
+      const double sh = (mu - lam) / (gp ? 1.0 - eta : 1.0), sdv = std::sqrt(sh / (gp ? (1.0 - eta) * (1.0 - eta) : 1.0));
+      const double qd = sh + 4.0 * sdv + 3.0;   // (not finite for eta = 1: the whole range)
+      const int rq = qd < hsum ? HO_DRAW_BLOCK * (static_cast<int>(qd) / HO_DRAW_BLOCK + 1) : hsum;
+      // the layouts of a window (history, rmax) do not depend on the rates: kept per window (bounded); a small
+      // window is kept at the first visit, a large one at the second
+      // draws r from the window (history, 0..rmax); -1 if the cumulative sum does not exceed u within rmax
+      double npref = 1.0;
+      for (int j = 0; j < p; ++j) npref *= h[j] + 1.0;
+      const bool keep_first = npref <= 4096.0;
       auto cond = [&](int rmax) {
+        int rd = -1;
         uint64_t key = static_cast<uint64_t>(rmax);
         for (int j = 0; j < p; ++j) key = (key << 8) | static_cast<uint64_t>(h[j]);
-        if (lay_bytes >= HO_SIM_CACHE / 4) return ho_cond(p, th.data(), w.data(), Ke, h.data(), rmax, e.run, 0, 0, &ws);
+        if (lay_bytes >= HO_SIM_CACHE / 4) { ho_cond(p, th.data(), w.data(), Ke, h.data(), rmax, e.run, 0, 0, &ws, 0, 0, &u, &rd); return rd; }
         LayPair& lp = lays[key];
         if (!lp.built) {
-          if (!lp.seen) { lp.seen = true; lay_bytes += sizeof(LayPair); return ho_cond(p, th.data(), w.data(), Ke, h.data(), rmax, e.run, 0, 0, &ws); }
-          ho_cond_layouts(p, h.data(), rmax, Ke, lp.l1, lp.l0);   // second visit: worth keeping
+          if (!lp.seen && !keep_first) { lp.seen = true; lay_bytes += sizeof(LayPair); ho_cond(p, th.data(), w.data(), Ke, h.data(), rmax, e.run, 0, 0, &ws, 0, 0, &u, &rd); return rd; }
+          ho_cond_layouts(p, h.data(), rmax, Ke, lp.l1, lp.l0);
           lp.l1.trim(); lp.l0.trim();
           lp.built = true;
           lay_bytes += lp.l1.cap_bytes() + lp.l0.cap_bytes();
         }
-        return ho_cond(p, th.data(), w.data(), Ke, h.data(), rmax, e.run, 0, 0, &ws, &lp.l1, &lp.l0);
+        ho_cond(p, th.data(), w.data(), Ke, h.data(), rmax, e.run, 0, 0, &ws, &lp.l1, &lp.l0, &u, &rd);
+        return rd;
       };
       e.rmax = std::min(hsum, rq);
-      e.den = cond(e.rmax);
       for (;;) {
-        r = ho_draw_r(e.run.data(), e.den, e.rmax, u);
+        r = cond(e.rmax);
         if (r >= 0) break;
         if (e.rmax >= hsum) { r = hsum; break; }
         e.rmax = std::min(hsum, 2 * e.rmax + 2);
-        e.den = cond(e.rmax);
       }
       data(0, t - 1) = r + innovations(0, t - N - 1);
       continue;
