@@ -1214,10 +1214,10 @@ const double HO_SIM_CACHE = 2.56e8;  // bytes of the per-history cache of simHO
 // marginal), rmax grows until the draw is inside; both tables give the same
 // values, hence the same path.
 // [[Rcpp::export]]
-std::vector<int> simHO(int p, bool gp, double lambda, NumericVector alpha, double eta, int T, int N,
-                       std::vector<int> data, const std::vector<double>& uniform,
-                       const std::vector<int>& innovations)
+IntegerMatrix simHOmulti(int p, bool gp, double lambda, NumericVector alpha, double eta, int T, int N,
+                         IntegerMatrix data, NumericMatrix uniform, IntegerMatrix innovations)
 {
+  const int nrep = data.nrow();
   if (p < 1 || p > 4) stop("order must be between 1 and 4");
   if (static_cast<int>(alpha.size()) != (1 << p) - 1) stop("wrong number of alpha parameters");
   std::vector<double> a(alpha.begin(), alpha.end()), c;
@@ -1234,7 +1234,8 @@ std::vector<int> simHO(int p, bool gp, double lambda, NumericVector alpha, doubl
   auto box_ok = [p](int e_h, int e_r) { return 8.0 * std::pow(static_cast<double>(e_h), p) * (e_r + 1.0) <= HO_SIM_BOX; };
   int eh = ho_gp_quantile(mu, eta, gp, 1e-4) + 1, er = ho_gp_quantile(mu - lambda, eta, gp, 1e-4) + 1;
   er = std::min(er, MAX_COUNT + 1);
-  for (int j = 0; j < p; ++j) eh = std::max(eh, data[N - p + j] + 1);   // initial values (if given)
+  for (int b = 0; b < nrep; ++b)
+    for (int j = 0; j < p; ++j) eh = std::max(eh, data(b, N - p + j) + 1);   // initial values (if given)
   while (eh > 1 && !box_ok(eh, er)) --eh;
   BoxPair B;
   bool filled = false;
@@ -1244,11 +1245,12 @@ std::vector<int> simHO(int p, bool gp, double lambda, NumericVector alpha, doubl
   double cache_bytes = 0.0;
   Cond tmp;
   std::vector<int> h(p);
+  for (int b = 0; b < nrep; ++b)
   for (int t = N + 1; t <= T; ++t) {
     int hsum = 0, hmax = 0;
     uint32_t key = 0;
     for (int j = 0; j < p; ++j) {
-      h[j] = data[t - p - 1 + j];
+      h[j] = data(b, t - p - 1 + j);
       if (h[j] < 0) stop("coconots: negative or missing counts in the simulation history");
       if (h[j] > MAX_COUNT) count_limit_error(h[j]);
       hsum += h[j];
@@ -1260,7 +1262,7 @@ std::vector<int> simHO(int p, bool gp, double lambda, NumericVector alpha, doubl
       if (!box_ok(ne, er)) ne = hmax + 1;
       if (box_ok(ne, er)) eh = ne;
     }
-    const double u = uniform[t - 1];
+    const double u = uniform(b, t - 1);
     int r = -1;
     for (;;) {
       const int rm = std::min(er - 1, hsum);
@@ -1296,10 +1298,25 @@ std::vector<int> simHO(int p, bool gp, double lambda, NumericVector alpha, doubl
       er = std::min(MAX_COUNT + 1, er + er / 2 + 1);
       while (eh > 1 && !box_ok(eh, er)) --eh;       // the box keeps within HO_SIM_BOX
     }
-    data[t - 1] = r + innovations[t - 1];
+    data(b, t - 1) = r + innovations(b, t - 1);
     checkUserInterrupt();
   }
   return data;
+}
+
+
+// One path: simHOmulti with one row.
+// [[Rcpp::export]]
+std::vector<int> simHO(int p, bool gp, double lambda, NumericVector alpha, double eta, int T, int N,
+                       std::vector<int> data, const std::vector<double>& uniform,
+                       const std::vector<int>& innovations)
+{
+  const int n = data.size();
+  IntegerMatrix D(1, n), I(1, n);
+  NumericMatrix U(1, n);
+  for (int i = 0; i < n; ++i) { D(0, i) = data[i]; U(0, i) = uniform[i]; I(0, i) = innovations[i]; }
+  IntegerMatrix out = simHOmulti(p, gp, lambda, alpha, eta, T, N, D, U, I);
+  return std::vector<int>(out.begin(), out.end());
 }
 
 
@@ -1308,10 +1325,10 @@ std::vector<int> simHO(int p, bool gp, double lambda, NumericVector alpha, doubl
 // with t, so the tables of the window (history, 0..rmax) are filled per step on
 // its closure (rmax grows until the draw is inside).
 // [[Rcpp::export]]
-std::vector<int> simHOcov(int p, bool gp, NumericVector alpha, double eta, NumericVector beta,
-                          int T, int N, std::vector<int> data, NumericMatrix xreg,
-                          const std::vector<double>& uniform, const std::vector<int>& innovations,
-                          std::string link_function)
+IntegerMatrix simHOcovmulti(int p, bool gp, NumericVector alpha, double eta, NumericVector beta,
+                            int T, int N, IntegerMatrix data, NumericMatrix xreg,
+                            NumericMatrix uniform, IntegerMatrix innovations,
+                            std::string link_function)
 {
   if (p < 1 || p > 4) stop("order must be between 1 and 4");
   if (static_cast<int>(alpha.size()) != (1 << p) - 1) stop("wrong number of alpha parameters");
@@ -1319,34 +1336,65 @@ std::vector<int> simHOcov(int p, bool gp, NumericVector alpha, double eta, Numer
   std::vector<double> a(alpha.begin(), alpha.end()), c;
   ho_rates_alpha<double>(p, a.data(), c);
   ho_check_rates(p, a, c);
-  const int nth = 1 << (p + 1), top = 1 << p, Ke = gp ? MAX_COUNT : 1;
-  std::vector<double> th(nth, 0.0), w, run;
+  const int nth = 1 << (p + 1), top = 1 << p, Ke = gp ? MAX_COUNT : 1, nrep = data.nrow();
+  std::vector<double> th(nth, 0.0), w;
   ho_borel<double>(eta, MAX_COUNT, gp, w);
+  // all paths share lambda_t: the law of R given a history is computed once per (t, history)
+  struct Cond { std::vector<double> run; double den; int rmax; };
+  std::unordered_map<uint32_t, Cond> cache;
+  std::vector<int> h(p);
   for (int t = N + 1; t <= T; ++t) {
     const double lam = applyLink(rowInnerProduct(xreg, t - N - 1, beta), link);
     check_sim_lambda(lam);
     double mu = 0.0;
     for (int m = 1; m < nth; ++m) { th[m] = lam * c[m]; if (m >= top) mu += th[m]; }
     th[top] = 0.0;
-    const int* h = &data[t - p - 1];
-    int hsum = 0;
-    for (int j = 0; j < p; ++j) {
-      if (h[j] < 0) stop("coconots: negative or missing counts in the simulation history");
-      if (h[j] > MAX_COUNT) count_limit_error(h[j]);
-      hsum += h[j];
+    const int rq = ho_gp_quantile(mu - lam, eta, gp, 1e-3);
+    cache.clear();    // at most nrep entries
+    for (int b = 0; b < nrep; ++b) {
+      int hsum = 0;
+      uint32_t key = 0;
+      for (int j = 0; j < p; ++j) {
+        h[j] = data(b, t - p - 1 + j);
+        if (h[j] < 0) stop("coconots: negative or missing counts in the simulation history");
+        if (h[j] > MAX_COUNT) count_limit_error(h[j]);
+        hsum += h[j];
+        key = (key << 8) | static_cast<uint32_t>(h[j]);
+      }
+      Cond& e = cache[key];
+      if (e.run.empty()) {
+        e.rmax = std::min(hsum, rq);
+        e.den = ho_cond(p, th.data(), w.data(), Ke, h.data(), e.rmax, e.run);
+      }
+      int r;
+      for (;;) {
+        r = ho_draw_r(e.run.data(), e.den, e.rmax, uniform(b, t - N - 1));
+        if (r >= 0) break;
+        if (e.rmax >= hsum) { r = hsum; break; }
+        e.rmax = std::min(hsum, 2 * e.rmax + 2);
+        e.den = ho_cond(p, th.data(), w.data(), Ke, h.data(), e.rmax, e.run);
+      }
+      data(b, t - 1) = r + innovations(b, t - N - 1);
     }
-    int rmax = std::min(hsum, ho_gp_quantile(mu - lam, eta, gp, 1e-3)), r;
-    for (;;) {
-      const double den = ho_cond(p, th.data(), w.data(), Ke, h, rmax, run);
-      r = ho_draw_r(run.data(), den, rmax, uniform[t - N - 1]);
-      if (r >= 0) break;
-      if (rmax >= hsum) { r = hsum; break; }
-      rmax = std::min(hsum, 2 * rmax + 2);
-    }
-    data[t - 1] = r + innovations[t - N - 1];
     checkUserInterrupt();
   }
   return data;
+}
+
+// One path: simHOcovmulti with one row.
+// [[Rcpp::export]]
+std::vector<int> simHOcov(int p, bool gp, NumericVector alpha, double eta, NumericVector beta,
+                          int T, int N, std::vector<int> data, NumericMatrix xreg,
+                          const std::vector<double>& uniform, const std::vector<int>& innovations,
+                          std::string link_function)
+{
+  IntegerMatrix D(1, data.size()), I(1, innovations.size());
+  NumericMatrix U(1, uniform.size());
+  for (std::size_t i = 0; i < data.size(); ++i) D(0, i) = data[i];
+  for (std::size_t i = 0; i < uniform.size(); ++i) U(0, i) = uniform[i];
+  for (std::size_t i = 0; i < innovations.size(); ++i) I(0, i) = innovations[i];
+  IntegerMatrix out = simHOcovmulti(p, gp, alpha, eta, beta, T, N, D, xreg, U, I, link_function);
+  return std::vector<int>(out.begin(), out.end());
 }
 
 

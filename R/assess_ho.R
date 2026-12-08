@@ -52,12 +52,12 @@ coco_ho_boot_acf <- function(coco, nlags, nB) {
   cov <- !is.null(coco$cov)
   head <- coco$ts[seq_len(p)]
   xreg <- if (cov) as.matrix(coco$cov)[(p + 1):T, , drop = FALSE]
-  vapply(seq_len(nB), function(b) {
-    y <- if (cov) {
-      c(head, cocoSim_ho(coco$type, p, coco$par, T - p, xreg, head, coco$link_function))
-    } else {
-      cocoSim_ho(coco$type, p, coco$par, T)
-    }
-    stats::acf(y, lag.max = nlags, plot = FALSE)$acf[-1, 1, 1]
-  }, numeric(nlags))
+  y <- if (cov) {
+    cbind(matrix(head, nB, p, byrow = TRUE),
+          cocoSim_ho(coco$type, p, coco$par, T - p, xreg, head, coco$link_function, nrep = nB))
+  } else {
+    cocoSim_ho(coco$type, p, coco$par, T, nrep = nB)
+  }
+  vapply(seq_len(nB), function(b) stats::acf(y[b, ], lag.max = nlags, plot = FALSE)$acf[-1, 1, 1],
+         numeric(nlags))
 }

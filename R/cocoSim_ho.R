@@ -12,15 +12,18 @@
 #' (the rates of the margin of the first p window elements). X_j has the
 #' marginal GP(mu, eta), mu = lambda / (1 - sum(alpha)).
 #' @noRd
-coco_ho_stationary_start <- function(lambda, alpha, eta, p, gp) {
+coco_ho_stationary_start <- function(lambda, alpha, eta, p, gp, n = 1L) {
   top <- 2^p
   theta <- lambda * ho_rates(alpha, p, TRUE)          # by mask, index mask + 1
   tt <- seq_len(top - 1L)
   m <- theta[tt + 1L] + theta[tt + top + 1L]
-  W <- numeric(length(m))                              # W_T = 0 for m_T = 0 (no draw)
+  W <- matrix(0, n, length(m))                         # W_T = 0 for m_T = 0 (no draw)
   pos <- m > 0
-  W[pos] <- if (gp) rgenpois(n = sum(pos), m[pos], eta) else stats::rpois(n = sum(pos), m[pos])
-  vapply(seq_len(p), function(j) sum(W[bitwAnd(tt, bitwShiftL(1L, j - 1L)) > 0]), numeric(1))
+  mm <- rep(m[pos], each = n)
+  W[, pos] <- if (gp) rgenpois(n = length(mm), mm, eta) else stats::rpois(n = length(mm), mm)
+  # n x p matrix, one stationary start per row
+  matrix(vapply(seq_len(p), function(j) rowSums(W[, bitwAnd(tt, bitwShiftL(1L, j - 1L)) > 0, drop = FALSE]),
+                numeric(n)), n, p)
 }
 #' Error unless alpha (lag-set coefficients) and eta are admissible for the order-p
 #' model: in [0, 1), sum(alpha) < 1, nonnegative component rates (up to rounding, 1e-12).
@@ -38,7 +41,11 @@ coco_ho_check_par <- function(alpha, eta, gp, p) {
 
 #' @importFrom stats rpois runif
 cocoSim_ho <- function(type, order, par, length, xreg = NULL, init = NULL,
-                       link_function = "log") {
+                       link_function = "log", nrep = NULL) {
+  # nrep = NULL: one path (vector). nrep = n: n independent paths from one C++ call
+  # (shared tables), an n x length matrix; the random numbers are drawn for all paths
+  # at once (for nrep = 1 the stream is that of the single-path call).
+  n <- if (is.null(nrep)) 1L else as.integer(nrep)
   p <- as.integer(order)
   if (!(identical(type, "Poisson") || identical(type, "GP"))) {
     stop("Option 'type' must be either Poisson or GP")
@@ -72,33 +79,39 @@ cocoSim_ho <- function(type, order, par, length, xreg = NULL, init = NULL,
   if (!cov) {
     lambda <- par[1]
     if (lambda <= 0) stop("lambda must be a positive reel number")
-    data <- if (is.null(start)) coco_ho_stationary_start(lambda, alpha, eta, p, gp) else start
-    data <- c(data, rep(NaN, size - p))
-    innovations <- if (gp) rgenpois(n = size, lambda, eta) else stats::rpois(n = size, lambda)
-    uniform <- stats::runif(n = size, 0, 1)
-    data <- simHO(p, gp, lambda, alpha, eta, size, p, data, uniform, innovations)
-    if (!is.null(init)) data <- data[(p + 1):base::length(data)]
-    return(data[seq_len(length)])
+    data <- if (is.null(start)) coco_ho_stationary_start(lambda, alpha, eta, p, gp, n) else
+      matrix(start, n, p, byrow = TRUE)
+    data <- cbind(data, matrix(NA_real_, n, size - p))
+    innovations <- if (gp) rgenpois(n = n * size, lambda, eta) else stats::rpois(n = n * size, lambda)
+    uniform <- matrix(stats::runif(n = n * size, 0, 1), n, size)
+    data <- simHOmulti(p, gp, lambda, alpha, eta, size, p, data, uniform,
+                       matrix(innovations, n, size))
+    if (!is.null(init)) data <- data[, (p + 1):base::ncol(data), drop = FALSE]
+    data <- data[, seq_len(length), drop = FALSE]
+    return(if (is.null(nrep)) data[1, ] else data)
   }
 
   xreg <- as.matrix(xreg)
   beta <- par[-seq_len(nU + gp)]
   lambdas <- simCovLambdas(xreg, beta, link_function, size, init, p)
-  data <- start
-  if (is.null(data)) {
-    lam0 <- applyLinkFunctionVec(xreg[seq_len(p), , drop = FALSE] %*% beta, link_function)
-    data <- if (gp) rgenpois(n = p, lam0, eta) else stats::rpois(n = p, lam0)
-  }
-  data <- c(data, rep(NaN, size - p))
-  innovations <- if (gp) rgenpois(n = base::length(lambdas), lambdas, eta) else
-    stats::rpois(n = base::length(lambdas), lambdas)
-  uniform <- stats::runif(n = size, 0, 1)
+  data <- if (is.null(start)) {
+    lam0 <- rep(applyLinkFunctionVec(xreg[seq_len(p), , drop = FALSE] %*% beta, link_function), each = n)
+    matrix(if (gp) rgenpois(n = n * p, lam0, eta) else stats::rpois(n = n * p, lam0), n, p)
+  } else matrix(start, n, p, byrow = TRUE)
+  data <- cbind(data, matrix(NA_real_, n, size - p))
+  nl <- base::length(lambdas)
+  lam_rep <- rep(lambdas, each = n)
+  innovations <- matrix(if (gp) rgenpois(n = n * nl, lam_rep, eta) else
+    stats::rpois(n = n * nl, lam_rep), n, nl)
+  uniform <- matrix(stats::runif(n = n * size, 0, 1), n, size)
   rows <- simCovRows(size, p, init, xreg)
-  data <- simHOcov(p, gp, alpha, eta, beta, size, p, data, xreg[rows, , drop = FALSE],
-                   uniform, innovations[rows], link_function)
+  data <- simHOcovmulti(p, gp, alpha, eta, beta, size, p, data, xreg[rows, , drop = FALSE],
+                        uniform, innovations[, rows, drop = FALSE], link_function)
   if (is.null(init)) {
     warning("No burn-in period is specified using the init argument. Hence, the resulting simulated time series might not be stationary. You can add a custom burn-in period by passing it to the init argument. This could be, for example, done by simulating a burn-in period with appropriate covariates using cocoSim and passing the resulting time series to the init argument of a new cocoSim run.")
-    return(data[seq_len(length)])
+    data <- data[, seq_len(length), drop = FALSE]
+  } else {
+    data <- data[, (p + 1):base::ncol(data), drop = FALSE]
   }
-  data[(p + 1):base::length(data)]
+  if (is.null(nrep)) data[1, ] else data
 }

@@ -7,7 +7,10 @@ cocoForecastKStepsRCPP <- function(fit, k=1, number_simulations=500, covariates=
   # call below returned for the same RNG state (same model, draw order and
   # covariate alignment), so the procedure is unchanged. The R loop remains
   # for inputs outside the regular case.
-  out_matrix <- forecastPathsRCPP(fit, k, number_simulations, covariates, init)
+  out_matrix <- if (fit$order > 2) {
+    cocoSim_ho(fit$type, fit$order, fit$par, k, covariates[seq_len(k), , drop = FALSE], init,
+               fit$link_function, nrep = number_simulations)
+  } else forecastPathsRCPP(fit, k, number_simulations, covariates, init)
 
   if (is.null(out_matrix)) {
     run_sim <- function(i){

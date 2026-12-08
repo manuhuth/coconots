@@ -1,0 +1,76 @@
+a3 <- c(.3, .05, .05, .05, .02, .02, .02)
+a4 <- c(a3, .02, .02, .02, .02, .01, .01, .01, .01)
+
+test_that("cocoSim for orders 3 and 4 returns the values of the single-path implementation", {
+  # first values computed with the single-path simulator before the multi-path change
+  fix <- list(
+    p3 = c(4, 7, 3, 4, 3, 2, 4, 4, 3, 2, 4, 4), g3 = c(5, 8, 3, 5, 3, 2, 4, 5, 3, 3, 5, 5),
+    p4 = c(5, 6, 3, 5, 4, 3, 5, 6, 2, 2, 1, 4), g4 = c(7, 7, 3, 6, 4, 4, 7, 9, 3, 2, 1, 6))
+  for (nm in names(fix)) {
+    p <- as.integer(substr(nm, 2, 2)); gp <- substr(nm, 1, 1) == "g"
+    a <- if (p == 3) a3 else a4
+    set.seed(5)
+    y <- cocoSim(if (gp) "GP" else "Poisson", p, c(4 * (1 - sum(a)), a, if (gp) 0.2), 300)
+    expect_equal(as.numeric(y[1:12]), fix[[nm]])
+  }
+  set.seed(1); x <- matrix(rnorm(300), 300)
+  set.seed(6)
+  y <- suppressWarnings(cocoSim("GP", 3, c(a3, 0.2, 0.7), 100, xreg = x[1:100, , drop = FALSE],
+                                init = c(3, 4, 2, 3, 4, 5)))
+  expect_equal(as.numeric(y[1:12]), c(3, 6, 3, 4, 4, 6, 10, 10, 3, 3, 8, 6))
+})
+
+test_that("the multi-path simulators equal repeated single-path simulation on the same uniforms", {
+  set.seed(3)
+  n <- 5; Tn <- 40
+  for (gp in c(FALSE, TRUE)) {
+    eta <- if (gp) 0.2 else 0
+    U <- matrix(runif(n * Tn), n, Tn)
+    I <- matrix(rpois(n * Tn, 1), n, Tn)
+    D <- cbind(matrix(rpois(n * 3, 3), n, 3), matrix(NA_real_, n, Tn - 3))
+    multi <- simHOmulti(3, gp, 2, a3, eta, Tn, 3L, D, U, I)
+    for (b in seq_len(n)) {
+      one <- simHO(3L, gp, 2, a3, eta, Tn, 3L, D[b, ], U[b, ], I[b, ])
+      expect_identical(multi[b, ], one)
+    }
+    X <- matrix(1 + 0.3 * sin(1:Tn / 5))
+    Uc <- U[, 1:(Tn - 3)]; Ic <- I[, 1:(Tn - 3)]
+    multi <- simHOcovmulti(3, gp, a3, eta, 0.5, Tn, 3L, D, X[4:Tn, , drop = FALSE], Uc, Ic, "log")
+    for (b in seq_len(n)) {
+      one <- simHOcov(3L, gp, a3, eta, 0.5, Tn, 3L, D[b, ], X[4:Tn, , drop = FALSE], Uc[b, ], Ic[b, ], "log")
+      expect_identical(multi[b, ], one)
+    }
+  }
+})
+
+test_that("multi-path simulation is reproducible and nrep = 1 uses the single-path stream", {
+  par <- c(2.5, a3, 0.2)
+  set.seed(2); a <- cocoSim_ho("GP", 3, par, 50, nrep = 7)
+  set.seed(2); b <- cocoSim_ho("GP", 3, par, 50, nrep = 7)
+  expect_identical(a, b)
+  expect_equal(dim(a), c(7L, 50L))
+  set.seed(2); s <- cocoSim_ho("GP", 3, par, 50)
+  set.seed(2); m <- cocoSim_ho("GP", 3, par, 50, nrep = 1)
+  expect_identical(s, m[1, ])
+  fit <- list(par = par, ts = a[1, ], type = "GP", order = 3, cov = NULL, link_function = "log")
+  set.seed(4); r1 <- coconots:::coco_ho_boot_acf(fit, 5, 20)
+  set.seed(4); r2 <- coconots:::coco_ho_boot_acf(fit, 5, 20)
+  expect_identical(r1, r2)
+  expect_equal(dim(r1), c(5L, 20L))
+})
+
+test_that("the first forecast step of the k-step simulation matches the analytical one-step pmf", {
+  par <- c(1.5, a3, 0.2)
+  set.seed(8)
+  ts <- cocoSim_ho("GP", 3, par, 100)
+  fit <- list(par = par, ts = ts, type = "GP", order = 3, cov = NULL, link_function = "log")
+  ns <- 20000
+  set.seed(9)
+  f <- coconots:::cocoForecastKStepsRCPP(fit, 3, ns)
+  d <- f[[1]]
+  h <- utils::tail(ts, 3)
+  th <- 1.5 * ho_rates(a3, 3, TRUE)
+  pm <- ho_density(3L, th, 0.2, TRUE, as.integer(h), 30L)
+  est <- numeric(31); est[d$value + 1] <- d$frequency
+  expect_lt(max(abs(est - pm) / sqrt(pmax(pm, 1e-4) * (1 - pm) / ns + 1e-12)), 5)
+})

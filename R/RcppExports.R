@@ -97,8 +97,16 @@ likelihoodAD <- function(par, order, gp, data, seas1, seas2, xreg = NULL, link_f
     .Call(`_coconots_likelihoodAD`, par, order, gp, data, seas1, seas2, xreg, link_function, deriv)
 }
 
+simHOmulti <- function(p, gp, lambda, alpha, eta, T, N, data, uniform, innovations) {
+    .Call(`_coconots_simHOmulti`, p, gp, lambda, alpha, eta, T, N, data, uniform, innovations)
+}
+
 simHO <- function(p, gp, lambda, alpha, eta, T, N, data, uniform, innovations) {
     .Call(`_coconots_simHO`, p, gp, lambda, alpha, eta, T, N, data, uniform, innovations)
+}
+
+simHOcovmulti <- function(p, gp, alpha, eta, beta, T, N, data, xreg, uniform, innovations, link_function) {
+    .Call(`_coconots_simHOcovmulti`, p, gp, alpha, eta, beta, T, N, data, xreg, uniform, innovations, link_function)
 }
 
 simHOcov <- function(p, gp, alpha, eta, beta, T, N, data, xreg, uniform, innovations, link_function) {
