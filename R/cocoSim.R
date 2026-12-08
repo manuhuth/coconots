@@ -61,6 +61,7 @@ cocoSim <- function(type, order, par, length, xreg = NULL, init = NULL,
                     legacy = FALSE) {
   seasonality <- c(1, 2) #will be used as argument in future versions
   
+  xreg <- coco_as_xreg(xreg)
   if (!is.null(init)) {
     coco_check_count_limit(init, "initial")
   }

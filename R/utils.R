@@ -620,3 +620,40 @@ coco_check_order <- function(order) {
   if (!(order %in% 1:4)) stop("Option 'order' must be 1, 2, 3 or 4")
   invisible(NULL)
 }
+
+#' Validate the data argument of cocoReg: numeric (not character, factor or
+#' list), one series (vector, ts, one-column matrix or data frame), finite,
+#' non-negative integers. Returns the data unchanged.
+#' @noRd
+coco_check_data <- function(data) {
+  if (is.data.frame(data) || is.matrix(data)) {
+    if (ncol(data) != 1) stop("'data' must be a single time series (one column)", call. = FALSE)
+    x <- if (is.data.frame(data)) data[[1]] else data
+  } else {
+    x <- data
+  }
+  if (!is.numeric(x) || is.factor(x)) stop("'data' must be a numeric vector of counts", call. = FALSE)
+  x <- as.numeric(x)
+  if (anyNA(x) || any(!is.finite(x))) stop("'data' must not contain NA, NaN or infinite values", call. = FALSE)
+  if (any(x < 0)) stop("'data' must contain non-negative counts", call. = FALSE)
+  if (any(x != round(x))) stop("'data' must contain integer counts", call. = FALSE)
+  invisible(data)
+}
+
+#' Coerce a covariate argument (matrix, data frame or plain vector) to a
+#' numeric matrix with one row per time point (a vector is one column) and
+#' check that it is finite and, if n is given, has n rows.
+#' @noRd
+coco_as_xreg <- function(xreg, n = NULL, arg = "xreg") {
+  if (is.null(xreg)) return(NULL)
+  if (is.data.frame(xreg)) xreg <- as.matrix(xreg)
+  if (is.null(dim(xreg))) xreg <- matrix(xreg, ncol = 1)
+  if (length(dim(xreg)) != 2) stop(sprintf("'%s' must be a numeric vector or matrix", arg), call. = FALSE)
+  if (!is.numeric(xreg)) stop(sprintf("'%s' must be numeric", arg), call. = FALSE)
+  if (ncol(xreg) == 0) stop(sprintf("'%s' must have at least one column", arg), call. = FALSE)
+  if (anyNA(xreg) || any(!is.finite(xreg))) stop(sprintf("'%s' must not contain NA, NaN or infinite values", arg), call. = FALSE)
+  if (!is.null(n) && nrow(xreg) != n) {
+    stop(sprintf("'%s' has %d rows but the data have %d observations", arg, nrow(xreg), as.integer(n)), call. = FALSE)
+  }
+  xreg
+}

@@ -54,8 +54,12 @@ predict.coco <- function(object, k=1, number_simulations=1000,
                          julia=FALSE,...) {
   coco_check_order_supported(object, "predict", julia)
   
-  if ((k == 1) & (!is.matrix(xcast)) & (!is.null(xcast))){
-    xcast <- matrix(xcast, nrow=1)
+  if (!is.null(xcast)) {
+    if (is.data.frame(xcast)) xcast <- as.matrix(xcast)
+    if (is.null(dim(xcast))) {   # a vector: one covariate over k steps, or the covariates of one step
+      xcast <- if (!is.null(object$cov) && ncol(as.matrix(object$cov)) == 1) matrix(xcast, ncol = 1) else matrix(xcast, nrow = 1)
+    }
+    if (!is.numeric(xcast) || anyNA(xcast)) stop("'xcast' must be numeric without missing values", call. = FALSE)
   }
   
   if ((k==1) & (!simulate_one_step_ahead)){

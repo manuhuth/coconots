@@ -18,3 +18,47 @@ test_that("dGP/pGP at tiny rates and large pasts match the dedicated order-1/2 d
   g <- dGP(0:3, c(60, 60, 60, 60), c(0.01, rep(0.01, 15)))
   expect_true(all(is.finite(g) & g >= 0 & g <= 1))
 })
+
+rb_series <- function(n = 80, seed = 5) { set.seed(seed); as.integer(rpois(n, 2)) }
+
+test_that("cocoReg validates data and xreg at entry (all paths)", {
+  y <- rb_series()
+  x <- sin(seq_along(y) / 7)
+  for (lg in c(FALSE, TRUE)) {
+    expect_error(cocoReg("Poisson", 1, as.character(y), legacy = lg), "numeric")
+    expect_error(cocoReg("Poisson", 1, as.list(y), legacy = lg), "numeric")
+    expect_error(cocoReg("Poisson", 1, replace(y, 3, NA), legacy = lg), "NA")
+    expect_error(cocoReg("Poisson", 1, replace(y, 3, -1L), legacy = lg), "non-negative")
+    expect_error(cocoReg("Poisson", 1, replace(y, 3, 1.5), legacy = lg), "integer")
+    expect_error(cocoReg("Poisson", 1, y, xreg = as.character(x), legacy = lg), "numeric")
+    expect_error(cocoReg("Poisson", 1, y, xreg = x[-1], legacy = lg), "rows")
+    expect_error(cocoReg("Poisson", 1, y, xreg = replace(x, 2, Inf), legacy = lg), "infinite")
+  }
+  expect_error(cocoReg("Poisson", 2, y[1:3]), "at least 4")
+})
+
+test_that("a plain vector as xreg works like a one-column matrix", {
+  y <- rb_series()
+  x <- sin(seq_along(y) / 7)
+  f <- suppressWarnings(cocoReg("Poisson", 1, y, xreg = x, cores = 1))
+  g <- suppressWarnings(cocoReg("Poisson", 1, y, xreg = matrix(x, ncol = 1), cores = 1))
+  expect_equal(unname(coef(f)), unname(coef(g)), tolerance = 1e-8)
+  expect_equal(length(coef(f)), 2)
+  expect_equal(dim(vcov(f)), c(2, 2))
+  expect_s3_class(predict(f, xcast = 0.3), "cocoForecastCollection")
+  expect_s3_class(predict(f, k = 2, xcast = c(0.3, 0.1), number_simulations = 20), "cocoForecastCollection")
+  set.seed(1)
+  s <- suppressWarnings(cocoSim("Poisson", 1, c(0.3, 0.5), 30, xreg = x[1:30], init = 1L))
+  expect_length(s, 30)
+  expect_s3_class(suppressWarnings(cocoBoot(f, rep.Bootstrap = 10)), "cocoBoot")
+})
+
+test_that("data with a count of 170 can be assessed (truncated pmf warning, no count error)", {
+  set.seed(3)
+  y <- rpois(100, 2); y[50] <- 170L
+  f <- suppressWarnings(cocoReg("GP", 2, y, cores = 1))
+  expect_no_error(suppressWarnings(cocoScore(f)))
+  expect_no_error(suppressWarnings(cocoPit(f)))
+  expect_no_error(suppressWarnings(cocoResid(f)))
+  expect_error(cocoReg("GP", 1, replace(y, 50, 171L)), "170")
+})

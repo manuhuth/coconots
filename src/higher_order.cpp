@@ -2029,6 +2029,7 @@ void ho_rlaw(int p, const double* theta, double eta, bool gp, const int* hist, i
   th[1 << p] = 0.0;
   int hsum = 0, hmax = 0;
   for (int j = 0; j < p; ++j) { hsum += hist[j]; hmax = std::max(hmax, hist[j]); }
+  hsum = std::min(hsum, MAX_COUNT);   // X >= R, counts above the cap are outside the model
   // first rmax: mean + 10 sd of R if the series is near stationarity (E R about E X - E Z, sd about sqrt(E R)
   // over (1 - eta)^1.5); a short start is extended below
   const double mR = std::max(hsum / static_cast<double>(p) - theta[1 << p] / (1.0 - eta), 1.0);
@@ -2068,6 +2069,7 @@ void ho_rmoments(int p, const double* theta, double eta, bool gp, const int* his
   th[1 << p] = 0.0;
   int rmax = 0, K = 0;
   for (int j = 0; j < p; ++j) { rmax += hist[j]; K = std::max(K, hist[j]); }
+  rmax = std::min(rmax, MAX_COUNT);   // X >= R, counts above the cap are outside the model
   K = std::max(K, rmax);
   std::vector<double> w, run;
   ho_borel<double>(eta, gp ? K : 1, gp, w);

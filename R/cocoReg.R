@@ -136,6 +136,8 @@ cocoReg <- function(type, order, data, xreg = NULL,
   # variance and the autocorrelation at lag `order`, and the likelihood at
   # least two transitions; counts above COCO_MAX_COUNT overflow the
   # factorials; a rank-deficient xreg leaves the model unidentified.
+  coco_check_data(data)
+  xreg <- coco_as_xreg(xreg, length(coco_count_values(data)))
   coco_check_length(length(coco_count_values(data)), order + 2, "cocoReg",
                     sprintf("order-%d model: starting values from the lag-%d autocorrelation, at least two transitions in the likelihood",
                             order, order))
