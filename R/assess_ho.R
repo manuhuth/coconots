@@ -7,7 +7,8 @@
 #' truncated). `lower` is the smallest upper limit of the summation range,
 #' `tol` the mass left out at most (see ho_assess).
 #' @noRd
-coco_ho_assess <- function(coco, lower = 0L, tol = 1e-10, moments = FALSE) {
+coco_ho_assess <- function(coco, lower = 0L, tol = 1e-10, moments = FALSE,
+                           cores = coco_default_cores()) {
   p <- coco$order
   gp <- identical(coco$type, "GP")
   nU <- 2^p - 1
@@ -26,7 +27,7 @@ coco_ho_assess <- function(coco, lower = 0L, tol = 1e-10, moments = FALSE) {
   alpha <- ok$alpha
   eta <- ok$eta
   res <- ho_assess(p, gp, as.numeric(lambda), alpha, eta, as.integer(coco$ts),
-                   as.integer(lower), tol, moments, coco_default_cores())
+                   as.integer(lower), tol, moments, as.integer(cores))
   coco_check_finite_pmf(res[, if (moments) 1:7 else 1:5], "predictive pmf")
   res
 }

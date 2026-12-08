@@ -2,6 +2,8 @@
 
 ## Bug fixes
 
+* `cocoResid()` and the assessment of models with covariates (and of histories whose box is too large to share) no longer stop with a memory error on machines with many cores: the number of threads is bounded by the memory budget (each thread holds one table), at least one thread always works. `coco_default_cores()` (default of `cores`) also respects the CPUs allocated to the process (`SLURM_CPUS_PER_TASK`, `NSLOTS`, the affinity mask on Linux). Results do not depend on the number of threads.
+
 * `dGP()`, `pGP()` and the assessment functions of the generic implementation returned `Inf` or `NaN` for large past counts at small rates (the recursion tables underflow in double precision). The tables are now recomputed in an extended exponent range when they leave the range of double; results inside the range are unchanged.
 
 * `cocoReg()` validates `data` (numeric, finite, non-negative integers) and `xreg` (numeric, finite, one row per observation) at entry on all paths, with messages. A plain vector as `xreg` (also `xcast` of `predict()` and `xreg` of `cocoSim()`) is a one-column matrix, so `coef()`, `vcov()`, `predict()` and `cocoBoot()` work on such fits.

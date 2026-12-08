@@ -2291,9 +2291,11 @@ NumericMatrix ho_assess(int p, bool gp, NumericVector lambda, NumericVector alph
   }
   // moments of a history whose own box is above HO_BOX_OWN cells: the counts are too large (checked here, on
   // the main thread; the finite sum over r needs R up to sum(hist), which exceeds MAX_COUNT for such boxes).
+  double maxbox = 1.0;   // largest own box (cells) of a history, reserved once per thread
   for (int g = 0; g < ng; ++g) {
     double npref = 1.0;
     for (int j = 0; j < p; ++j) npref *= x[rows[g][0] + j] + 1.0;
+    maxbox = std::max(maxbox, npref);
     if (moments && !use_shared && npref > HO_BOX_OWN)
       ho_error("the counts are too large for conditional moments at order " + std::to_string(p) +
                ": the box of the history has " + std::to_string(static_cast<long long>(npref)) +
@@ -2302,9 +2304,13 @@ NumericMatrix ho_assess(int p, bool gp, NumericVector lambda, NumericVector alph
   // memory: the tables of one history (ho_cond, p > 1) are charged to a shared budget, a worker waits
   // until its tables fit, so the threads together stay under the cap whatever the counts are. Outside
   // the budget: the result, the shared box and (own box) one box of at most HO_BOX_OWN cells per thread.
+  // The own boxes are sized by the largest history; the threads are bounded so that their boxes take at
+  // most half of the cap (at least one thread), the budget of the gate never falls below a quarter of it.
+  const double fixed = 8.0 * shared.P.size() + 16.0 * n + 1e6;
+  const double box = moments && !use_shared ? 8.0 * std::min(maxbox, HO_BOX_OWN) : 0.0;
   int nthreads = resolve_threads(ng, cores);
-  MemGate gate(std::max(0.0, HO_MEM_CAP - (8.0 * shared.P.size() + 16.0 * n + 1e6 +
-                                           (moments && !use_shared ? nthreads * 8.0 * HO_BOX_OWN : 0.0))), HO_WORK_SHARE);
+  if (box > 0.0) nthreads = std::max(1, std::min(nthreads, static_cast<int>(0.5 * HO_MEM_CAP / box)));
+  MemGate gate(std::max(0.25 * HO_MEM_CAP, HO_MEM_CAP - (fixed + nthreads * box)), HO_WORK_SHARE);
   // largest tables first (product of count + 1 of the history): a worker's workspace reaches its final
   // size at the first histories and the budget is spent on few large ones; the results do not depend on the order
   std::vector<int> order(ng);

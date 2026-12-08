@@ -267,6 +267,20 @@ coco_default_cores <- function() {
     return(1L)
   }
   cores <- max(1L, cores - 1L)
+  # CPUs allocated to the process (batch job, affinity mask): never more threads than these
+  for (v in c("SLURM_CPUS_PER_TASK", "NSLOTS")) {
+    n <- suppressWarnings(as.integer(Sys.getenv(v)))
+    if (length(n) == 1L && !is.na(n) && n >= 1L) cores <- min(cores, n)
+  }
+  if (is.null(coco_cache$nproc)) {   # nproc honours the affinity mask (Linux); one call per session
+    n <- NA_integer_
+    if (Sys.info()[["sysname"]] == "Linux" && nzchar(Sys.which("nproc"))) {
+      n <- tryCatch(suppressWarnings(as.integer(system2("nproc", stdout = TRUE, stderr = FALSE)[1L])),
+                    error = function(e) NA_integer_)
+    }
+    coco_cache$nproc <- if (length(n) == 1L && !is.na(n) && n >= 1L) n else 0L
+  }
+  if (coco_cache$nproc >= 1L) cores <- min(cores, coco_cache$nproc)
   limit <- Sys.getenv("_R_CHECK_LIMIT_CORES_")
   if (nzchar(limit) && !identical(tolower(limit), "false")) {
     cores <- min(cores, 2L)

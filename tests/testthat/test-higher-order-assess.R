@@ -450,3 +450,30 @@ test_that("dGP and pGP accept coef() of a Poisson fit (eta omitted) for orders 1
   }
   expect_error(dGP(1, c(1, 2), c(1, 0.1, 0.1, 0.1, 0.1, 0.1)), "or 5 values")
 })
+
+test_that("assessment with covariates and moments is the same for any number of threads", {
+  set.seed(5)
+  x <- rpois(150, 3)
+  xr <- matrix(rnorm(150), ncol = 1)
+  for (o in 2:3) {
+    f <- suppressWarnings(cocoReg("Poisson", o, x, xreg = xr, cores = 1))
+    ref <- coco_ho_assess(f, moments = TRUE, cores = 1)
+    for (k in c(8, 96, 256)) {
+      expect_identical(coco_ho_assess(f, moments = TRUE, cores = k), ref)
+    }
+    expect_true(all(is.finite(cocoResid(f)$pe.resid)))
+  }
+})
+
+test_that("coco_default_cores honours the CPUs allocated by the batch system", {
+  old <- Sys.getenv("SLURM_CPUS_PER_TASK", unset = NA)
+  on.exit({
+    if (is.na(old)) Sys.unsetenv("SLURM_CPUS_PER_TASK") else Sys.setenv(SLURM_CPUS_PER_TASK = old)
+  })
+  Sys.setenv(SLURM_CPUS_PER_TASK = "1")
+  expect_identical(coco_default_cores(), 1L)
+  Sys.setenv(SLURM_CPUS_PER_TASK = "100000")
+  expect_true(coco_default_cores() >= 1L)
+  Sys.unsetenv("SLURM_CPUS_PER_TASK")
+  expect_true(coco_default_cores() >= 1L)
+})
