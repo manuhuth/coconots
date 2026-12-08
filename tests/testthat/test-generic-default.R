@@ -140,9 +140,10 @@ test_that("legacy = TRUE is an error at orders 3 and 4", {
 test_that("cocoSoc(legacy = TRUE) reproduces the table of the dedicated implementation", {
   fx <- readRDS(test_path("fixtures", "soc_legacy.rds"))   # computed with the version before the change
   soc <- suppressWarnings(cocoSoc(fx$data, print.progress = FALSE, legacy = TRUE))
-  expect_equal(soc$scores_df, fx$scores_df, tolerance = 1e-12)
+  # parameters and scores: 1e-8 because the Nelder-Mead path depends on build flags (-O0 vs -O2) at about 1e-10
+  expect_equal(soc$scores_df, fx$scores_df, tolerance = 1e-8)
   for (nm in names(fx$par)) {
-    expect_equal(soc$fits[[nm]]$par, fx$par[[nm]], tolerance = 1e-12)
+    expect_equal(soc$fits[[nm]]$par, fx$par[[nm]], tolerance = 1e-8)
     expect_equal(soc$fits[[nm]]$likelihood, fx$likelihood[[nm]], tolerance = 1e-12)
     expect_true(soc$fits[[nm]]$legacy)
   }
