@@ -33,7 +33,7 @@
 
 \item{epsilon}{If max is NULL, epsilon determines the range of the support that is used by subsequent automatic plotting using R's plot() function.}
 
-\item{xcast}{An optional matrix of covariate values for the forecasting. If \code{NULL}, the function assumes no covariates.}
+\item{xcast}{An optional matrix of covariate values for the forecasting (one row per step; a vector is read as one covariate over the steps, or as the covariates of one step if the model has several). If \code{NULL}, the function assumes no covariates.}
 
 \item{decimals}{Number of decimal places for the forecast probabilities}
 

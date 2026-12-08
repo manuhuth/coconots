@@ -31,7 +31,7 @@ the lag set, then lexicographically), and \code{eta} for type "GP"
 
 \item{length}{integer, the number of observations in the generated time series}
 
-\item{xreg}{data frame of control variables (defaul: NULL)}
+\item{xreg}{matrix or data frame of control variables, or a numeric vector for one covariate (default: NULL)}
 
 \item{init}{numeric vector, initial data to use (default: NULL). See details
 for more information on the usage.}

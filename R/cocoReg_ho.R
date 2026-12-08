@@ -452,10 +452,12 @@ cocoReg_ho <- function(type, order, data, xreg = NULL, start = NULL, b.beta = -1
     Q1 <- qr.Q(qa)[, seq_len(qa$rank), drop = FALSE]
     pars <- pars + drop(Q1 %*% qr.solve(AW %*% Q1, -drop(AW %*% pars + con$b[act])))
   }
-  for (j in intersect(act, which(rowSums(con$A != 0) == 1))) {
+  for (j in intersect(union(act, which(drop(con$A %*% pars + con$b) < 0)), which(rowSums(con$A != 0) == 1))) {   # simple bounds exactly (also those violated by rounding only)
     i <- which(con$A[j, ] != 0)
     pars[i] <- -con$b[j] / con$A[j, i]
   }
+  ia <- (if (cov) 0L else 1L) + seq_len(nU)
+  if (sum(pars[ia]) > 1) pars[ia] <- pars[ia] / sum(pars[ia])   # rounding only (slack above -1e-12)
   fit_nat <- nt$derivs
   if (is.null(fit_nat) || any(pars != nt$par)) {
     fit_nat <- tryCatch(eval_nat(pars, "hessian"), error = function(e) NULL)

@@ -11,7 +11,7 @@
 #'  the lag set, then lexicographically), and \code{eta} for type "GP"
 #'  (with covariates: the coefficients, \code{eta}, and the regression coefficients, without \code{lambda}). 
 #' @param length integer, the number of observations in the generated time series
-#' @param xreg data frame of control variables (defaul: NULL)
+#' @param xreg matrix or data frame of control variables, or a numeric vector for one covariate (default: NULL)
 #' @param init numeric vector, initial data to use (default: NULL). See details
 #' for more information on the usage.
 #' @param julia If TRUE, the \proglang{julia} implementation is used. In this case, init is ignored but it might be faster (default: FALSE).

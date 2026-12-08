@@ -8,7 +8,7 @@
 #' @param simulate_one_step_ahead If FALSE, the one-step ahead prediction is obtained using the analytical predictive distribution. If TRUE, bootstrapping is used.
 #' @param max The maximum number of the forecast support for the plot. If NULL all values for which the cumulative distribution function is below 1- epsilon are used for the plot.
 #' @param epsilon If max is NULL, epsilon determines the range of the support that is used by subsequent automatic plotting using R's plot() function.
-#' @param xcast An optional matrix of covariate values for the forecasting. If `NULL`, the function assumes no covariates.
+#' @param xcast An optional matrix of covariate values for the forecasting (one row per step; a vector is read as one covariate over the steps, or as the covariates of one step if the model has several). If `NULL`, the function assumes no covariates.
 #' @param decimals Number of decimal places for the forecast probabilities
 #' @param julia  if TRUE, the estimate is predicted with \proglang{julia} (Default: FALSE).
 #' @param ... Optional arguments.

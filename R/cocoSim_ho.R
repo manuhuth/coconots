@@ -73,6 +73,15 @@ cocoSim_ho <- function(type, order, par, length, xreg = NULL, init = NULL,
 
   if (!cov) {
     lambda <- par[1]
+    # fail at once if the stationary mean alone needs more than the memory limit: the table of a history of
+    # that size is about 2.2 (mean + 1)^(order + 1) bytes (measured at order 4); the simulation would build
+    # larger and larger tables for minutes before it stops
+    mu <- lambda / ((1 - sum(alpha)) * (1 - eta))
+    need <- 2.2 * (mu + 1)^(p + 1)
+    if (is.finite(need) && need > 8e9 && p >= 4) {
+      stop(sprintf(paste("coconots: the order-%d recursion needs about %.1f GB for one evaluation at the stationary",
+                         "mean %.1f, above the cap (the counts are too large for this order)"), p, need / 1e9, mu), call. = FALSE)
+    }
     data <- if (is.null(start)) coco_ho_stationary_start(lambda, alpha, eta, p, gp, n) else
       matrix(start, n, p, byrow = TRUE)
     coco_check_count_limit(data, "simulated")   # stationary mean lambda / (1 - sum(alpha)) too large

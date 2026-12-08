@@ -23,6 +23,8 @@
 
 * A failed optimality check in the generic fit states the reason (iteration limit, indefinite Hessian, no decrease). The restarts after a failed check are made only when the tables are small (mean over t of prod(window + 1) at most 5000).
 
+* `cocoSim()` at order 4 stops at once with the memory message when the stationary mean alone needs a window table above 8 GB (for example the degenerate fit of a constant series with mean about 100), instead of building larger and larger tables for minutes. Fits whose alphas sum to 1 up to rounding are not changed.
+
 ## Changes in behaviour
 
 * One admissible parameter set for all generic computations (orders 1 to 4, default `legacy = FALSE`): the set of the regression (`lambda > 0`, `0 <= alpha <= 1`, `sum(alpha) <= 1`, component rates nonnegative up to rounding, `0 <= eta <= 1`), checked by one function with one set of messages in `cocoReg` (estimate and `start`), `cocoSim`, `cocoBoot`, `predict`, `cocoScore`, `cocoPit`, `cocoResid`, `dGP` and `pGP`. Every estimate of a generic fit, including fits on the boundary, passes all of them. Formerly the simulation required `alpha < 1`, `sum(alpha) < 1`, `eta < 1` and unit rates `>= -1e-12`, with messages differing from those of the assessment functions. `legacy = TRUE` keeps its checks.

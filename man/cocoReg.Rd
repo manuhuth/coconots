@@ -45,9 +45,9 @@ values of the covariate coefficients; the coefficients are not bounded. The argu
 \code{cocoScore}, \code{cocoResid}, \code{cocoBoot}, \code{cocoSoc}) work for orders 3 and 4 on the RCPP
 backend; \code{julia = TRUE} is not available for them.}
 
-\item{data}{time series data to be used in the analysis}
+\item{data}{time series data to be used in the analysis: a numeric vector (or one-column matrix or data frame) of finite, non-negative integer counts, with at least \code{order + 2} observations. Counts above 170 are not supported.}
 
-\item{xreg}{optional matrix of explanatory variables (without constant term) for use in a regression model}
+\item{xreg}{optional matrix (or data frame, or numeric vector for one covariate) of finite explanatory variables (without constant term) for use in a regression model, with one row per observation}
 
 \item{constrained.optim}{logical indicating whether optimization should be constrained, used only with \code{legacy = TRUE} (orders 1 and 2)}
 

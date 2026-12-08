@@ -98,3 +98,8 @@ test_that("the simulators raise the memory limit of one evaluation and restore i
   expect_length(x, 50)
   expect_equal(coconots:::ho_mem_limit(2e9), 2e9)
 })
+
+test_that("a simulation whose stationary mean needs a huge window table fails at once with a clear error", {
+  par <- c(1e-8, rep(1e-9, 14), 1 - 14e-9 - 1e-10, 0.02)
+  expect_lt(system.time(expect_error(cocoSim("GP", 4, par, 50), "too large for this order"))[["elapsed"]], 5)
+})
