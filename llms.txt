@@ -252,6 +252,10 @@ Probabilistic k-step-ahead forecasts.
 
 - [`predict(`*`<coco>`*`)`](https://manuhuth.github.io/coconots/reference/predict.coco.md)
   : K-Step Ahead Forecast Distributions
+- [`dGP()`](https://manuhuth.github.io/coconots/reference/dGP.md)
+  [`pGP()`](https://manuhuth.github.io/coconots/reference/dGP.md) :
+  Transition Probabilities and Distribution Function of the
+  (Generalized) Poisson Models
 
 ## Model assessment
 

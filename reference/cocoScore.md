@@ -18,11 +18,14 @@ cocoScore(coco, max_x = 50, julia = FALSE)
 - max_x:
 
   An integer which is used as the maximum count for the computation of
-  the score (default: `50`)
+  the score (default: `50`). For orders 3 and 4 it is the smallest upper
+  limit of the summation range, which is extended until the predictive
+  pmf carries a mass of at least 1 - 1e-10 (at most 170).
 
 - julia:
 
-  if TRUE, the scores are computed with julia (default: FALSE).
+  if TRUE, the scores are computed with julia (default: FALSE); not
+  available for orders 3 and 4.
 
 ## Value
 

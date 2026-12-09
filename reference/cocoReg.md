@@ -40,7 +40,8 @@ cocoReg(
   cores = NULL,
   julia = FALSE,
   julia_installed = FALSE,
-  link_function = "log"
+  link_function = "log",
+  legacy = FALSE
 )
 ```
 
@@ -53,55 +54,99 @@ cocoReg(
 
 - order:
 
-  integer, either 1 or 2 indicating the order of the model
+  integer, 1, 2, 3 or 4 indicating the order of the model. Orders 3 and
+  4 are the general window model: independent (Generalized) Poisson
+  components for every nonempty subset of the window of `order + 1`
+  consecutive observations, with one coefficient `alpha_L` per nonempty
+  lag set (7 coefficients for order 3 and 15 for order 4, named by their
+  lags, e.g. `alpha_13`). They are estimated by the RCPP backend only.
+  The likelihood is first maximised by box-constrained L-BFGS-B over the
+  fractions of the component rates, lambda, and eta, with the exact
+  gradient of the recursion. An active-set Newton method in the natural
+  parameters (the coefficients, lambda, eta and beta), with the exact
+  Hessian, then finishes the fit and checks optimality (multipliers of
+  the active constraints, positive definite reduced Hessian, Newton
+  decrement); if this check fails, a warning is issued. The Newton
+  method continues next to the unit root (`sum(alpha)` close to 1),
+  where the natural parameters are singular, in the coordinates with the
+  stationary mean `lambda / (1 - sum(alpha))` in place of `lambda`; with
+  the identity and relu link the rows `X %*% beta >= 0` (all rows of the
+  covariate matrix) are constraints, and the fit is repeated from a
+  start with `sum(alpha)` close to 1 if the fit has `sum(alpha) >= 0.75`
+  (the likelihood can have a second local maximum there), keeping the
+  better result. If constraints of the admissible set are active at the
+  estimate, the standard errors are those of the model restricted to the
+  active face; coefficients fixed by the face get `NA` standard errors,
+  and a warning is issued. With covariates, `b.beta` is used only for
+  the starting values of the covariate coefficients; the coefficients
+  are not bounded. The arguments `constrained.optim`, `method_optim`,
+  `start.val.adjust`, `replace.start.val`, `iteration.start.val`,
+  `method.hessian` and `julia_installed` are ignored for orders 3 and 4,
+  and `julia = TRUE` is not yet available. The assessment functions
+  (`predict`, `cocoPit`, `cocoScore`, `cocoResid`, `cocoBoot`,
+  `cocoSoc`) work for orders 3 and 4 on the RCPP backend; `julia = TRUE`
+  is not available for them.
 
 - data:
 
-  time series data to be used in the analysis
+  time series data to be used in the analysis: a numeric vector (or
+  one-column matrix or data frame) of finite, non-negative integer
+  counts, with at least `order + 2` observations. Counts above 170 are
+  not supported. A constant series (in particular an all-zero one) is
+  rejected with an error: the likelihood of such data is largest at an
+  innovation rate of zero with the autoregressive coefficients summing
+  to one, so the model is not identified.
 
 - xreg:
 
-  optional matrix of explanatory variables (without constant term) for
-  use in a regression model
+  optional matrix (or data frame, or numeric vector for one covariate)
+  of finite explanatory variables (without constant term) for use in a
+  regression model, with one row per observation
 
 - constrained.optim:
 
-  logical indicating whether optimization should be constrained,
-  currently only available in the R version
+  logical indicating whether optimization should be constrained, used
+  only with `legacy = TRUE` (orders 1 and 2)
 
 - b.beta:
 
   numeric value indicating the lower bound for the parameters of the
-  explanatory variables for the optimization, currently only available
-  in the R version
+  explanatory variables for the optimization, used as a bound only with
+  `legacy = TRUE` (orders 1 and 2) and in the julia implementation. With
+  the generic implementation (the default, and orders 3 and 4) the
+  covariate coefficients are not bounded and `b.beta` only enters the
+  starting values
 
 - start:
 
   optional numeric vector of starting values for the optimization, in
   the order of the fitted parameters: `lambda, alpha[, eta]` (order 1),
-  `lambda, alpha1, alpha2, alpha3[, eta]` (order 2), or
-  `alpha[s][, eta], beta1, ..., betak` with covariates
+  `lambda, alpha1, alpha2, alpha3[, eta]` (order 2),
+  `lambda, alpha_1, alpha_2, alpha_3, alpha_12, ...[, eta]` (orders 3
+  and 4, natural parameters), or `alpha[s][, eta], beta1, ..., betak`
+  with covariates
 
 - start.val.adjust:
 
-  logical indicating whether starting values should be adjusted,
-  currently only available in the R version
+  logical indicating whether starting values should be adjusted, used
+  only with `legacy = TRUE`
 
 - method_optim:
 
-  character string indicating the optimization method to be used,
-  currently only available in the R version. In the julia implementation
-  this is by default the LBFGS algorithm
+  character string indicating the optimization method to be used, used
+  only with `legacy = TRUE` (the generic implementation always uses
+  L-BFGS-B followed by an active-set Newton method). In the julia
+  implementation this is by default the LBFGS algorithm
 
 - replace.start.val:
 
   numeric value indicating the value to replace any invalid starting
-  values, currently only available in the R version
+  values, used only with `legacy = TRUE`
 
 - iteration.start.val:
 
   numeric value indicating the proportion of the interval to use as the
-  new starting value, currently only available in the R version
+  new starting value, used only with `legacy = TRUE`
 
 - method.hessian:
 
@@ -112,10 +157,12 @@ cocoReg(
 
 - cores:
 
-  numeric indicating the number of threads used to evaluate the order-2
-  likelihood on the RCPP backend. Defaults to the number of physical
-  cores minus one (capped at 2 while `_R_CHECK_LIMIT_CORES_` is set,
-  e.g. during CRAN checks). Has no effect on order-1 models or the Julia
+  numeric indicating the number of threads used to evaluate the
+  likelihood of order-2, order-3 and order-4 models on the RCPP backend.
+  Defaults to the number of physical cores minus one, at most the CPUs
+  allocated to the process (`SLURM_CPUS_PER_TASK`, `NSLOTS`, affinity
+  mask on Linux) (capped at 2 while `_R_CHECK_LIMIT_CORES_` is set, e.g.
+  during CRAN checks). Has no effect on order-1 models or the Julia
   backend. Results are identical for any number of threads.
 
 - julia:
@@ -141,6 +188,24 @@ cocoReg(
   parameter \\\beta\\ to positive values by setting `b.beta` to a small
   positive value.
 
+- legacy:
+
+  logical. If FALSE (default), models of all orders are fitted by the
+  generic implementation: box-constrained L-BFGS-B with the exact
+  gradient, followed by an active-set Newton method with the exact
+  Hessian. If TRUE, models of order 1 and 2 are fitted by the dedicated
+  implementation of earlier versions (Nelder-Mead or BFGS via
+  `constrOptim`/`optim`, controlled by `method_optim`,
+  `constrained.optim`, `start.val.adjust`, `replace.start.val` and
+  `iteration.start.val`). `legacy = TRUE` is an error for orders 3 and 4
+  and is ignored if `julia = TRUE`. The fitted object stores the value
+  in `$legacy`; `cocoScore`, `cocoPit` and `predict` use the dedicated
+  density code for a legacy fit and the generic code otherwise (a fit
+  without this field is treated as a legacy fit at orders 1 and 2). The
+  simulations of `cocoBoot` and of the k-step forecasts use the generic
+  simulator for a non-legacy fit and the dedicated simulators (orders 1
+  and 2) for a legacy fit; `cocoSim` has its own argument `legacy`.
+
 ## Value
 
 an object of class coco. It contains the parameter estimates, standard
@@ -152,9 +217,25 @@ run with the julia implementation.
 
 ## Details
 
-Let a time series of counts be \\\\X_t\\\\ and be \\R(\cdot)\\ a random
-operator that differs between model specifications. For more details on
-the random operator, see Jung and Tremayne (2011) and Joe (1996). The
+Memory at orders 3 and 4: the likelihood evaluations of the fit are
+limited to 2 GB for all tables together and use fewer threads when the
+tables of several threads would exceed it; a window that needs more
+stops with an error giving the size. The assessment functions use the
+same 2 GB limit; simulation (also in
+[`cocoBoot`](https://manuhuth.github.io/coconots/reference/cocoBoot.md))
+may exceed it for one table, see
+[`cocoSim`](https://manuhuth.github.io/coconots/reference/cocoSim.md).
+
+A warning is issued if the fitted autoregressive coefficients sum to one
+(1 - sum(alpha) \<= 1e-7, the slack with which the generic fit treats a
+constraint as active): the implied stationary mean is then not finite
+and
+[`cocoSim`](https://manuhuth.github.io/coconots/reference/cocoSim.md),
+[`cocoBoot`](https://manuhuth.github.io/coconots/reference/cocoBoot.md)
+and `predict` with `k > 1` stop with an error for the fit. Let a time
+series of counts be \\\\X_t\\\\ and be \\R(\cdot)\\ a random operator
+that differs between model specifications. For more details on the
+random operator, see Jung and Tremayne (2011) and Joe (1996). The
 general first-order model is of the form \$\$X_t = R(X\_{t-1}) +
 W_t,\$\$ and the general second-order model of the form \$\$X_t =
 R(X\_{t-1}, X\_{t-2}) + W_t,\$\$ where \\W_t\\ are i.i.d Poisson (\\W_t
@@ -179,20 +260,32 @@ its inverse \\\log(1 + \exp(x))\\, ensuring \\\lambda \> 0\\ and smooth
 gradients everywhere.
 
 Standard errors are computed by the square root of the diagonal elements
-of the inverse Hessian.
+of the inverse Hessian. With the default generic implementation, the
+parameters of the order-2 model are the coefficients of the lag sets
+\\\\1\\\\, \\\\2\\\\ and \\\\1,2\\\\, in the same order and with the
+same names (`alpha1`, `alpha2`, `alpha3`) as before, and the admissible
+region is the same (\\\alpha_i \ge 0\\, \\\alpha_1 + \alpha_2 + \alpha_3
+\le 1\\, \\2\alpha_1 + \alpha_3 \le 1\\). Estimates for orders 1 and 2
+can differ from those of earlier versions (or of `legacy = TRUE`) by
+about 1e-7, and by more where the Nelder-Mead fit had not converged. If
+the estimate lies on the boundary of the admissible region, the standard
+errors are those of the model restricted to the active face, `NA` for
+the coefficients fixed by the face, and a warning is issued.
 
 This function is implemented in two versions. The default runs on RCPP.
 An alternative version uses a julia implementation which can be chosen
 by setting the argument julia to TRUE. In order to use this feature, a
 running julia installation is required on the system. The RCPP
-implementation uses the derivative-free Nelder-Mead optimizer to obtain
-parameter estimates. The julia implementation makes use of julia's
-automatic differentiation in order to obtain gradients such that it can
-use the LBFGS algorithm for optimization. This enhances the numeric
-stability of the optimization and yields an internal validation if both
-methods yield qualitatively same parameter estimates. Furthermore, the
-julia implementation can increase the computational speed significantly,
-especially for large models.
+implementation uses by default box-constrained L-BFGS-B followed by an
+active-set Newton method (exact derivatives); with `legacy = TRUE`
+(orders 1 and 2) it uses the derivative-free Nelder-Mead optimizer to
+obtain parameter estimates. The julia implementation makes use of
+julia's automatic differentiation in order to obtain gradients such that
+it can use the LBFGS algorithm for optimization. This enhances the
+numeric stability of the optimization and yields an internal validation
+if both methods yield qualitatively same parameter estimates.
+Furthermore, the julia implementation can increase the computational
+speed significantly, especially for large models.
 
 The model assessment tools
 [`cocoBoot`](https://manuhuth.github.io/coconots/reference/cocoBoot.md),
@@ -227,7 +320,6 @@ length <- 1000
 par <- c(0.5,0.2,0.05,0.3,0.3)
 data <- cocoSim(order = 2, type = "GP", par = par, length = length)
 fit <- cocoReg(order = 2, type = "GP", data = data)
-#> Warning: The initial value of alpha2 is not in the feasible region and was set to 1e-05 
 
 ##Poisson1 model with covariates
 length <- 1000

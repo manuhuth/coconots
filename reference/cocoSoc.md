@@ -12,6 +12,8 @@ cocoSoc(
   print.progress = TRUE,
   max_x_score = 50,
   julia = FALSE,
+  order = 1:2,
+  legacy = FALSE,
   ...
 )
 ```
@@ -40,6 +42,17 @@ cocoSoc(
 - julia:
 
   if TRUE, `cocoSoc` is run with julia (default: FALSE)
+
+- order:
+
+  The model orders to fit, a subset of 1 to 4 (default: `1:2`). Orders 3
+  and 4 are available on the RCPP backend only.
+
+- legacy:
+
+  logical, passed to `cocoReg`: if TRUE, the orders 1 and 2 are fitted
+  by the dedicated implementation (default: FALSE; not available for
+  orders 3 and 4).
 
 - ...:
 
