@@ -450,8 +450,8 @@ BEGIN_RCPP
 END_RCPP
 }
 // simHOmulti
-IntegerMatrix simHOmulti(int p, bool gp, double lambda, NumericVector alpha, double eta, int T, int N, IntegerMatrix data, NumericMatrix uniform, IntegerMatrix innovations);
-RcppExport SEXP _coconots_simHOmulti(SEXP pSEXP, SEXP gpSEXP, SEXP lambdaSEXP, SEXP alphaSEXP, SEXP etaSEXP, SEXP TSEXP, SEXP NSEXP, SEXP dataSEXP, SEXP uniformSEXP, SEXP innovationsSEXP) {
+IntegerMatrix simHOmulti(int p, bool gp, double lambda, NumericVector alpha, double eta, int T, int N, IntegerMatrix data, NumericMatrix uniform, IntegerMatrix innovations, int cores);
+RcppExport SEXP _coconots_simHOmulti(SEXP pSEXP, SEXP gpSEXP, SEXP lambdaSEXP, SEXP alphaSEXP, SEXP etaSEXP, SEXP TSEXP, SEXP NSEXP, SEXP dataSEXP, SEXP uniformSEXP, SEXP innovationsSEXP, SEXP coresSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
@@ -465,7 +465,8 @@ BEGIN_RCPP
     Rcpp::traits::input_parameter< IntegerMatrix >::type data(dataSEXP);
     Rcpp::traits::input_parameter< NumericMatrix >::type uniform(uniformSEXP);
     Rcpp::traits::input_parameter< IntegerMatrix >::type innovations(innovationsSEXP);
-    rcpp_result_gen = Rcpp::wrap(simHOmulti(p, gp, lambda, alpha, eta, T, N, data, uniform, innovations));
+    Rcpp::traits::input_parameter< int >::type cores(coresSEXP);
+    rcpp_result_gen = Rcpp::wrap(simHOmulti(p, gp, lambda, alpha, eta, T, N, data, uniform, innovations, cores));
     return rcpp_result_gen;
 END_RCPP
 }
@@ -490,8 +491,8 @@ BEGIN_RCPP
 END_RCPP
 }
 // simHOcovmulti
-IntegerMatrix simHOcovmulti(int p, bool gp, NumericVector alpha, double eta, NumericVector beta, int T, int N, IntegerMatrix data, NumericMatrix xreg, NumericMatrix uniform, IntegerMatrix innovations, std::string link_function);
-RcppExport SEXP _coconots_simHOcovmulti(SEXP pSEXP, SEXP gpSEXP, SEXP alphaSEXP, SEXP etaSEXP, SEXP betaSEXP, SEXP TSEXP, SEXP NSEXP, SEXP dataSEXP, SEXP xregSEXP, SEXP uniformSEXP, SEXP innovationsSEXP, SEXP link_functionSEXP) {
+IntegerMatrix simHOcovmulti(int p, bool gp, NumericVector alpha, double eta, NumericVector beta, int T, int N, IntegerMatrix data, NumericMatrix xreg, NumericMatrix uniform, IntegerMatrix innovations, std::string link_function, int cores);
+RcppExport SEXP _coconots_simHOcovmulti(SEXP pSEXP, SEXP gpSEXP, SEXP alphaSEXP, SEXP etaSEXP, SEXP betaSEXP, SEXP TSEXP, SEXP NSEXP, SEXP dataSEXP, SEXP xregSEXP, SEXP uniformSEXP, SEXP innovationsSEXP, SEXP link_functionSEXP, SEXP coresSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
@@ -507,7 +508,8 @@ BEGIN_RCPP
     Rcpp::traits::input_parameter< NumericMatrix >::type uniform(uniformSEXP);
     Rcpp::traits::input_parameter< IntegerMatrix >::type innovations(innovationsSEXP);
     Rcpp::traits::input_parameter< std::string >::type link_function(link_functionSEXP);
-    rcpp_result_gen = Rcpp::wrap(simHOcovmulti(p, gp, alpha, eta, beta, T, N, data, xreg, uniform, innovations, link_function));
+    Rcpp::traits::input_parameter< int >::type cores(coresSEXP);
+    rcpp_result_gen = Rcpp::wrap(simHOcovmulti(p, gp, alpha, eta, beta, T, N, data, xreg, uniform, innovations, link_function, cores));
     return rcpp_result_gen;
 END_RCPP
 }
@@ -739,9 +741,9 @@ static const R_CallMethodDef CallEntries[] = {
     {"_coconots_likelihoodGP2cov", (DL_FUNC) &_coconots_likelihoodGP2cov, 12},
     {"_coconots_likelihoodGP1cov", (DL_FUNC) &_coconots_likelihoodGP1cov, 8},
     {"_coconots_likelihoodAD", (DL_FUNC) &_coconots_likelihoodAD, 9},
-    {"_coconots_simHOmulti", (DL_FUNC) &_coconots_simHOmulti, 10},
+    {"_coconots_simHOmulti", (DL_FUNC) &_coconots_simHOmulti, 11},
     {"_coconots_simHO", (DL_FUNC) &_coconots_simHO, 10},
-    {"_coconots_simHOcovmulti", (DL_FUNC) &_coconots_simHOcovmulti, 12},
+    {"_coconots_simHOcovmulti", (DL_FUNC) &_coconots_simHOcovmulti, 13},
     {"_coconots_simHOcov", (DL_FUNC) &_coconots_simHOcov, 12},
     {"_coconots_ho_set_direct_mode", (DL_FUNC) &_coconots_ho_set_direct_mode, 1},
     {"_coconots_ho_g2", (DL_FUNC) &_coconots_ho_g2, 5},
