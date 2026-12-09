@@ -104,9 +104,9 @@ inline void ho_cpu_relax() {   // spin-wait hint (lets an SMT sibling run)
 
 double HO_MEM_LIMIT = HO_MEM_CAP;   // the limit ho_check_mem applies (raised by the simulators, see ho_mem_limit)
 
-inline void ho_check_mem(double bytes, int p) {
+inline void ho_check_mem(double bytes, int p, bool atleast = false) {
   if (bytes > HO_MEM_LIMIT)
-    ho_error("the order-" + std::to_string(p) + " recursion needs about " +
+    ho_error("the order-" + std::to_string(p) + " recursion needs " + (atleast ? "at least " : "about ") +
              std::to_string(bytes / 1e9) + " GB for one evaluation, above the cap of " +
              std::to_string(HO_MEM_LIMIT / 1e9) + " GB (the counts are too large for this order)");
 }
@@ -198,9 +198,15 @@ struct HoDenseLen {
 // for absent prefixes on entry; HoDenseLen or HoIndex) gets the run lengths,
 // lv[l] the needed prefixes with coordinate sum l (ascending offsets). K:
 // largest weight index used (1 for Poisson).
+// Only the steps k = 1 are taken: for the rules 0 and 2 the leader j(y) of y - 1_S' is that of y whenever
+// y_j >= 2 (the coordinates in S' lose 1 each, those before j are zero, those outside S' are not smaller than
+// y_j), so the step k is the step k = 1 repeated k times (the run lengths are passed on along the chain);
+// rule 1 has K = 1. The set and the run lengths are those of all steps k = 1..min(mn, K).
+// base >= 0: stop with the memory error as soon as base plus the prefixes and cells finished so far (12 and 8
+// bytes each) exceed the limit; the run length of a prefix is final when its level is reached.
 template <class M>
 void ho_close(int pd, const int* ext, const int* pstr, int K, int rule, const int32_t* opo, const int* olen,
-              std::size_t n, M& plen, std::vector<std::vector<int32_t> >& lv) {
+              std::size_t n, M& plen, std::vector<std::vector<int32_t> >& lv, double base = -1.0, int ord = 0) {
   int maxlev = 0;
   for (int j = 0; j < pd; ++j) maxlev += ext[j] - 1;
   lv.resize(maxlev + 1);   // (capacity of the inner vectors is kept for the reuse of a layout)
@@ -216,11 +222,14 @@ void ho_close(int pd, const int* ext, const int* pstr, int K, int rule, const in
     }
     lp = static_cast<uint8_t>(std::max<int>(lp, olen[i]));
   }
+  double bytes = 0.0;
   for (int l = maxlev; l >= 1; --l) {
     const std::vector<int32_t>& cur = lv[l];
     for (std::size_t q = 0; q < cur.size(); ++q) {
       const int po = cur[q];
       const uint8_t len = plen.at(po);
+      bytes += 12.0 + 8.0 * len;
+      if (base >= 0.0 && base + bytes > HO_MEM_LIMIT) ho_check_mem(base + bytes, ord);
       int r = po;
       for (int i = 0; i < pd; ++i) { c[i] = r / pstr[i]; r %= pstr[i]; }
       const int j = ho_rule(c, pd, rule);
@@ -230,17 +239,31 @@ void ho_close(int pd, const int* ext, const int* pstr, int K, int rule, const in
         int mn = c[j], ss = pstr[j], cnt = 1;
         for (int b = 0; b < pd - 1; ++b)
           if ((sub >> b) & 1) { mn = std::min(mn, c[oth[b]]); ss += pstr[oth[b]]; ++cnt; }
-        const int m = std::min(mn, K);
-        for (int k = 1; k <= m; ++k) {
-          const int par = po - k * ss;
-          uint8_t& lq = plen.at(par);
-          if (!lq) lv[l - k * cnt].push_back(par);
-          if (lq < len) lq = len;
-        }
+        if (std::min(mn, K) < 1) continue;
+        const int par = po - ss;
+        uint8_t& lq = plen.at(par);
+        if (!lq) lv[l - cnt].push_back(par);
+        if (lq < len) lq = len;
       }
     }
   }
   for (int l = 0; l <= maxlev; ++l) std::sort(lv[l].begin(), lv[l].end());
+}
+
+// Lower bound of the number of prefixes of the closure of the window prefix c (rules 0 and 2, K >= 1): the
+// states reached while the leader j = ho_rule(c) is reduced by 1 in r steps (r = 0..c_j), each step taking along any
+// of the other coordinates (they stay >= 0 and the leader stays the leader, see ho_close): the coordinate i
+// ends at c_i - t_i with 0 <= t_i <= min(r, c_i), all these states are different.
+inline double ho_prefix_lower(const int* c, int pd, int rule) {
+  const int j = ho_rule(c, pd, rule);
+  if (j == pd) return 1.0;
+  double n = 0.0;
+  for (int r = 0; r <= c[j]; ++r) {
+    double t = 1.0;
+    for (int i = 0; i < pd; ++i) if (i != j) t *= std::min(r, c[i]) + 1.0;
+    n += t;
+  }
+  return n;
 }
 
 struct Layout {
@@ -250,6 +273,8 @@ struct Layout {
   int rule = 0;                       // rule of ho_rule
   int ext[HO_MAX_D] = {0}, pstr[HO_MAX_D] = {0};
   int32_t ncells = 0;
+  bool stats = false;                 // tests: also compute the lower bound of the size check (chk_lower)
+  double chk = 0, chk_lower = 0;      // bytes of the size check of build, and the lower bound that refuses early
   double work = 0;                    // terms of one pass (ho_run_work; general layouts)
   std::vector<int32_t> pstart, pref;  // general: run start per prefix offset; needed prefixes by level
   std::vector<uint8_t> plen;          // general: run length (0 = prefix not needed)
@@ -375,16 +400,34 @@ struct Layout {
       key[i] = po;
       olen[i] = win[i * d + pd] + 1;
     }
+    // Refuse at once what the check below would refuse after the closure: the bytes of the closure of the
+    // largest window prefix reached by the leader steps alone (ho_prefix_lower) are a lower bound of what that
+    // check counts (all runs of the closure have at least the length of the window).
+    const double fixed = extra + (hashed ? 0.0 : 5.0 * npref) + 8.0 * nw;
+    chk_lower = 0.0;
+    if (rule != 1 && pd > 0 && (stats || fixed + 8.0 * npref * rl > HO_MEM_LIMIT)) {
+      double lp = 0.0, lc = 0.0;
+      int c[HO_MAX_D];
+      for (std::size_t i = 0; i < nw; ++i) {
+        int r = key[i];
+        for (int j = 0; j < pd; ++j) { c[j] = r / pstr[j]; r %= pstr[j]; }
+        const double n = ho_prefix_lower(c, pd, rule);
+        lp = std::max(lp, n);
+        lc = std::max(lc, n * olen[i]);
+      }
+      chk_lower = fixed + 12.0 * lp + 8.0 * lc;
+      if (!stats) ho_check_mem(chk_lower, ord, true);
+    }
     std::vector<std::vector<int32_t> >& lv = lvs;
     if (hashed) {
       plen.clear(); pstart.clear();
       hx.reset(10);
-      ho_close(pd, ext, pstr, K, rule, key.data(), olen.data(), nw, hx, lv);
+      ho_close(pd, ext, pstr, K, rule, key.data(), olen.data(), nw, hx, lv, stats ? -1.0 : fixed, ord);
     } else {
       hx = HoIndex();
       plen.assign(npref, 0);
       HoDenseLen m{plen};
-      ho_close(pd, ext, pstr, K, rule, key.data(), olen.data(), nw, m, lv);
+      ho_close(pd, ext, pstr, K, rule, key.data(), olen.data(), nw, m, lv, stats ? -1.0 : fixed, ord);
     }
     pref.clear();
     double cells = 0;
@@ -397,7 +440,8 @@ struct Layout {
         maxlen = std::max(maxlen, len);
       }
     // everything this layout and one table of doubles on it need, before allocating them
-    ho_check_mem(extra + bytes() + 4.0 * (hashed ? 0.0 : npref) + 8.0 * (cells + nw) + 8.0 * pref.size(), ord);
+    chk = extra + bytes() + 4.0 * (hashed ? 0.0 : npref) + 8.0 * (cells + nw) + 8.0 * pref.size();
+    if (!stats) ho_check_mem(chk, ord);
     ncells = static_cast<int32_t>(cells);
     int32_t at = 0;
     if (hashed) {
@@ -1755,6 +1799,7 @@ IntegerMatrix simHOmulti(int p, bool gp, double lambda, NumericVector alpha, dou
     }
     const double u = uniform(b, t - 1);
     int r = -1;
+    int rhint = 0;   // extent suggested by the last failed table of this history (see below; outside the box only)
     for (;;) {
       const int rm = std::min(er - 1, hsum);
       int got = rm;
@@ -1771,10 +1816,11 @@ IntegerMatrix simHOmulti(int p, bool gp, double lambda, NumericVector alpha, dou
       } else {
         std::unordered_map<uint32_t, Cond>::iterator it = cache.find(key);
         const Cond* e = &tmp;
+        const int rmo = std::max(rm, std::min(rhint, hsum));
         if (it != cache.end() && static_cast<int>(it->second.run.size()) > rm) e = &it->second;
         else {
           if (it != cache.end()) { cache_bytes -= 8.0 * it->second.run.size() + 64.0; cache.erase(it); }
-          tmp.den = ho_cond(p, th.data(), w.data(), Ke, h.data(), rm, tmp.run, filled ? &B : 0, 0, &ws);
+          tmp.den = ho_cond(p, th.data(), w.data(), Ke, h.data(), rmo, tmp.run, filled ? &B : 0, 0, &ws);
           if (cache_bytes < ho_sim_cache_cap()) {
             cache_bytes += 8.0 * tmp.run.size() + 64.0;
             e = &(cache[key] = tmp);
@@ -1782,6 +1828,17 @@ IntegerMatrix simHOmulti(int p, bool gp, double lambda, NumericVector alpha, dou
         }
         got = static_cast<int>(e->run.size()) - 1;
         r = ho_draw_r(e->run.data(), e->den, got, u);
+        if (r < 0 && got < hsum) {
+          // The draw lies beyond this table. Rebuilding with the extent grown by half (er below) would fail again and
+          // again for a history far above the mean, each time on a larger table; the mass still missing and the
+          // last value of the pmf tell about where the draw is: if the pmf stayed at that value the sum would need
+          // (u - cumulative) / pmf more columns. Take 1.5 times that, at least the growth by half, at most three times
+          // the extent. Only the size of the next table depends on it, not the values.
+          double nain = 0.0;
+          for (int i = 0; i <= got; ++i) nain += e->run[i] / e->den;
+          const double ge = e->run[got] / e->den, need = ge > 0.0 ? std::ceil(1.5 * (u - nain) / ge) + 2.0 : 1e9;
+          rhint = got + static_cast<int>(std::max(got / 2.0 + 1.0, std::min(need, 2.0 * got + 3.0)));
+        }
       }
       if (r >= 0) break;
       if (got >= hsum) { r = hsum; break; }
@@ -2081,6 +2138,23 @@ std::vector<double> ho_g2(std::vector<double> theta, double eta, bool gp, std::v
 // alpha coefficients: by size, then lexicographic.
 // [[Rcpp::export]]
 std::vector<int> ho_lagsets(int p) { return ho_lagsets_vec(p); }
+
+// Size of the layout of the windows (rows of win, d columns) for the tests: c(prefix offset space, prefixes of the
+// closure, cells, bytes the size check of Layout::build counts, lower bound of them that refuses early (0 if
+// none, rule 1)). K = 1: Poisson; single: the rule of the simulators. The limit is not applied.
+// [[Rcpp::export]]
+NumericVector ho_layout_stats(int d, IntegerMatrix win, int K, int ord, bool single)
+{
+  const int nw = win.nrow();
+  std::vector<int> w(static_cast<std::size_t>(nw) * d);
+  for (int i = 0; i < nw; ++i) for (int j = 0; j < d; ++j) w[static_cast<std::size_t>(i) * d + j] = win(i, j);
+  Layout L;
+  L.stats = true;
+  L.build(d, w.data(), nw, K, ord, single);
+  NumericVector out(5);
+  out[0] = L.npref; out[1] = static_cast<double>(L.pref.size()); out[2] = L.ncells; out[3] = L.chk; out[4] = L.chk_lower;
+  return out;
+}
 
 // Memory limit of one evaluation of the table recursion (bytes), returns the previous value. The default is
 // HO_MEM_CAP; the simulators raise it (cocoSim_ho) because a rare history of large counts needs the table of

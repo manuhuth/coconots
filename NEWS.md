@@ -2,6 +2,8 @@
 
 ## Bug fixes
 
+* Orders 3 and 4: a window table that exceeds the memory limit is refused before its closure is built when a lower bound of its size (the states reached by the leader steps alone, exact for equal counts) already exceeds the limit (error "needs at least ...", after minutes before: four counts of 100 took about 80 s), and while the closure is built as soon as the prefixes and cells counted so far exceed it. The closure takes only the steps of size 1 (the larger steps are repeated ones), which gives the same sets and run lengths and builds them 2 to 8 times faster. A simulation step whose table does not contain the draw extends the next table by the probability mass still missing instead of by half, so that a history far above the mean needs fewer, not ever larger, tables (#24). Draws, densities, likelihoods and assessment columns are unchanged.
+
 * Dedicated (legacy) order-1/2 fits: a numerically singular Hessian at the estimate (unit root) gives `NA` standard errors and a warning instead of an error from `solve()`.
 * Orders 3 and 4: the simulators (`cocoSim`, `cocoBoot`, k-step forecasts) keep tables, cache and box within one budget of 2 GB, release them before and after a window table that exceeds it, hand the freed memory back to the system, warn with the size and the history of such a table, and name the history, path and time in the error of a table above the limit (#24). Draws are unchanged. The memory behaviour is documented in `cocoReg`, `cocoSim` and `cocoBoot`.
 

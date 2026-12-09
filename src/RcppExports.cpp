@@ -569,6 +569,21 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// ho_layout_stats
+NumericVector ho_layout_stats(int d, IntegerMatrix win, int K, int ord, bool single);
+RcppExport SEXP _coconots_ho_layout_stats(SEXP dSEXP, SEXP winSEXP, SEXP KSEXP, SEXP ordSEXP, SEXP singleSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< int >::type d(dSEXP);
+    Rcpp::traits::input_parameter< IntegerMatrix >::type win(winSEXP);
+    Rcpp::traits::input_parameter< int >::type K(KSEXP);
+    Rcpp::traits::input_parameter< int >::type ord(ordSEXP);
+    Rcpp::traits::input_parameter< bool >::type single(singleSEXP);
+    rcpp_result_gen = Rcpp::wrap(ho_layout_stats(d, win, K, ord, single));
+    return rcpp_result_gen;
+END_RCPP
+}
 // ho_mem_limit
 double ho_mem_limit(double bytes);
 RcppExport SEXP _coconots_ho_mem_limit(SEXP bytesSEXP) {
@@ -731,6 +746,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_coconots_ho_set_direct_mode", (DL_FUNC) &_coconots_ho_set_direct_mode, 1},
     {"_coconots_ho_g2", (DL_FUNC) &_coconots_ho_g2, 5},
     {"_coconots_ho_lagsets", (DL_FUNC) &_coconots_ho_lagsets, 1},
+    {"_coconots_ho_layout_stats", (DL_FUNC) &_coconots_ho_layout_stats, 5},
     {"_coconots_ho_mem_limit", (DL_FUNC) &_coconots_ho_mem_limit, 1},
     {"_coconots_ho_sim_budget", (DL_FUNC) &_coconots_ho_sim_budget, 1},
     {"_coconots_ho_sim_notice", (DL_FUNC) &_coconots_ho_sim_notice, 0},
