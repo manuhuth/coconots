@@ -535,3 +535,18 @@ test_that("pmf is nonnegative when rounding makes component rates slightly negat
   expect_true(all(d >= 0))
   expect_equal(sum(d), 1, tolerance = 1e-3)
 })
+
+test_that("order-1 assessment with covariates: threads agree and match the pmf", {
+  set.seed(11)
+  n <- 40
+  lam <- 1 + 0.5 * sin(2 * pi * (1:n) / 20)
+  x <- as.integer(rpois(n, 2))
+  alpha <- 0.4
+  base <- ho_assess(1L, FALSE, lam[-1], alpha, 0, x, 0L, 1e-12, TRUE, 1L)
+  for (cores in c(2L, 7L)) {
+    expect_identical(ho_assess(1L, FALSE, lam[-1], alpha, 0, x, 0L, 1e-12, TRUE, cores), base)
+  }
+  rates <- ho_rates(alpha, 1L, TRUE)
+  d <- ho_density(1L, lam[3] * rates, 0, FALSE, x[2], 170L)
+  expect_equal(base[2, 1], d[x[3] + 1], tolerance = 1e-10)
+})

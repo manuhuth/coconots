@@ -1377,8 +1377,18 @@ struct MemGate {
 
 // Freed blocks of some allocators stay resident (macOS keeps differently sized large blocks, seen as
 // several times the live bytes in the peak resident size); the gate counts live bytes, so give them back.
+// Not under AddressSanitizer: the allocator is then not the one of the C library, whose malloc_trim must not run
+// on arenas that were never initialised (several workers calling it first at the same time fault in it).
+#if defined(__SANITIZE_ADDRESS__)
+# define HO_NO_TRIM 1
+#elif defined(__has_feature)
+# if __has_feature(address_sanitizer)
+#  define HO_NO_TRIM 1
+# endif
+#endif
 inline void ho_return_memory() {
-#if defined(__APPLE__)
+#if defined(HO_NO_TRIM)
+#elif defined(__APPLE__)
   malloc_zone_pressure_relief(NULL, 0);
 #elif defined(__GLIBC__)
   malloc_trim(0);
