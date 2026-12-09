@@ -16,23 +16,23 @@ cocoSoc(
 )
 }
 \arguments{
-\item{data}{A numeric vector containing the data to be used for modeling}
+\item{data}{A numeric vector containing the data to be used for modeling, with at least \code{max(order) + 2} observations.}
 
-\item{models}{A character string specifying which models to use. Default is \code{"all"}, which uses both Poisson and GP models.}
+\item{models}{A character string specifying which innovation distributions to use: \code{"all"} (default; Poisson and GP models), \code{"Poisson"} or \code{"GP"}.}
 
 \item{print.progress}{A logical value indicating whether to print progress messages (Default: \code{TRUE}).}
 
 \item{max_x_score}{An integer which is used as the maximum count for the computation
-of the score (defaul: \code{50})}
+of the score (default: \code{50})}
 
-\item{julia}{if TRUE, \code{cocoSoc} is run with \proglang{julia} (default: FALSE)}
+\item{julia}{if TRUE, \code{cocoSoc} is run with \proglang{julia} (default: FALSE); not available for orders 3 and 4.}
 
 \item{order}{The model orders to fit, a subset of 1 to 4 (default: \code{1:2}). Orders 3 and 4 are
 available on the RCPP backend only.}
 
 \item{legacy}{logical, passed to \code{cocoReg}: if TRUE, the orders 1 and 2 are fitted by the dedicated implementation (default: FALSE; not available for orders 3 and 4).}
 
-\item{...}{Additional arguments to be passed to the \code{cocoReg} function.}
+\item{...}{Additional arguments to be passed to the \code{cocoReg} function (for example \code{xreg}, \code{link_function}, \code{cores}).}
 }
 \value{
 A list of class \code{"cocoSoc"} containing:
@@ -43,11 +43,11 @@ A list of class \code{"cocoSoc"} containing:
 }
 }
 \description{
-This function computes log, quadrtic and ranked probability scores for Poisson and Generalized Poisson models.
+This function computes log, quadratic and ranked probability scores for Poisson and Generalized Poisson models.
 }
 \details{
 Supports model selection by computing score over a range of models while maintaining a common sample and
-a common specification.
+a common specification. The Poisson model of order \code{o} is named \verb{PAR<o>} and the Generalized Poisson model \verb{GP<o>} (for example \code{PAR1}, \code{GP2}). The model of order \code{o} is fitted to \code{data[(max(order) + 1 - o):n]}, so that all models are scored on the same observations, namely those after the first \code{max(order)}.
 }
 \author{
 Manuel Huth

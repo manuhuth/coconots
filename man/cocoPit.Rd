@@ -13,7 +13,7 @@ cocoPit(coco, J = 10, conf.alpha = 0.05, julia = FALSE)
 
 \item{conf.alpha}{Significance level for the confidence intervals (default: 0.05)}
 
-\item{julia}{if TRUE, the PIT is computed with \proglang{julia} (default: FALSE)}
+\item{julia}{if TRUE, the PIT is computed with \proglang{julia} (default: FALSE). Not available for orders 3 and 4 (error). It takes effect only if the fit contains the \proglang{julia} handle (fitted with \code{julia = TRUE} or \code{julia_installed = TRUE}); otherwise the \proglang{R}/C++ code is used.}
 }
 \value{
 an object of class cocoPit. It contains the probability integral

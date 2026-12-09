@@ -33,13 +33,13 @@
 
 \item{epsilon}{If max is NULL, epsilon determines the range of the support that is used by subsequent automatic plotting using R's plot() function.}
 
-\item{xcast}{An optional matrix of covariate values for the forecasting (one row per step; a vector is read as one covariate over the steps, or as the covariates of one step if the model has several). If \code{NULL}, the function assumes no covariates.}
+\item{xcast}{An optional matrix of covariate values for the forecasting, with one column per column of the \code{xreg} of the fit (no constant term is added; one row per step; a vector is read as one covariate over the steps, or as the covariates of one step if the model has several). If \code{NULL}, the function assumes no covariates.}
 
 \item{decimals}{Number of decimal places for the forecast probabilities}
 
-\item{julia}{if TRUE, the estimate is predicted with \proglang{julia} (Default: FALSE).}
+\item{julia}{if TRUE, the estimate is predicted with \proglang{julia} (Default: FALSE). Not available for orders 3 and 4 (error). For \code{k = 1} with \code{simulate_one_step_ahead = FALSE}, \proglang{julia} is used only if the fit contains the \proglang{julia} handle (fitted with \code{julia = TRUE} or \code{julia_installed = TRUE}), otherwise the \proglang{R}/C++ code is used. Whenever the k-step bootstrap is run (\code{k > 1} or \code{simulate_one_step_ahead = TRUE}), \code{julia = TRUE} calls \proglang{julia} on the handle of the fit without a check; for a fit without the handle this results in an error from \proglang{julia}.}
 
-\item{...}{Optional arguments.}
+\item{...}{Not used.}
 }
 \value{
 A \code{cocoForecastCollection} object (list of \code{cocoForecast} objects, one per step ahead). Use \code{summary()} to obtain a data frame of point forecasts (mean, median, mode) and prediction intervals. Individual steps are accessible via \code{forecast[[i]]}.
@@ -54,12 +54,10 @@ distribution for the fitted model. The exact predictive distributions for
 one-step ahead predictions for
 the models included here are provided in Jung and Tremayne (2011), maximum
 likelihood estimates replace the true model parameters.
-For k>1 forecast distributions are estimated using a parametric bootstrap. See Jung and Tremanye (2006).
+For k>1 forecast distributions are estimated using a parametric bootstrap. See Jung and Tremayne (2006).
 Out-of-sample values
 for covariates can be provided, if necessary. The paths of the bootstrap are simulated by the generic simulator for a fit with \code{legacy = FALSE} and by the dedicated simulators for a fit with \code{legacy = TRUE} (orders 1 and 2). Models of order 3 and 4 are forecast with the RCPP
 backend only (\code{julia = TRUE} is not available for them).
-
-for k > 1
 }
 \examples{
 length <- 500
