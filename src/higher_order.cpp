@@ -53,6 +53,7 @@ const double HO_MEM_CAP = 2e9;     // bytes allowed for everything one evaluatio
 const int HO_MAX_D = 5;            // window length p + 1 <= 5
 const double HO_CHUNK_WORK = 2e4;  // inner-loop terms per work item of a wavefront level (see ho_run_work)
 const double HO_LEVEL_CHUNKS = 128; // chunks per level at most (about)
+const double HO_COV_THREAD_CELLS = 1e4;  // covariate path: cells of the windows per thread at least (about 0.3 ms of work)
 const double HO_THREAD_WORK = 2e6; // terms of a pass per thread at least (smaller passes use fewer threads)
 // Simulators (simHOmulti, simHOcovmulti): the box, the per-history cache and the workspace of the tables
 // together stay within HO_SIM_BUDGET (default HO_MEM_CAP, settable for tests with ho_sim_budget). One window
@@ -552,13 +553,14 @@ struct WinSet {
   std::vector<uint8_t> len;
   std::vector<std::size_t> off;
   int maxcells = 0, maxnpref = 0;
+  double totcells = 0.0;                 // cells of all windows together
   double bytes() const { return 5.0 * po.size() + 8.0 * off.size(); }
 
   void build(int d, const int* win, int nw, int K) {
     const int pd = d - 1;
     po.clear(); len.clear();
     off.assign(1, 0);
-    maxcells = 0; maxnpref = 0;
+    maxcells = 0; maxnpref = 0; totcells = 0.0;
     for (int i = 0; i < nw; ++i) {
       double np = 1.0;
       for (int j = 0; j < pd; ++j) np *= win[i * d + j] + 1.0;
@@ -586,6 +588,7 @@ struct WinSet {
         }
       if (cells * 8.0 > HO_MEM_LIMIT) ho_error("the table of one window exceeds the memory cap");
       maxcells = std::max(maxcells, static_cast<int>(cells));
+      totcells += cells;
       if (static_cast<double>(po.size()) * 5.0 > HO_MEM_LIMIT) ho_error("the index structure of the windows exceeds the memory cap");
       off.push_back(po.size());
     }
@@ -1366,7 +1369,10 @@ S ho_negloglik(HOProblem& pr, const HOSpec& sp, const std::vector<S>& q, std::ve
     const double fixed = sz * static_cast<double>(nterms) * (nth + 6) + pr.W1.bytes() + pr.W0.bytes() + 1e6,
       per_thread = sz * (pr.W1.maxcells + pr.W0.maxcells + 4.0 * (Ke + 1) * nth) +
                    5.0 * (pr.W1.maxnpref + pr.W0.maxnpref);
-    const int nthreads = std::max(1, std::min(resolve_threads(nterms, sp.cores),
+    // threads: one per HO_COV_THREAD_CELLS cells of the windows at least (about 30 ns per cell, a thread start about 25 us)
+    const double wcells = one ? static_cast<double>(nterms) * (Ke + 1) : pr.W1.totcells + pr.W0.totcells;
+    const int nwork = static_cast<int>(std::min<double>(nterms, std::max(1.0, wcells / HO_COV_THREAD_CELLS)));
+    const int nthreads = std::max(1, std::min(resolve_threads(nwork, sp.cores),
                                               static_cast<int>((HO_MEM_LIMIT - fixed) / per_thread)));
     ho_check_mem(fixed + nthreads * per_thread, p);
     if (sp.check_only) return S(0.0);

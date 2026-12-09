@@ -138,6 +138,10 @@
 * Order 3 and 4 fits are projected onto the face of the active constraints, so that all component
   rates of the estimate are nonnegative (within 1e-12, as required by `cocoSim()`).
 
+## Performance
+
+* Fits with covariates (all orders, generic path) start threads only for problems large enough to pay for them: one thread per 10000 table cells of the windows at least, instead of one per core whenever the series has enough observations. Small fits (order 1 and 2, series up to some hundred observations, low counts) were slower on 13 cores than on one; they now run on one thread (order 1 grid of 24 fits: 0.24 s before, 0.13 s now). Results are bit-identical for any number of threads, so nothing else changes.
+
 # coconots 2.0.5
 
 ## Bug fixes
