@@ -63,10 +63,12 @@ test_that("identity link: the estimate has lambda_t > 0 at every t and passes th
   warned <- cert_warned(gen <- cocoReg("Poisson", 2, y, xreg = X, link_function = "identity"))
   expect_false(warned)
   expect_true(all(drop(X %*% gen$par[4:5]) > 0))
-  # the dedicated fit of this series has lambda_t < 0 at some t (its likelihood is not that of a model)
+  # the dedicated fit (issue 23: a point with lambda_t <= 0 is penalised, not evaluated as a probability)
+  # stays in the admissible region, has a log-likelihood below 0 and is not better than the generic fit
   leg <- suppressWarnings(cocoReg("Poisson", 2, y, xreg = X, link_function = "identity", legacy = TRUE))
-  expect_true(any(drop(X %*% leg$par[4:5]) <= 0))
-  expect_gt(gen$likelihood, -30.2669)
+  expect_true(all(drop(X %*% leg$par[4:5]) > 0))
+  expect_lt(leg$likelihood, 0)
+  expect_gte(gen$likelihood, leg$likelihood - 1e-6 * abs(leg$likelihood))
 })
 
 test_that("coco_ho_newton leaves a saddle along the direction of negative curvature", {
