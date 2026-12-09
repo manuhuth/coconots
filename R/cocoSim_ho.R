@@ -1,5 +1,5 @@
-# Simulation of the general order-3 and order-4 models (src/higher_order.cpp; internally
-# also at orders 1 and 2):
+# Simulation of the general order-1 to order-4 models (src/higher_order.cpp); the default
+# simulator of cocoSim() (legacy = TRUE uses cocoSim_base / cocoSim_cov at orders 1 and 2):
 # inverse transform of the carried-over part R given the last `order` values,
 # plus a (Generalized) Poisson innovation; same conventions (init, random
 # number order) as cocoSim_base / cocoSim_cov. Without covariates and init the

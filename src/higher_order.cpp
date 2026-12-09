@@ -2952,10 +2952,10 @@ List ho_eval(SEXP prob, NumericVector q, bool nat, bool gp, SEXP xreg = R_NilVal
   if (grad == "adjoint")
     return List::create(_["value"] = val, _["gradient"] = NumericVector(g.begin(), g.end()));
   if (grad != "hessian") stop("grad must be \"adjoint\", \"hessian\" or \"none\"");
-  // column b of the Hessian: tangent e_b through the adjoint (values of the
-  // double evaluation are released first, the tangent tables are larger). Without
-  // covariates the columns run in parallel while their tables fit in HO_HESS_MEM
-  // (each column on its own tables; the threads left over work inside a column),
+  // columns of the Hessian: the tangents e_b through the adjoint, NT = 1, 4 or 8 per pass
+  // (ho_hessian_cols<NT>; values of the double evaluation are released first, the tangent
+  // tables are larger). Without covariates the passes run in parallel while their tables fit
+  // in HO_HESS_MEM (each on its own tables; the threads left over work inside a pass),
   // so small problems, whose levels are too small to share, use the threads too.
   pr->dbuf.clear();
   pr->dbuf.shrink_to_fit();

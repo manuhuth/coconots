@@ -23,6 +23,10 @@
 # up to the unit root (ho_eval(..., mean = TRUE)); the constraint rows are the same,
 # with 1 - sum(alpha) >= 1e-8 and mu >= 1e-8, and standard errors are mapped back by the
 # delta method. With the identity and relu link the rows x_t' beta >= 1e-9 are constraints.
+#
+# Further runs from other starts (shrunk alphas after a failed certificate, a persistent start with
+# sum(alpha) close to 1, and for Generalized Poisson order 2 a start with mass on the lag set {1, 2})
+# are made by run_start(), which calls fit_from(); the lowest value is kept.
 
 # L-BFGS-B memory (optim's default is 5): the likelihood is flat towards the
 # boundary of the admissible set (coefficients near zero); a longer memory needs

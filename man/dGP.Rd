@@ -13,9 +13,9 @@ pGP(q, past, par)
 \item{x, q}{Vectors of non-negative integer counts (at most 170).}
 
 \item{past}{The last \code{order} observations, oldest first. The order of the model is
-\code{length(past)} (1 to 4).}
+\code{length(past)} (1 to 4). Covariates are not supported.}
 
-\item{par}{Parameters in the layout of \code{coef()} of a fit without covariates:
+\item{par}{Parameters in the layout of \code{coef()} of a fit without covariates (models with covariates are not supported):
 \code{lambda}, the \code{alpha} coefficients, \code{eta}. For order 1 these are \verb{lambda, alpha, eta};
 for order 2 \verb{lambda, alpha1, alpha2, alpha3, eta}; for orders 3 and 4 the coefficients
 of the lag sets by size, then lexicographically, as in \code{cocoReg()}. \code{eta = 0} is the
@@ -24,7 +24,7 @@ can be passed directly.}
 }
 \value{
 \code{dGP()} returns the probabilities \code{P(X_t = x | past)}, \code{pGP()} the probabilities
-\code{P(X_t <= q | past)}.
+\code{P(X_t <= q | past)}. \code{x} must be integer; non-integer \code{q} is rounded down. Negative \code{x} and \code{q} give probability 0.
 }
 \description{
 Probability mass function \code{dGP()} and distribution function \code{pGP()} of

@@ -1,5 +1,5 @@
-# Assessment of the order-3 and order-4 models (RCPP backend): one C++ pass
-# (ho_assess) over the one-step predictive pmfs of a fitted model.
+# Assessment of the fits of the generic implementation (RCPP backend; every fit with legacy = FALSE,
+# orders 1 to 4): one C++ pass (ho_assess) over the one-step predictive pmfs of a fitted model.
 
 #' Columns of `ho_assess()` for the observations t = order + 1, ..., T of a fit:
 #' p(x_t), sum_x p(x)^2, ranked probability score, F(x_t - 1), F(x_t),
