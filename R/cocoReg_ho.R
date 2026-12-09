@@ -213,7 +213,7 @@ coco_ho_face_step <- function(Mz, gz, delta = 1e-6) {
 #' Active-set Newton method in the natural parameters for the constraints
 #' A %*% x + b >= 0 (coco_ho_constraints), with the exact Hessian `fgh(x)`
 #' (list of value, gradient, hessian of the negative log-likelihood) and the
-#' value `f(x)`. Constraints with slack at most `tol_act` at the start are
+#' value `f(x)`. With `project0` the start is first moved onto the face of the constraints with slack at most `tol_act`. Constraints with slack at most `tol_act` at the start are
 #' active (afterwards a constraint becomes active only by blocking a step); the step
 #' is the Newton step on the face they span (null space Z of the active rows,
 #' plus the least-norm move onto the face); an active constraint whose
@@ -225,8 +225,8 @@ coco_ho_face_step <- function(Mz, gz, delta = 1e-6) {
 #' constraint they reach (which becomes active) and halved until `f`
 #' decreases. Certified ("ok") when the reduced Hessian Z'HZ is
 #' positive definite, the multipliers are nonnegative and the Newton decrement
-#' on the face is at most `tol_dec`. Returns list(par, derivs (fgh at par),
-#' status ("ok", "not_pd", "no_decrease", "maxit"), active (row indices)).
+#' on the face is at most `tol_dec`. Returns list(par, derivs (fgh at par, NULL if the last
+#' exact evaluation is at another point), status ("ok", "not_pd", "no_decrease", "maxit"), active (row indices)).
 #'
 #' The multiplier of a row at the point of the quadratic model includes the term H s of the move s onto the
 #' face, which is of order 1e13 next to the unit root in the natural parameters and in xi; after a step of
@@ -250,16 +250,29 @@ coco_ho_face_step <- function(Mz, gz, delta = 1e-6) {
 #' likelihood is smooth up to its faces.
 #' @noRd
 coco_ho_newton <- function(fgh, f, x, A, b, tol_act = 1e-7, tol_lam = 1e-6,
-                           tol_dec = 1e-6, tol_move = 1e-2, maxit = 40L) {
+                           tol_dec = 1e-6, tol_move = 1e-2, maxit = 40L, project0 = FALSE) {
   slack <- function(x) drop(A %*% x + b)
   n <- length(x)
   W <- which(slack(x) <= tol_act)
+  if (project0 && length(W)) {
+    # start on the face of the active rows (the move that the first step makes in any case, and that the
+    # estimate gets in the end): the derivatives of the point where the method ends are then those of the
+    # estimate, and no further Hessian is needed for it
+    AW <- A[W, , drop = FALSE]
+    qa <- qr(t(AW))
+    Q1 <- qr.Q(qa)[, seq_len(qa$rank), drop = FALSE]
+    x1 <- x + drop(Q1 %*% qr.solve(AW %*% Q1, -slack(x)[W]))
+    if (all(is.finite(x1)) && all(slack(x1) >= -1e-12) && is.finite(f(x1))) x <- x1
+  }
   status <- "maxit"
+  d <- NULL   # derivatives of the last exact evaluation, at the point xd
+  xd <- NULL
   fresh <- TRUE   # g, H exact at x
   stalled <- FALSE   # the last step had length zero
   for (it in seq_len(maxit)) {
     if (fresh) {
       d <- fgh(x)
+      xd <- x
       fx <- d$value
       g <- as.numeric(d$gradient)
       H <- as.matrix(d$hessian)
@@ -391,7 +404,9 @@ coco_ho_newton <- function(fgh, f, x, A, b, tol_act = 1e-7, tol_lam = 1e-6,
       fx <- fn
     }
   }
-  list(par = x, derivs = NULL, status = status, active = W)
+  # (the derivatives are returned also without a certificate if they are those of the point returned)
+  list(par = x, derivs = if (!is.null(d) && identical(xd, x) && is.finite(d$value) && all(is.finite(d$hessian))) d,
+       status = status, active = W)
 }
 
 #' Covariance of the estimate for the Hessian `H` (natural parameters) restricted
@@ -441,22 +456,31 @@ cocoReg_ho <- function(type, order, data, xreg = NULL, start = NULL, b.beta = -1
   n_par <- (if (cov) 0L else 1L) + nU + gp + k
 
   prob <- ho_new(as.integer(y), p)
+  # The last evaluations are kept by coordinates and point (memo): a request at a point already evaluated with at
+  # least the derivatives asked for is answered from it (the same ho_eval result), e.g. the value at the start
+  # (asked three times) or at the point where the Newton method ended.
+  memo <- list()
+  ho_memo <- function(q, nat, grad, box = FALSE, mean = FALSE) {
+    kind <- paste(nat, box, mean)
+    lev <- match(grad, c("none", "adjoint", "hessian"))
+    q <- as.numeric(q)
+    for (m in memo[[kind]]) {
+      if (m$lev >= lev && identical(m$q, q)) return(m$r[c("value", "gradient", "hessian")[seq_len(lev)]])
+    }
+    r <- ho_eval(prob, q, nat, gp, X, link_function, grad, cores, box, mean)
+    memo[[kind]] <<- c(list(list(q = q, lev = lev, r = r)), utils::head(memo[[kind]], 3L))
+    r
+  }
   # box coordinates: lambda (no covariates), the fractions u_T, eta (GP), beta
-  eval_b <- function(q, grad) {
-    ho_eval(prob, q, FALSE, gp, X, link_function, grad, cores, TRUE)
-  }
-  eval_nat <- function(par, grad) {
-    ho_eval(prob, par, TRUE, gp, X, link_function, grad, cores)
-  }
+  eval_b <- function(q, grad) ho_memo(q, FALSE, grad, TRUE)
+  eval_nat <- function(par, grad) ho_memo(par, TRUE, grad)
   # coordinates xi of the unit root: the stationary mean mu = lambda / (1 - sum(alpha)) in place of lambda
   # (no covariates), beta / (1 - sum(alpha)) in place of beta (identity and relu link, which are positively
   # homogeneous); the likelihood is smooth in xi up to sum(alpha) = 1 where the natural parameters are singular
   use_xi <- !cov || link_function %in% c("identity", "relu")
   ia <- (if (cov) 0L else 1L) + seq_len(nU)
   ib <- if (cov) length(ia) + gp + seq_len(k) else 1L
-  eval_xi <- function(xi, grad) {
-    ho_eval(prob, xi, TRUE, gp, X, link_function, grad, cores, FALSE, TRUE)
-  }
+  eval_xi <- function(xi, grad) ho_memo(xi, TRUE, grad, FALSE, TRUE)
   nat_to_xi <- function(nat) {
     d <- 1 - sum(nat[ia])
     if (!(d > 0)) return(NULL)
@@ -500,8 +524,11 @@ cocoReg_ho <- function(type, order, data, xreg = NULL, start = NULL, b.beta = -1
   if (!is.finite(v0)) {
     stop("The likelihood is not finite at the starting values")
   }
-  coco_ho_cost_note(t_eval, p)
+  # The estimate needs the Hessian (certificate, standard errors). Its tables are twice the size of those of the
+  # gradient: if they are above the memory cap the fit ends with that error now, not after the L-BFGS-B stage.
+  ho_eval(prob, q0, FALSE, gp, X, link_function, "hessian_check", cores, TRUE)
 
+  coco_ho_cost_note(t_eval, p)
   f <- function(q) eval_b(q, "none")$value
   # simple bounds q >= lo0 (rows e_i, ci = lo0) and q <= up0 (rows -e_i);
   # coco_polish_fit() moves them inward by margin = 1e-8
@@ -544,6 +571,11 @@ cocoReg_ho <- function(type, order, data, xreg = NULL, start = NULL, b.beta = -1
     list(A = rbind(con$A, kink_all$A[kp, , drop = FALSE]), b = c(con$b, kink_all$b[kp]),
          kink = any(kp), nbase = length(con$b))
   }
+  # table cost of the series: the mean over t of prod(window + 1). Above 5000 (a gradient takes tenths of seconds
+  # to seconds, a Hessian some ten gradients or more) the Newton method starts on the face of the active rows,
+  # which saves the Hessian that the estimate would need after its projection (below 5000 the estimate is that of
+  # the method without this move, bit for bit); the extra starts below are limited to the same cost.
+  cost <- mean(Reduce(`*`, lapply(seq_len(p) - 1L, function(j) y[seq_len(length(y) - p) + j] + 1)))
   # one run: L-BFGS-B on the box coordinates, then the active-set Newton method (coco_ho_newton) in the
   # natural parameters, and, if that gives no certificate, in the coordinates xi
   fit_from <- function(q0, maxit = 1000L, gate = Inf, xi_first = FALSE) {
@@ -570,7 +602,7 @@ cocoReg_ho <- function(type, order, data, xreg = NULL, start = NULL, b.beta = -1
       if (xi) cn$b[c(sumrow, murow)] <- cn$b[c(sumrow, murow)] - 1e-8   # 1 - sum(alpha) >= 1e-8 and mu >= 1e-8 (lambda > 0), as the box coordinates
       eh <- if (xi) function(par) eval_xi(par, "hessian") else function(par) eval_nat(par, "hessian")
       fv <- if (xi) f_xi else f_nat
-      r <- tryCatch(coco_ho_newton(eh, fv, x0, cn$A, cn$b, maxit = if (!xi && use_xi) 15L else 40L), error = function(e) NULL)
+      r <- tryCatch(coco_ho_newton(eh, fv, x0, cn$A, cn$b, maxit = if (!xi && use_xi) 15L else 40L, project0 = cost > 5000), error = function(e) NULL)
       if (!is.null(r)) {
         r$value <- fv(r$par)
         r$xi <- xi
@@ -613,7 +645,6 @@ cocoReg_ho <- function(type, order, data, xreg = NULL, start = NULL, b.beta = -1
   # (2) Persistent fit (sum(alpha) at least 0.75): the likelihood can have a second local maximum next to the unit
   # root (a start with the mass on the single-lag sets and sum(alpha) = 0.98); one more run from there, finished
   # only if its L-BFGS-B stage (200 iterations) already ends below the value of the fit.
-  cost <- mean(Reduce(`*`, lapply(seq_len(p) - 1L, function(j) y[seq_len(length(y) - p) + j] + 1)))
   better <- function(nt1, nt) {
     tol <- 1e-8 * abs(nt$value)
     nt1$value < nt$value - tol || (nt1$status == "ok" && nt$status != "ok" && nt1$value <= nt$value + tol)
@@ -684,7 +715,9 @@ cocoReg_ho <- function(type, order, data, xreg = NULL, start = NULL, b.beta = -1
     }
   } else {
     fit_nat <- nt$derivs
-    if (is.null(fit_nat) || any(pars != nt$par)) {
+    # (the derivatives of the Newton method are those of the estimate if the point is the same; after the projection
+    # at the start of the method (cost > 5000) the final projection changes it by rounding only)
+    if (is.null(fit_nat) || any(abs(pars - nt$par) > (if (cost > 5000) 1e-14 else 0) * pmax(1, abs(nt$par)))) {
       fit_nat <- tryCatch(eval_nat(pars, "hessian"), error = function(e) NULL)
       if (is.null(fit_nat) || !is.finite(fit_nat$value)) {   # keep the Newton point
         pars <- nt$par

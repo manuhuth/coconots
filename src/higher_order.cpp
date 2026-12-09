@@ -1271,6 +1271,7 @@ struct HOSpec {
   LinkFunction link;
   const NumericMatrix* X;
   int cores;
+  bool check_only = false;          // return after the memory check of the tables (ho_eval(..., grad = "hessian_check"))
 };
 
 // Jacobian of the unit rates with respect to the 2^p - 1 block coordinates
@@ -1345,6 +1346,7 @@ S ho_negloglik(HOProblem& pr, const HOSpec& sp, const std::vector<S>& q, std::ve
     const int nch = pr.L1.nchunks() + pr.L0.nchunks(), nacc = nth + Ke + 1;
     ho_check_mem(pr.L1.bytes() + pr.L0.bytes() + sz * (static_cast<double>(pr.L1.ncells) + pr.L0.ncells) +
                    sz * nch * nacc * 1.0 + 1e6, p);
+    if (sp.check_only) return S(0.0);
     std::vector<std::vector<S> >& b = bufs.get(pr, 2);
     b[0].resize(pr.L1.ncells);
     b[1].resize(pr.L0.ncells);
@@ -1367,6 +1369,7 @@ S ho_negloglik(HOProblem& pr, const HOSpec& sp, const std::vector<S>& q, std::ve
     const int nthreads = std::max(1, std::min(resolve_threads(nterms, sp.cores),
                                               static_cast<int>((HO_MEM_CAP - fixed) / per_thread)));
     ho_check_mem(fixed + nthreads * per_thread, p);
+    if (sp.check_only) return S(0.0);
     std::vector<std::vector<S> >& b = bufs.get(pr, 2 * nthreads);
     for (int t = 0; t < nthreads; ++t) {
       b[2 * t].resize(pr.W1.maxcells);
@@ -2910,7 +2913,8 @@ SEXP ho_new(std::vector<int> data, int p)
 // (see ho_negloglik; nat = TRUE: natural parameters, FALSE: unconstrained
 // coordinates z, or the box coordinates (u, lambda, eta) if box = TRUE; nat = TRUE and mean = TRUE: the natural
 // coefficients with mu = lambda / (1 - sum(alpha)) in the place of lambda, see ho_rates_alpha_mu). grad: "adjoint" (value, gradient), "hessian" (value, gradient,
-// exact Hessian by forward-over-adjoint) or "none" (value only).
+// exact Hessian by forward-over-adjoint), "none" (value only) or "hessian_check" (only the memory check of
+// a Hessian pass, which stops with an error if the tables of a pass are above the cap).
 // [[Rcpp::export]]
 List ho_eval(SEXP prob, NumericVector q, bool nat, bool gp, SEXP xreg = R_NilValue,
              std::string link_function = "log", std::string grad = "adjoint", int cores = 1,
@@ -2931,6 +2935,16 @@ List ho_eval(SEXP prob, NumericVector q, bool nat, bool gp, SEXP xreg = R_NilVal
   if (cov && X.nrow() < static_cast<int>(pr->nterms + pr->p))
     stop("ho_eval: xreg has fewer rows than data");
   const std::vector<double> qv(q.begin(), q.end());
+  if (grad == "hessian_check") {
+    // the memory check of a Hessian pass with one tangent (tables of dual numbers, twice the size of those of
+    // the gradient), without the evaluation: an error with the message of the pass if the tables are above the cap
+    typedef coco_ad::Dual<double, 1> D;
+    sp.check_only = true;
+    std::vector<D> qd(qv.size()), gd;
+    for (std::size_t k = 0; k < qv.size(); ++k) qd[k] = D(qv[k]);
+    ho_negloglik<D>(*pr, sp, qd, &gd);
+    return List::create(_["checked"] = true);
+  }
   if (grad == "none")
     return List::create(_["value"] = ho_negloglik<double>(*pr, sp, qv, 0));
   std::vector<double> g;
