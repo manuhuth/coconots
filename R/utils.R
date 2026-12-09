@@ -640,7 +640,8 @@ coco_check_order <- function(order) {
 
 #' Validate the data argument of cocoReg: numeric (not character, factor or
 #' list), one series (vector, ts, one-column matrix or data frame), finite,
-#' non-negative integers. Returns the data unchanged.
+#' non-negative integers, not all equal (a constant series, in particular an all-zero one, is not identified).
+#' Returns the data unchanged.
 #' @noRd
 coco_check_data <- function(data) {
   if (is.data.frame(data) || is.matrix(data)) {
@@ -654,6 +655,12 @@ coco_check_data <- function(data) {
   if (anyNA(x) || any(!is.finite(x))) stop("'data' must not contain NA, NaN or infinite values", call. = FALSE)
   if (any(x < 0)) stop("'data' must contain non-negative counts", call. = FALSE)
   if (any(x != round(x))) stop("'data' must contain integer counts", call. = FALSE)
+  if (length(x) >= 2L && min(x) == max(x)) {
+    stop(sprintf(paste("'data' is constant (every observation equals %s): the model is not identified for such data.",
+                       "The likelihood is largest at an innovation rate of zero with the autoregressive",
+                       "coefficients summing to one (a unit root), which is not an estimate of the data-generating process."),
+                 format(x[1L])), call. = FALSE)
+  }
   invisible(data)
 }
 

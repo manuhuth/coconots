@@ -23,7 +23,7 @@
 #' \code{julia = TRUE} is not yet available. The assessment functions (\code{predict}, \code{cocoPit},
 #' \code{cocoScore}, \code{cocoResid}, \code{cocoBoot}, \code{cocoSoc}) work for orders 3 and 4 on the RCPP
 #' backend; \code{julia = TRUE} is not available for them.
-#' @param data time series data to be used in the analysis: a numeric vector (or one-column matrix or data frame) of finite, non-negative integer counts, with at least \code{order + 2} observations. Counts above 170 are not supported.
+#' @param data time series data to be used in the analysis: a numeric vector (or one-column matrix or data frame) of finite, non-negative integer counts, with at least \code{order + 2} observations. Counts above 170 are not supported. A constant series (in particular an all-zero one) is rejected with an error: the likelihood of such data is largest at an innovation rate of zero with the autoregressive coefficients summing to one, so the model is not identified.
 #' @param xreg optional matrix (or data frame, or numeric vector for one covariate) of finite explanatory variables (without constant term) for use in a regression model, with one row per observation
 #' @param constrained.optim logical indicating whether optimization should be constrained, used only with \code{legacy = TRUE} (orders 1 and 2)
 #' @param b.beta numeric value indicating the lower bound for the parameters of the explanatory variables for the optimization, used as a bound only with \code{legacy = TRUE} (orders 1 and 2) and in the \proglang{julia} implementation. With the generic implementation (the default, and orders 3 and 4) the covariate coefficients are not bounded and \code{b.beta} only enters the starting values
