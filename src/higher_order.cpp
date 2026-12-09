@@ -2993,3 +2993,40 @@ List ho_eval(SEXP prob, NumericVector q, bool nat, bool gp, SEXP xreg = R_NilVal
   return List::create(_["value"] = val, _["gradient"] = NumericVector(g.begin(), g.end()),
                       _["hessian"] = H);
 }
+
+// Sample autocorrelations (lags 1..nlags, as stats::acf) of every row of y, as a nlags x nrow(y) matrix.
+// Same arithmetic as the R version (rowMeans, products rounded to double, sums in long double), without the
+// copies of the shifted submatrices; the rows are processed in blocks that stay in the cache.
+// [[Rcpp::export]]
+NumericMatrix ho_acf_rows(NumericMatrix y, int nlags) {
+  const int nB = y.nrow(), T = y.ncol();
+  if (nlags < 1 || nlags >= T) Rcpp::stop("nlags must be between 1 and ncol(y) - 1");
+  NumericMatrix out(nlags, nB);
+  const int bs = std::max(1, std::min(nB, 32768 / std::max(1, nlags + 1)));
+  std::vector<double> yc(static_cast<std::size_t>(bs) * T);
+  std::vector<long double> acc(static_cast<std::size_t>(bs) * (nlags + 1));
+  for (int r0 = 0; r0 < nB; r0 += bs) {
+    const int nb = std::min(bs, nB - r0);
+    std::fill(acc.begin(), acc.begin() + static_cast<std::size_t>(nb) * (nlags + 1), 0.0L);
+    std::vector<long double> mean(nb, 0.0L);
+    for (int t = 0; t < T; ++t) for (int r = 0; r < nb; ++r) mean[r] += y(r0 + r, t);
+    std::vector<double> mu(nb);
+    for (int r = 0; r < nb; ++r) mu[r] = static_cast<double>(mean[r] / T);
+    for (int t = 0; t < T; ++t)
+      for (int r = 0; r < nb; ++r) yc[static_cast<std::size_t>(t) * nb + r] = y(r0 + r, t) - mu[r];
+    for (int t = 0; t < T; ++t) {
+      const double* a = &yc[static_cast<std::size_t>(t) * nb];
+      for (int r = 0; r < nb; ++r) { const double s = a[r] * a[r]; acc[r] += s; }
+      for (int k = 1; k <= nlags && t + k < T; ++k) {
+        const double* b = &yc[static_cast<std::size_t>(t + k) * nb];
+        long double* ak = &acc[static_cast<std::size_t>(k) * nb];
+        for (int r = 0; r < nb; ++r) { const double s = a[r] * b[r]; ak[r] += s; }
+      }
+    }
+    for (int r = 0; r < nb; ++r) {
+      const double den = static_cast<double>(acc[r]);
+      for (int k = 1; k <= nlags; ++k) out(k - 1, r0 + r) = static_cast<double>(acc[static_cast<std::size_t>(k) * nb + r]) / den;
+    }
+  }
+  return out;
+}

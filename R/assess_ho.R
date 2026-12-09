@@ -53,20 +53,6 @@ coco_ho_boot_acf <- function(coco, nlags, nB) {
 }
 
 #' Sample ACF (lags 1..nlags, as stats::acf) of every row of `y`, as a nlags x nrow(y)
-#' matrix; rows are processed in blocks to bound the memory of the centred copy.
+#' matrix (C++, rows processed in blocks).
 #' @noRd
-coco_acf_rows <- function(y, nlags) {
-  nB <- nrow(y)
-  T <- ncol(y)
-  out <- matrix(NA_real_, nlags, nB)
-  step <- max(1L, as.integer(floor(5e6 / T)))
-  for (from in seq(1L, nB, by = step)) {
-    idx <- from:min(nB, from + step - 1L)
-    yc <- y[idx, , drop = FALSE] - rowMeans(y[idx, , drop = FALSE])
-    den <- rowSums(yc^2)
-    for (k in seq_len(nlags)) {
-      out[k, idx] <- rowSums(yc[, seq_len(T - k), drop = FALSE] * yc[, (k + 1L):T, drop = FALSE]) / den
-    }
-  }
-  out
-}
+coco_acf_rows <- function(y, nlags) ho_acf_rows(y, as.integer(nlags))

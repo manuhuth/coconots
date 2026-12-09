@@ -142,6 +142,8 @@
 
 * Fits with covariates (all orders, generic path) start threads only for problems large enough to pay for them: one thread per 10000 table cells of the windows at least, instead of one per core whenever the series has enough observations. Small fits (order 1 and 2, series up to some hundred observations, low counts) were slower on 13 cores than on one; they now run on one thread (order 1 grid of 24 fits: 0.24 s before, 0.13 s now). Results are bit-identical for any number of threads, so nothing else changes.
 
+* The autocorrelations of the bootstrap replicates of `cocoBoot()` (generic fits) are computed in C++ without the copies of shifted submatrices (1000 replicates of length 1000, 21 lags: 0.09 s before, 0.008 s now). The values are bit-identical to those of the previous version.
+
 # coconots 2.0.5
 
 ## Bug fixes

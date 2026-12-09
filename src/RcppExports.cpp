@@ -715,6 +715,18 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// ho_acf_rows
+NumericMatrix ho_acf_rows(NumericMatrix y, int nlags);
+RcppExport SEXP _coconots_ho_acf_rows(SEXP ySEXP, SEXP nlagsSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< NumericMatrix >::type y(ySEXP);
+    Rcpp::traits::input_parameter< int >::type nlags(nlagsSEXP);
+    rcpp_result_gen = Rcpp::wrap(ho_acf_rows(y, nlags));
+    return rcpp_result_gen;
+END_RCPP
+}
 
 static const R_CallMethodDef CallEntries[] = {
     {"_coconots_fact", (DL_FUNC) &_coconots_fact, 1},
@@ -758,6 +770,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_coconots_ho_assess", (DL_FUNC) &_coconots_ho_assess, 10},
     {"_coconots_ho_new", (DL_FUNC) &_coconots_ho_new, 2},
     {"_coconots_ho_eval", (DL_FUNC) &_coconots_ho_eval, 10},
+    {"_coconots_ho_acf_rows", (DL_FUNC) &_coconots_ho_acf_rows, 2},
     {NULL, NULL, 0}
 };
 

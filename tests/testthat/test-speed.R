@@ -13,3 +13,17 @@ test_that("covariate fits are identical for any number of threads", {
     expect_identical(f1$se, f4$se)
   }
 })
+
+test_that("ho_acf_rows equals the R computation (constant rows give NaN as before)", {
+  ref <- function(y, nlags) {
+    T <- ncol(y)
+    yc <- y - rowMeans(y)
+    den <- rowSums(yc^2)
+    sapply(seq_len(nlags), function(k) rowSums(yc[, seq_len(T - k), drop = FALSE] * yc[, (k + 1L):T, drop = FALSE]) / den)
+  }
+  set.seed(4)
+  y <- matrix(rpois(60 * 80, 4), 60)
+  y[3, ] <- 2L
+  expect_identical(t(coconots:::ho_acf_rows(y, 12)), unname(ref(y, 12)))
+  expect_error(coconots:::ho_acf_rows(y, 80))
+})
