@@ -478,6 +478,25 @@ test_that("coco_default_cores honours the CPUs allocated by the batch system", {
   expect_true(coco_default_cores() >= 1L)
 })
 
+test_that("coco_default_cores ignores OMP_NUM_THREADS and OMP_THREAD_LIMIT", {
+  vars <- c("SLURM_CPUS_PER_TASK", "NSLOTS", "OMP_NUM_THREADS", "OMP_THREAD_LIMIT")
+  old <- Sys.getenv(vars, unset = NA)
+  old_nproc <- coco_cache$nproc
+  on.exit({
+    for (v in vars) if (is.na(old[[v]])) Sys.unsetenv(v) else do.call(Sys.setenv, as.list(old[v]))
+    coco_cache$nproc <- old_nproc
+  })
+  for (v in vars) Sys.unsetenv(v)
+  coco_cache$nproc <- NULL
+  ref <- coco_default_cores()
+  Sys.setenv(OMP_NUM_THREADS = "1", OMP_THREAD_LIMIT = "1")
+  coco_cache$nproc <- NULL            # nproc is determined once per session: force a new call
+  expect_identical(coco_default_cores(), ref)
+  if (Sys.info()[["sysname"]] == "Linux" && nzchar(Sys.which("nproc")) && ref == 1L) {
+    skip("a single CPU is available: the OMP variables cannot be distinguished")
+  }
+})
+
 test_that("cocoBoot works with a single lag", {
   y <- c(6, 3, 5, 7, 4, 6, 2, 5, 8, 4)
   for (legacy in c(FALSE, TRUE)) {

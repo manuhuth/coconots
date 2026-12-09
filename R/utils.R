@@ -273,9 +273,12 @@ coco_default_cores <- function() {
     if (length(n) == 1L && !is.na(n) && n >= 1L) cores <- min(cores, n)
   }
   if (is.null(coco_cache$nproc)) {   # nproc honours the affinity mask (Linux); one call per session
+    # GNU nproc also reads OMP_NUM_THREADS and OMP_THREAD_LIMIT, which limit OpenMP and say nothing about
+    # the CPUs allocated to the process (OMP_NUM_THREADS=1 is common on clusters): remove them from its environment
     n <- NA_integer_
-    if (Sys.info()[["sysname"]] == "Linux" && nzchar(Sys.which("nproc"))) {
-      n <- tryCatch(suppressWarnings(as.integer(system2("nproc", stdout = TRUE, stderr = FALSE)[1L])),
+    if (Sys.info()[["sysname"]] == "Linux" && nzchar(Sys.which("nproc")) && nzchar(Sys.which("env"))) {
+      n <- tryCatch(suppressWarnings(as.integer(system2("env", c("-u", "OMP_NUM_THREADS", "-u", "OMP_THREAD_LIMIT", "nproc"),
+                                                        stdout = TRUE, stderr = FALSE)[1L])),
                     error = function(e) NA_integer_)
     }
     coco_cache$nproc <- if (length(n) == 1L && !is.na(n) && n >= 1L) n else 0L
