@@ -221,6 +221,13 @@ coco_ho_face_step <- function(Mz, gz, delta = 1e-6) {
 #' on the face is at most `tol_dec`. Returns list(par, derivs (fgh at par),
 #' status ("ok", "not_pd", "no_decrease", "maxit"), active (row indices)).
 #'
+#' The multiplier of a row at the point of the quadratic model includes the term H s of the move s onto the
+#' face, which is of order 1e13 next to the unit root in the natural parameters and in xi; after a step of
+#' length zero a row is therefore released only if its multiplier at x (from the gradient alone) is negative
+#' too, and with an indefinite reduced Hessian the multipliers are those at x. If the step with the
+#' released row freed does not leave that row (the damped step is not a minimiser), the projected gradient
+#' is used, which leaves it. A row violated by rounding blocks at length zero.
+#'
 #' After a step cut by a constraint (usually tiny: rates left just above zero
 #' by the box margins), H is kept and the gradient is linearised, g + t H s,
 #' while the total move since the last exact Hessian is at most `tol_move`
@@ -242,6 +249,7 @@ coco_ho_newton <- function(fgh, f, x, A, b, tol_act = 1e-7, tol_lam = 1e-6,
   W <- which(slack(x) <= tol_act)
   status <- "maxit"
   fresh <- TRUE   # g, H exact at x
+  stalled <- FALSE   # the last step had length zero
   for (it in seq_len(maxit)) {
     if (fresh) {
       d <- fgh(x)
@@ -255,6 +263,7 @@ coco_ho_newton <- function(fgh, f, x, A, b, tol_act = 1e-7, tol_lam = 1e-6,
       }
     }
     released <- FALSE
+    jrel <- NA
     repeat {
       s <- numeric(n)
       Z <- diag(n)
@@ -283,13 +292,28 @@ coco_ho_newton <- function(fgh, f, x, A, b, tol_act = 1e-7, tol_lam = 1e-6,
         damped <- !fs$pd
         vneg <- fs$vneg
         s <- s + drop(Z %*% v)
+        if (damped && released && sum(A[jrel, ] * s) < -1e-12) {
+          # the damped step does not leave the row just released (its curvature is not reliable): projected gradient
+          v <- -drop(crossprod(Z, g))
+          s <- drop(Z %*% v)
+        }
       }
       if (length(W)) {
-        lam <- qr.coef(qa, g + drop(H %*% s))
+        lam <- qr.coef(qa, if (damped) g else g + drop(H %*% s))
         lam[is.na(lam)] <- 0
-        # one release per step, unless the step on the face is negligible
-        if (min(lam) < -tol_lam && (!released || -0.5 * sum(gz * v) <= tol_dec)) {
-          W <- W[-which.min(lam)]
+        lam_x <- if (damped) lam else qr.coef(qa, g)   # multipliers of the gradient at x
+        lam_x[is.na(lam_x)] <- 0
+        small <- -0.5 * sum(gz * v) <= tol_dec
+        # one release per step, unless the step on the face is negligible; after a step of length zero, while
+        # the step on the face is not negligible, only a row whose multiplier at x is negative too (the
+        # multiplier at the point of the quadratic model is polluted by the curvature of the move onto the
+        # face, up to 1e13 near the unit root, and a row released by it is blocked again at length zero: a
+        # cycle)
+        rel <- which(lam < -tol_lam & (small | lam_x < 0 | !stalled))
+        if (length(rel) && (!released || small)) {
+          i <- rel[which.min(lam[rel])]
+          jrel <- W[i]
+          W <- W[-i]
           released <- TRUE
           next
         }
@@ -320,7 +344,7 @@ coco_ho_newton <- function(fgh, f, x, A, b, tol_act = 1e-7, tol_lam = 1e-6,
       escape <- TRUE
     }
     # cut the step at the first inactive constraint it reaches
-    sl <- slack(x)
+    sl <- pmax(slack(x), 0)   # (a row violated by rounding blocks at length 0, never at a negative length)
     As <- drop(A %*% s)
     tmax <- 1
     blk <- NA
@@ -350,6 +374,7 @@ coco_ho_newton <- function(fgh, f, x, A, b, tol_act = 1e-7, tol_lam = 1e-6,
       break
     }
     x <- x + t * s
+    stalled <- t <= 0
     blocked <- !is.na(blk) && t == tmax
     if (blocked) W <- c(W, blk)
     moved <- moved + max(abs(t * s))
