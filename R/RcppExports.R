@@ -97,3 +97,71 @@ likelihoodAD <- function(par, order, gp, data, seas1, seas2, xreg = NULL, link_f
     .Call(`_coconots_likelihoodAD`, par, order, gp, data, seas1, seas2, xreg, link_function, deriv)
 }
 
+simHOmulti <- function(p, gp, lambda, alpha, eta, T, N, data, uniform, innovations, cores = 1L) {
+    .Call(`_coconots_simHOmulti`, p, gp, lambda, alpha, eta, T, N, data, uniform, innovations, cores)
+}
+
+simHO <- function(p, gp, lambda, alpha, eta, T, N, data, uniform, innovations) {
+    .Call(`_coconots_simHO`, p, gp, lambda, alpha, eta, T, N, data, uniform, innovations)
+}
+
+simHOcovmulti <- function(p, gp, alpha, eta, beta, T, N, data, xreg, uniform, innovations, link_function, cores = 1L) {
+    .Call(`_coconots_simHOcovmulti`, p, gp, alpha, eta, beta, T, N, data, xreg, uniform, innovations, link_function, cores)
+}
+
+simHOcov <- function(p, gp, alpha, eta, beta, T, N, data, xreg, uniform, innovations, link_function) {
+    .Call(`_coconots_simHOcov`, p, gp, alpha, eta, beta, T, N, data, xreg, uniform, innovations, link_function)
+}
+
+ho_set_direct_mode <- function(mode) {
+    invisible(.Call(`_coconots_ho_set_direct_mode`, mode))
+}
+
+ho_g2 <- function(theta, eta, gp, hist, direct) {
+    .Call(`_coconots_ho_g2`, theta, eta, gp, hist, direct)
+}
+
+ho_lagsets <- function(p) {
+    .Call(`_coconots_ho_lagsets`, p)
+}
+
+ho_layout_stats <- function(d, win, K, ord, single) {
+    .Call(`_coconots_ho_layout_stats`, d, win, K, ord, single)
+}
+
+ho_mem_limit <- function(bytes) {
+    .Call(`_coconots_ho_mem_limit`, bytes)
+}
+
+ho_sim_budget <- function(bytes) {
+    .Call(`_coconots_ho_sim_budget`, bytes)
+}
+
+ho_sim_notice <- function() {
+    .Call(`_coconots_ho_sim_notice`)
+}
+
+ho_rates <- function(q, p, nat, box = FALSE) {
+    .Call(`_coconots_ho_rates`, q, p, nat, box)
+}
+
+ho_rmoments_ref <- function(p, theta, eta, gp, hist) {
+    .Call(`_coconots_ho_rmoments_ref`, p, theta, eta, gp, hist)
+}
+
+ho_density <- function(p, theta, eta, gp, hist, xmax) {
+    .Call(`_coconots_ho_density`, p, theta, eta, gp, hist, xmax)
+}
+
+ho_assess <- function(p, gp, lambda, alpha, eta, data, lower, tol, moments, cores) {
+    .Call(`_coconots_ho_assess`, p, gp, lambda, alpha, eta, data, lower, tol, moments, cores)
+}
+
+ho_new <- function(data, p) {
+    .Call(`_coconots_ho_new`, data, p)
+}
+
+ho_eval <- function(prob, q, nat, gp, xreg = NULL, link_function = "log", grad = "adjoint", cores = 1L, box = FALSE, mean = FALSE) {
+    .Call(`_coconots_ho_eval`, prob, q, nat, gp, xreg, link_function, grad, cores, box, mean)
+}
+

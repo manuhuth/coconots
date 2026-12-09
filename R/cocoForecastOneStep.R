@@ -55,7 +55,9 @@ cocoForecastOneStep <- function(coco, max=NULL, epsilon=1e-12, xcast=NULL,
     type <- coco$type
     order <- coco$order
     if (type == "Poisson"){parameter <- c(parameter,0)}
-    if (order == 1){
+    if (coco_use_generic(coco)){
+      past <- utils::tail(data, order)
+    } else if (order == 1){
       validate_gp1_par(parameter[1], parameter[2], parameter[3])
     } else {
       validate_gp2_par(parameter[1], parameter[2], parameter[3], parameter[4], parameter[5])
@@ -67,6 +69,9 @@ cocoForecastOneStep <- function(coco, max=NULL, epsilon=1e-12, xcast=NULL,
     if (use_julia){
       return(JuliaConnectoR::juliaGet(JuliaConnectoR::juliaCall("cocoPredictOneStep",
                                                                 coco$julia_reg, 0:m, xcast)))
+    }
+    if (coco_use_generic(coco)){
+      return(coco_ho_pmf(past, parameter, m))
     }
     if (order == 1){
       return(as.numeric(dGP1h_vec(m, y, parameter[1], parameter[2], parameter[3])))
@@ -100,10 +105,19 @@ cocoForecastOneStep <- function(coco, max=NULL, epsilon=1e-12, xcast=NULL,
   if (!is.null(max)){
     coco_check_finite_pmf(densities, "predictive pmf")
   }
-  
   if (is.null(max)){
     # keep the leading run of finite densities, then truncate at 1 - epsilon
     nonfinite <- which(!is.finite(densities))
+    # the support reaches the count limit (or the density overflows) with less than half of the mass on
+    # it: the median of the predictive distribution is beyond the supported counts (innovation rate far above
+    # the limit), the pmf is not a forecast
+    lead <- if (length(nonfinite) > 0) densities[seq_len(min(nonfinite) - 1)] else densities
+    if ((max_use >= max_support || length(nonfinite) > 0) && sum(lead) < 0.5) {
+      stop(sprintf(paste("coconots: the predictive pmf carries only %.3g of its mass on the supported counts 0..%d;",
+                         "the conditional mean is far above the count limit (innovation rate too large, or",
+                         "autoregressive coefficients summing to one). No forecast is returned."),
+                   sum(lead), max_support), call. = FALSE)
+    }
     if (length(nonfinite) > 0){
       densities <- densities[seq_len(max(1, min(nonfinite) - 1))]
     }

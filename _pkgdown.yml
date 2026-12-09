@@ -16,6 +16,7 @@ reference:
   desc: Probabilistic k-step-ahead forecasts.
   contents:
   - predict.coco
+  - dGP
 - title: Model assessment
   desc: Diagnostics, goodness-of-fit, scoring rules and model comparison.
   contents:

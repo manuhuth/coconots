@@ -449,6 +449,272 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// simHOmulti
+IntegerMatrix simHOmulti(int p, bool gp, double lambda, NumericVector alpha, double eta, int T, int N, IntegerMatrix data, NumericMatrix uniform, IntegerMatrix innovations, int cores);
+RcppExport SEXP _coconots_simHOmulti(SEXP pSEXP, SEXP gpSEXP, SEXP lambdaSEXP, SEXP alphaSEXP, SEXP etaSEXP, SEXP TSEXP, SEXP NSEXP, SEXP dataSEXP, SEXP uniformSEXP, SEXP innovationsSEXP, SEXP coresSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< int >::type p(pSEXP);
+    Rcpp::traits::input_parameter< bool >::type gp(gpSEXP);
+    Rcpp::traits::input_parameter< double >::type lambda(lambdaSEXP);
+    Rcpp::traits::input_parameter< NumericVector >::type alpha(alphaSEXP);
+    Rcpp::traits::input_parameter< double >::type eta(etaSEXP);
+    Rcpp::traits::input_parameter< int >::type T(TSEXP);
+    Rcpp::traits::input_parameter< int >::type N(NSEXP);
+    Rcpp::traits::input_parameter< IntegerMatrix >::type data(dataSEXP);
+    Rcpp::traits::input_parameter< NumericMatrix >::type uniform(uniformSEXP);
+    Rcpp::traits::input_parameter< IntegerMatrix >::type innovations(innovationsSEXP);
+    Rcpp::traits::input_parameter< int >::type cores(coresSEXP);
+    rcpp_result_gen = Rcpp::wrap(simHOmulti(p, gp, lambda, alpha, eta, T, N, data, uniform, innovations, cores));
+    return rcpp_result_gen;
+END_RCPP
+}
+// simHO
+std::vector<int> simHO(int p, bool gp, double lambda, NumericVector alpha, double eta, int T, int N, std::vector<int> data, const std::vector<double>& uniform, const std::vector<int>& innovations);
+RcppExport SEXP _coconots_simHO(SEXP pSEXP, SEXP gpSEXP, SEXP lambdaSEXP, SEXP alphaSEXP, SEXP etaSEXP, SEXP TSEXP, SEXP NSEXP, SEXP dataSEXP, SEXP uniformSEXP, SEXP innovationsSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< int >::type p(pSEXP);
+    Rcpp::traits::input_parameter< bool >::type gp(gpSEXP);
+    Rcpp::traits::input_parameter< double >::type lambda(lambdaSEXP);
+    Rcpp::traits::input_parameter< NumericVector >::type alpha(alphaSEXP);
+    Rcpp::traits::input_parameter< double >::type eta(etaSEXP);
+    Rcpp::traits::input_parameter< int >::type T(TSEXP);
+    Rcpp::traits::input_parameter< int >::type N(NSEXP);
+    Rcpp::traits::input_parameter< std::vector<int> >::type data(dataSEXP);
+    Rcpp::traits::input_parameter< const std::vector<double>& >::type uniform(uniformSEXP);
+    Rcpp::traits::input_parameter< const std::vector<int>& >::type innovations(innovationsSEXP);
+    rcpp_result_gen = Rcpp::wrap(simHO(p, gp, lambda, alpha, eta, T, N, data, uniform, innovations));
+    return rcpp_result_gen;
+END_RCPP
+}
+// simHOcovmulti
+IntegerMatrix simHOcovmulti(int p, bool gp, NumericVector alpha, double eta, NumericVector beta, int T, int N, IntegerMatrix data, NumericMatrix xreg, NumericMatrix uniform, IntegerMatrix innovations, std::string link_function, int cores);
+RcppExport SEXP _coconots_simHOcovmulti(SEXP pSEXP, SEXP gpSEXP, SEXP alphaSEXP, SEXP etaSEXP, SEXP betaSEXP, SEXP TSEXP, SEXP NSEXP, SEXP dataSEXP, SEXP xregSEXP, SEXP uniformSEXP, SEXP innovationsSEXP, SEXP link_functionSEXP, SEXP coresSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< int >::type p(pSEXP);
+    Rcpp::traits::input_parameter< bool >::type gp(gpSEXP);
+    Rcpp::traits::input_parameter< NumericVector >::type alpha(alphaSEXP);
+    Rcpp::traits::input_parameter< double >::type eta(etaSEXP);
+    Rcpp::traits::input_parameter< NumericVector >::type beta(betaSEXP);
+    Rcpp::traits::input_parameter< int >::type T(TSEXP);
+    Rcpp::traits::input_parameter< int >::type N(NSEXP);
+    Rcpp::traits::input_parameter< IntegerMatrix >::type data(dataSEXP);
+    Rcpp::traits::input_parameter< NumericMatrix >::type xreg(xregSEXP);
+    Rcpp::traits::input_parameter< NumericMatrix >::type uniform(uniformSEXP);
+    Rcpp::traits::input_parameter< IntegerMatrix >::type innovations(innovationsSEXP);
+    Rcpp::traits::input_parameter< std::string >::type link_function(link_functionSEXP);
+    Rcpp::traits::input_parameter< int >::type cores(coresSEXP);
+    rcpp_result_gen = Rcpp::wrap(simHOcovmulti(p, gp, alpha, eta, beta, T, N, data, xreg, uniform, innovations, link_function, cores));
+    return rcpp_result_gen;
+END_RCPP
+}
+// simHOcov
+std::vector<int> simHOcov(int p, bool gp, NumericVector alpha, double eta, NumericVector beta, int T, int N, std::vector<int> data, NumericMatrix xreg, const std::vector<double>& uniform, const std::vector<int>& innovations, std::string link_function);
+RcppExport SEXP _coconots_simHOcov(SEXP pSEXP, SEXP gpSEXP, SEXP alphaSEXP, SEXP etaSEXP, SEXP betaSEXP, SEXP TSEXP, SEXP NSEXP, SEXP dataSEXP, SEXP xregSEXP, SEXP uniformSEXP, SEXP innovationsSEXP, SEXP link_functionSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< int >::type p(pSEXP);
+    Rcpp::traits::input_parameter< bool >::type gp(gpSEXP);
+    Rcpp::traits::input_parameter< NumericVector >::type alpha(alphaSEXP);
+    Rcpp::traits::input_parameter< double >::type eta(etaSEXP);
+    Rcpp::traits::input_parameter< NumericVector >::type beta(betaSEXP);
+    Rcpp::traits::input_parameter< int >::type T(TSEXP);
+    Rcpp::traits::input_parameter< int >::type N(NSEXP);
+    Rcpp::traits::input_parameter< std::vector<int> >::type data(dataSEXP);
+    Rcpp::traits::input_parameter< NumericMatrix >::type xreg(xregSEXP);
+    Rcpp::traits::input_parameter< const std::vector<double>& >::type uniform(uniformSEXP);
+    Rcpp::traits::input_parameter< const std::vector<int>& >::type innovations(innovationsSEXP);
+    Rcpp::traits::input_parameter< std::string >::type link_function(link_functionSEXP);
+    rcpp_result_gen = Rcpp::wrap(simHOcov(p, gp, alpha, eta, beta, T, N, data, xreg, uniform, innovations, link_function));
+    return rcpp_result_gen;
+END_RCPP
+}
+// ho_set_direct_mode
+void ho_set_direct_mode(int mode);
+RcppExport SEXP _coconots_ho_set_direct_mode(SEXP modeSEXP) {
+BEGIN_RCPP
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< int >::type mode(modeSEXP);
+    ho_set_direct_mode(mode);
+    return R_NilValue;
+END_RCPP
+}
+// ho_g2
+std::vector<double> ho_g2(std::vector<double> theta, double eta, bool gp, std::vector<int> hist, bool direct);
+RcppExport SEXP _coconots_ho_g2(SEXP thetaSEXP, SEXP etaSEXP, SEXP gpSEXP, SEXP histSEXP, SEXP directSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< std::vector<double> >::type theta(thetaSEXP);
+    Rcpp::traits::input_parameter< double >::type eta(etaSEXP);
+    Rcpp::traits::input_parameter< bool >::type gp(gpSEXP);
+    Rcpp::traits::input_parameter< std::vector<int> >::type hist(histSEXP);
+    Rcpp::traits::input_parameter< bool >::type direct(directSEXP);
+    rcpp_result_gen = Rcpp::wrap(ho_g2(theta, eta, gp, hist, direct));
+    return rcpp_result_gen;
+END_RCPP
+}
+// ho_lagsets
+std::vector<int> ho_lagsets(int p);
+RcppExport SEXP _coconots_ho_lagsets(SEXP pSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< int >::type p(pSEXP);
+    rcpp_result_gen = Rcpp::wrap(ho_lagsets(p));
+    return rcpp_result_gen;
+END_RCPP
+}
+// ho_layout_stats
+NumericVector ho_layout_stats(int d, IntegerMatrix win, int K, int ord, bool single);
+RcppExport SEXP _coconots_ho_layout_stats(SEXP dSEXP, SEXP winSEXP, SEXP KSEXP, SEXP ordSEXP, SEXP singleSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< int >::type d(dSEXP);
+    Rcpp::traits::input_parameter< IntegerMatrix >::type win(winSEXP);
+    Rcpp::traits::input_parameter< int >::type K(KSEXP);
+    Rcpp::traits::input_parameter< int >::type ord(ordSEXP);
+    Rcpp::traits::input_parameter< bool >::type single(singleSEXP);
+    rcpp_result_gen = Rcpp::wrap(ho_layout_stats(d, win, K, ord, single));
+    return rcpp_result_gen;
+END_RCPP
+}
+// ho_mem_limit
+double ho_mem_limit(double bytes);
+RcppExport SEXP _coconots_ho_mem_limit(SEXP bytesSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< double >::type bytes(bytesSEXP);
+    rcpp_result_gen = Rcpp::wrap(ho_mem_limit(bytes));
+    return rcpp_result_gen;
+END_RCPP
+}
+// ho_sim_budget
+double ho_sim_budget(double bytes);
+RcppExport SEXP _coconots_ho_sim_budget(SEXP bytesSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< double >::type bytes(bytesSEXP);
+    rcpp_result_gen = Rcpp::wrap(ho_sim_budget(bytes));
+    return rcpp_result_gen;
+END_RCPP
+}
+// ho_sim_notice
+std::string ho_sim_notice();
+RcppExport SEXP _coconots_ho_sim_notice() {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    rcpp_result_gen = Rcpp::wrap(ho_sim_notice());
+    return rcpp_result_gen;
+END_RCPP
+}
+// ho_rates
+std::vector<double> ho_rates(std::vector<double> q, int p, bool nat, bool box);
+RcppExport SEXP _coconots_ho_rates(SEXP qSEXP, SEXP pSEXP, SEXP natSEXP, SEXP boxSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< std::vector<double> >::type q(qSEXP);
+    Rcpp::traits::input_parameter< int >::type p(pSEXP);
+    Rcpp::traits::input_parameter< bool >::type nat(natSEXP);
+    Rcpp::traits::input_parameter< bool >::type box(boxSEXP);
+    rcpp_result_gen = Rcpp::wrap(ho_rates(q, p, nat, box));
+    return rcpp_result_gen;
+END_RCPP
+}
+// ho_rmoments_ref
+std::vector<double> ho_rmoments_ref(int p, std::vector<double> theta, double eta, bool gp, std::vector<int> hist);
+RcppExport SEXP _coconots_ho_rmoments_ref(SEXP pSEXP, SEXP thetaSEXP, SEXP etaSEXP, SEXP gpSEXP, SEXP histSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< int >::type p(pSEXP);
+    Rcpp::traits::input_parameter< std::vector<double> >::type theta(thetaSEXP);
+    Rcpp::traits::input_parameter< double >::type eta(etaSEXP);
+    Rcpp::traits::input_parameter< bool >::type gp(gpSEXP);
+    Rcpp::traits::input_parameter< std::vector<int> >::type hist(histSEXP);
+    rcpp_result_gen = Rcpp::wrap(ho_rmoments_ref(p, theta, eta, gp, hist));
+    return rcpp_result_gen;
+END_RCPP
+}
+// ho_density
+std::vector<double> ho_density(int p, std::vector<double> theta, double eta, bool gp, std::vector<int> hist, int xmax);
+RcppExport SEXP _coconots_ho_density(SEXP pSEXP, SEXP thetaSEXP, SEXP etaSEXP, SEXP gpSEXP, SEXP histSEXP, SEXP xmaxSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< int >::type p(pSEXP);
+    Rcpp::traits::input_parameter< std::vector<double> >::type theta(thetaSEXP);
+    Rcpp::traits::input_parameter< double >::type eta(etaSEXP);
+    Rcpp::traits::input_parameter< bool >::type gp(gpSEXP);
+    Rcpp::traits::input_parameter< std::vector<int> >::type hist(histSEXP);
+    Rcpp::traits::input_parameter< int >::type xmax(xmaxSEXP);
+    rcpp_result_gen = Rcpp::wrap(ho_density(p, theta, eta, gp, hist, xmax));
+    return rcpp_result_gen;
+END_RCPP
+}
+// ho_assess
+NumericMatrix ho_assess(int p, bool gp, NumericVector lambda, NumericVector alpha, double eta, IntegerVector data, int lower, double tol, bool moments, int cores);
+RcppExport SEXP _coconots_ho_assess(SEXP pSEXP, SEXP gpSEXP, SEXP lambdaSEXP, SEXP alphaSEXP, SEXP etaSEXP, SEXP dataSEXP, SEXP lowerSEXP, SEXP tolSEXP, SEXP momentsSEXP, SEXP coresSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< int >::type p(pSEXP);
+    Rcpp::traits::input_parameter< bool >::type gp(gpSEXP);
+    Rcpp::traits::input_parameter< NumericVector >::type lambda(lambdaSEXP);
+    Rcpp::traits::input_parameter< NumericVector >::type alpha(alphaSEXP);
+    Rcpp::traits::input_parameter< double >::type eta(etaSEXP);
+    Rcpp::traits::input_parameter< IntegerVector >::type data(dataSEXP);
+    Rcpp::traits::input_parameter< int >::type lower(lowerSEXP);
+    Rcpp::traits::input_parameter< double >::type tol(tolSEXP);
+    Rcpp::traits::input_parameter< bool >::type moments(momentsSEXP);
+    Rcpp::traits::input_parameter< int >::type cores(coresSEXP);
+    rcpp_result_gen = Rcpp::wrap(ho_assess(p, gp, lambda, alpha, eta, data, lower, tol, moments, cores));
+    return rcpp_result_gen;
+END_RCPP
+}
+// ho_new
+SEXP ho_new(std::vector<int> data, int p);
+RcppExport SEXP _coconots_ho_new(SEXP dataSEXP, SEXP pSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< std::vector<int> >::type data(dataSEXP);
+    Rcpp::traits::input_parameter< int >::type p(pSEXP);
+    rcpp_result_gen = Rcpp::wrap(ho_new(data, p));
+    return rcpp_result_gen;
+END_RCPP
+}
+// ho_eval
+List ho_eval(SEXP prob, NumericVector q, bool nat, bool gp, SEXP xreg, std::string link_function, std::string grad, int cores, bool box, bool mean);
+RcppExport SEXP _coconots_ho_eval(SEXP probSEXP, SEXP qSEXP, SEXP natSEXP, SEXP gpSEXP, SEXP xregSEXP, SEXP link_functionSEXP, SEXP gradSEXP, SEXP coresSEXP, SEXP boxSEXP, SEXP meanSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< SEXP >::type prob(probSEXP);
+    Rcpp::traits::input_parameter< NumericVector >::type q(qSEXP);
+    Rcpp::traits::input_parameter< bool >::type nat(natSEXP);
+    Rcpp::traits::input_parameter< bool >::type gp(gpSEXP);
+    Rcpp::traits::input_parameter< SEXP >::type xreg(xregSEXP);
+    Rcpp::traits::input_parameter< std::string >::type link_function(link_functionSEXP);
+    Rcpp::traits::input_parameter< std::string >::type grad(gradSEXP);
+    Rcpp::traits::input_parameter< int >::type cores(coresSEXP);
+    Rcpp::traits::input_parameter< bool >::type box(boxSEXP);
+    Rcpp::traits::input_parameter< bool >::type mean(meanSEXP);
+    rcpp_result_gen = Rcpp::wrap(ho_eval(prob, q, nat, gp, xreg, link_function, grad, cores, box, mean));
+    return rcpp_result_gen;
+END_RCPP
+}
 
 static const R_CallMethodDef CallEntries[] = {
     {"_coconots_fact", (DL_FUNC) &_coconots_fact, 1},
@@ -475,6 +741,23 @@ static const R_CallMethodDef CallEntries[] = {
     {"_coconots_likelihoodGP2cov", (DL_FUNC) &_coconots_likelihoodGP2cov, 12},
     {"_coconots_likelihoodGP1cov", (DL_FUNC) &_coconots_likelihoodGP1cov, 8},
     {"_coconots_likelihoodAD", (DL_FUNC) &_coconots_likelihoodAD, 9},
+    {"_coconots_simHOmulti", (DL_FUNC) &_coconots_simHOmulti, 11},
+    {"_coconots_simHO", (DL_FUNC) &_coconots_simHO, 10},
+    {"_coconots_simHOcovmulti", (DL_FUNC) &_coconots_simHOcovmulti, 13},
+    {"_coconots_simHOcov", (DL_FUNC) &_coconots_simHOcov, 12},
+    {"_coconots_ho_set_direct_mode", (DL_FUNC) &_coconots_ho_set_direct_mode, 1},
+    {"_coconots_ho_g2", (DL_FUNC) &_coconots_ho_g2, 5},
+    {"_coconots_ho_lagsets", (DL_FUNC) &_coconots_ho_lagsets, 1},
+    {"_coconots_ho_layout_stats", (DL_FUNC) &_coconots_ho_layout_stats, 5},
+    {"_coconots_ho_mem_limit", (DL_FUNC) &_coconots_ho_mem_limit, 1},
+    {"_coconots_ho_sim_budget", (DL_FUNC) &_coconots_ho_sim_budget, 1},
+    {"_coconots_ho_sim_notice", (DL_FUNC) &_coconots_ho_sim_notice, 0},
+    {"_coconots_ho_rates", (DL_FUNC) &_coconots_ho_rates, 4},
+    {"_coconots_ho_rmoments_ref", (DL_FUNC) &_coconots_ho_rmoments_ref, 5},
+    {"_coconots_ho_density", (DL_FUNC) &_coconots_ho_density, 6},
+    {"_coconots_ho_assess", (DL_FUNC) &_coconots_ho_assess, 10},
+    {"_coconots_ho_new", (DL_FUNC) &_coconots_ho_new, 2},
+    {"_coconots_ho_eval", (DL_FUNC) &_coconots_ho_eval, 10},
     {NULL, NULL, 0}
 };
 

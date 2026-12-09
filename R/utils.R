@@ -30,6 +30,36 @@ applyLinkFunctionVec <- function(x, link_function) {
   }
 }
 
+#' The admissible parameter set of the generic models (orders 1 to 4), defined once and
+#' applied by the fit (final estimate and start values), the simulation, the assessment
+#' functions (`coco_ho_assess`), the one-step forecast and `dGP`/`pGP` (`coco_ho_pmf`).
+#' It is the set of the regression (`coco_ho_constraints`): `lambda > 0` (given as a vector
+#' for time-varying rates), `0 <= alpha <= 1`, `0 <= eta <= 1` (GP), `sum(alpha) <= 1`, and
+#' the component rates times `1 - sum(alpha)` nonnegative up to rounding (`-1e-12`).
+#' Returns the coefficients to compute with: on the boundary `sum(alpha) = 1` or `eta = 1`
+#' the kernels are singular, so the limit from the inside (`1 - 1e-12`) is used.
+#' @noRd
+coco_ho_check_par <- function(alpha, eta, gp, p, lambda = NULL) {
+  if (!is.null(lambda) && (any(!is.finite(lambda)) || any(lambda <= 0))) {
+    stop(paste("The innovation rate lambda must be finite and positive",
+               "(with covariates lambda_t = link(x_t' beta) at every t)"))
+  }
+  if (any(!is.finite(c(alpha, eta))) || any(alpha < 0) || any(alpha > 1) ||
+      (gp && (eta < 0 || eta > 1))) {
+    stop("alpha and eta must be between or equal to zero and one")
+  }
+  if (sum(alpha) > 1) stop("The condition sum(alpha) <= 1 is not satisfied")
+  lim <- 1 - 1e-12
+  s <- sum(alpha)
+  if (s > lim) alpha <- alpha * (lim / s)
+  eta <- min(eta, lim)
+  if (any((ho_rates(alpha, p, TRUE) * (1 - sum(alpha)))[-1] < -1e-12)) {
+    stop(sprintf(paste("The alpha parameters imply a negative component rate for order %d",
+                       "(they are outside the admissible region)"), p))
+  }
+  list(alpha = alpha, eta = eta)
+}
+
 #' Parameter checks matching the stops in dGP1()/pGP1() and dGP2()/pGP2(),
 #' applied once instead of on every scalar density call.
 #' @noRd
@@ -62,6 +92,10 @@ validate_gp2_par <- function(lambda, alpha1, alpha2, alpha3, eta) {
 #' error when a computation would need one of them).
 #' @noRd
 COCO_MAX_COUNT <- 170L
+
+# slack 1 - sum(alpha) up to which the autoregressive coefficients count as summing to one (unit root): the
+# slack with which the active-set method of the generic fit treats a constraint as active
+COCO_UNIT_ROOT_TOL <- 1e-7
 
 #' Count values of a data argument (vector, ts, matrix or data frame)
 #' @noRd
@@ -221,22 +255,49 @@ set_julia_threads <- function() {
 #'
 #' @noRd
 coco_default_cores <- function() {
-  cores <- tryCatch(parallel::detectCores(logical = FALSE),
-                    error = function(e) NA_integer_)
-  if (is.na(cores) || cores < 1L) {
-    cores <- tryCatch(parallel::detectCores(logical = TRUE),
+  # detectCores() costs about 4 ms: determined once per session
+  cores <- coco_cache$physical_cores
+  if (is.null(cores)) {
+    cores <- tryCatch(parallel::detectCores(logical = FALSE),
                       error = function(e) NA_integer_)
+    if (is.na(cores) || cores < 1L) {
+      cores <- tryCatch(parallel::detectCores(logical = TRUE),
+                        error = function(e) NA_integer_)
+    }
+    if (is.na(cores) || cores < 1L) cores <- 0L
+    coco_cache$physical_cores <- cores
   }
-  if (is.na(cores) || cores < 1L) {
+  if (cores < 1L) {
     return(1L)
   }
   cores <- max(1L, cores - 1L)
+  # CPUs allocated to the process (batch job, affinity mask): never more threads than these
+  for (v in c("SLURM_CPUS_PER_TASK", "NSLOTS")) {
+    n <- suppressWarnings(as.integer(Sys.getenv(v)))
+    if (length(n) == 1L && !is.na(n) && n >= 1L) cores <- min(cores, n)
+  }
+  if (is.null(coco_cache$nproc)) {   # nproc honours the affinity mask (Linux); one call per session
+    # GNU nproc also reads OMP_NUM_THREADS and OMP_THREAD_LIMIT, which limit OpenMP and say nothing about
+    # the CPUs allocated to the process (OMP_NUM_THREADS=1 is common on clusters): remove them from its environment
+    n <- NA_integer_
+    if (Sys.info()[["sysname"]] == "Linux" && nzchar(Sys.which("nproc")) && nzchar(Sys.which("env"))) {
+      n <- tryCatch(suppressWarnings(as.integer(system2("env", c("-u", "OMP_NUM_THREADS", "-u", "OMP_THREAD_LIMIT", "nproc"),
+                                                        stdout = TRUE, stderr = FALSE)[1L])),
+                    error = function(e) NA_integer_)
+    }
+    coco_cache$nproc <- if (length(n) == 1L && !is.na(n) && n >= 1L) n else 0L
+  }
+  if (coco_cache$nproc >= 1L) cores <- min(cores, coco_cache$nproc)
   limit <- Sys.getenv("_R_CHECK_LIMIT_CORES_")
   if (nzchar(limit) && !identical(tolower(limit), "false")) {
     cores <- min(cores, 2L)
   }
   cores
 }
+
+#' Session cache of values that are expensive to determine
+#' @noRd
+coco_cache <- new.env(parent = emptyenv())
 
 #' Default (Nelder-Mead) constrained fit of cocoReg_cov
 #'
@@ -300,7 +361,7 @@ coco_constr_nm_fit <- function(sta, f, gr, ui, ci, mu, outer.it, outer.eps,
 #' The final acceptance test uses `f`.
 #' @noRd
 coco_polish_fit <- function(fit, f, ui, ci, gr = NULL, ..., fg = NULL,
-                            margin = 1e-8) {
+                            margin = 1e-8, lmm = 5L, maxit = 1000L) {
   dots <- list(...)
   f_eval <- function(p) {
     v <- tryCatch(do.call(f, c(list(p), dots)), error = function(e) NA_real_)
@@ -391,7 +452,7 @@ coco_polish_fit <- function(fit, f, ui, ci, gr = NULL, ..., fg = NULL,
     stats::optim(
       par = start, fn = obj, gr = obj_gr, method = "L-BFGS-B",
       lower = lower, upper = upper,
-      control = list(maxit = 1000, factr = 1e5, ndeps = rep(1e-6, n_par))
+      control = list(maxit = maxit, factr = 1e5, ndeps = rep(1e-6, n_par), lmm = lmm)
     ),
     error = function(e) NULL
   )
@@ -448,7 +509,7 @@ coco_polish_fit <- function(fit, f, ui, ci, gr = NULL, ..., fg = NULL,
 coco_fit_lbfgsb_checked <- function(sta, f, gr, fgh, ui, ci, fallback, ...,
                                     fg = NULL, margin = 1e-8, tol_dec = 1e-6,
                                     tol_bound = 1e-7, tol_slack = 1e-6,
-                                    newton_steps = 2L) {
+                                    newton_steps = 2L, lmm = 5L) {
   dots <- list(...)
   f_eval <- function(p) {
     v <- tryCatch(do.call(f, c(list(p), dots)), error = function(e) NA_real_)
@@ -504,7 +565,7 @@ coco_fit_lbfgsb_checked <- function(sta, f, gr, fgh, ui, ci, fallback, ...,
   }
 
   fit <- coco_polish_fit(list(par = sta, value = val_sta), f, ui, ci, gr = gr,
-                         ..., fg = fg, margin = margin)
+                         ..., fg = fg, margin = margin, lmm = lmm)
   p <- as.numeric(unlist(fit$par, use.names = FALSE))
   fp <- f_eval(p)
   if (length(p) != n_par || any(!is.finite(p)) || !feasible(p) || !is.finite(fp)) {
@@ -562,4 +623,96 @@ coco_ad_derivs <- function(par, data, type, order, seasonality, xreg = NULL,
   likelihoodAD(as.numeric(par), as.integer(order), identical(type, "GP"), data,
                as.integer(seasonality[1]), as.integer(seasonality[2]), xreg,
                link_function, as.integer(deriv))
+}
+
+#' Stop if the julia backend is requested for a fitted model of order 3 or 4,
+#' for which only the RCPP backend is available.
+#' @noRd
+coco_check_order_supported <- function(coco, fun, julia = FALSE) {
+  if (isTRUE(julia) && !is.null(coco$order) && coco$order > 2) {
+    stop(sprintf("%s is not yet available for models of order %d with julia = TRUE.",
+                 fun, coco$order), call. = FALSE)
+  }
+  invisible(NULL)
+}
+
+#' @noRd
+coco_check_order <- function(order) {
+  if (!(order %in% 1:4)) stop("Option 'order' must be 1, 2, 3 or 4")
+  invisible(NULL)
+}
+
+#' Validate the data argument of cocoReg: numeric (not character, factor or
+#' list), one series (vector, ts, one-column matrix or data frame), finite,
+#' non-negative integers, not all equal (a constant series, in particular an all-zero one, is not identified).
+#' Returns the data unchanged.
+#' @noRd
+coco_check_data <- function(data) {
+  if (is.data.frame(data) || is.matrix(data)) {
+    if (ncol(data) != 1) stop("'data' must be a single time series (one column)", call. = FALSE)
+    x <- if (is.data.frame(data)) data[[1]] else data
+  } else {
+    x <- data
+  }
+  if (!is.numeric(x) || is.factor(x)) stop("'data' must be a numeric vector of counts", call. = FALSE)
+  x <- as.numeric(x)
+  if (anyNA(x) || any(!is.finite(x))) stop("'data' must not contain NA, NaN or infinite values", call. = FALSE)
+  if (any(x < 0)) stop("'data' must contain non-negative counts", call. = FALSE)
+  if (any(x != round(x))) stop("'data' must contain integer counts", call. = FALSE)
+  if (length(x) >= 2L && min(x) == max(x)) {
+    stop(sprintf(paste("'data' is constant (every observation equals %s): the model is not identified for such data.",
+                       "The likelihood is largest at an innovation rate of zero with the autoregressive",
+                       "coefficients summing to one (a unit root), which is not an estimate of the data-generating process."),
+                 format(x[1L])), call. = FALSE)
+  }
+  invisible(data)
+}
+
+#' Coerce a covariate argument (matrix, data frame or plain vector) to a
+#' numeric matrix with one row per time point (a vector is one column) and
+#' check that it is finite and, if n is given, has n rows.
+#' @noRd
+coco_as_xreg <- function(xreg, n = NULL, arg = "xreg") {
+  if (is.null(xreg)) return(NULL)
+  if (is.data.frame(xreg)) xreg <- as.matrix(xreg)
+  if (is.null(dim(xreg))) xreg <- matrix(xreg, ncol = 1)
+  if (length(dim(xreg)) != 2) stop(sprintf("'%s' must be a numeric vector or matrix", arg), call. = FALSE)
+  if (!is.numeric(xreg)) stop(sprintf("'%s' must be numeric", arg), call. = FALSE)
+  if (ncol(xreg) == 0) stop(sprintf("'%s' must have at least one column", arg), call. = FALSE)
+  if (anyNA(xreg) || any(!is.finite(xreg))) stop(sprintf("'%s' must not contain NA, NaN or infinite values", arg), call. = FALSE)
+  if (!is.null(n) && nrow(xreg) != n) {
+    stop(sprintf("'%s' has %d rows but the data have %d observations", arg, nrow(xreg), as.integer(n)), call. = FALSE)
+  }
+  xreg
+}
+
+# Warning about window tables above the memory budget of the simulators (recorded by simHOmulti and
+# simHOcovmulti, see the C++ comment at HO_SIM_BUDGET); none in the usual case.
+coco_ho_sim_notice <- function() {
+  msg <- ho_sim_notice()
+  if (nzchar(msg)) warning(paste("coconots:", msg), call. = FALSE)
+  invisible(NULL)
+}
+
+# Inverse of the Hessian of the dedicated (legacy) fits. A numerically singular Hessian (an estimate at the
+# unit root, where the Hessian has almost rank one) gives a matrix of NA and a warning instead of an error.
+coco_solve_hessian <- function(hes) {
+  tryCatch(solve(hes), error = function(e) {
+    warning("The Hessian at the estimate is numerically singular; standard errors are not available.", call. = FALSE)
+    matrix(NA_real_, nrow(hes), ncol(hes))
+  })
+}
+
+# Evaluations of the likelihood and its gradient of a fit of order 3 or 4 that finished took 100 to 300 (a
+# value-only evaluation costs about a third of one with gradient); fits that need more exist. Message once
+# per fit if the time of this many evaluations, from the time of the first value-only evaluation, is at least
+# `min_minutes`. Returns the estimate in minutes (invisibly).
+coco_ho_cost_note <- function(sec_value, order, evals = 300, min_minutes = 3) {
+  minutes <- 3 * sec_value * evals / 60
+  if (is.finite(minutes) && minutes >= min_minutes) {
+    message(sprintf(paste0("An evaluation of the likelihood and its gradient of this order-%d model takes about %.1f s. ",
+                           "A fit needs several hundred evaluations or more: expected time %.0f minutes or longer."),
+                    as.integer(order), 3 * sec_value, minutes))
+  }
+  invisible(minutes)
 }

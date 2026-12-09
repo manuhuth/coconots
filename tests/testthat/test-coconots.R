@@ -222,7 +222,7 @@ test_that("GP2Works_constr", {
   set.seed(123499)
   data <- cocoSim(order = 2, type = "GP", par = par, length = length)
   
-  fit <- cocoReg(order = 2, type = "GP", data = data, constrained.optim = FALSE)
+  fit <- cocoReg(order = 2, type = "GP", data = data, constrained.optim = FALSE, legacy = TRUE)
   expect_no_error(fit)
 })
 
@@ -232,7 +232,7 @@ test_that("Poisson2Works_constr", {
   set.seed(12347)
   data <- cocoSim(order = 2, type = "Poisson", par = par, length = length)
   
-  fit <- cocoReg(order = 2, type = "Poisson", data = data, constrained.optim = FALSE)
+  fit <- cocoReg(order = 2, type = "Poisson", data = data, constrained.optim = FALSE, legacy = TRUE)
   expect_no_error(fit)
 })
 
@@ -242,7 +242,7 @@ test_that("GP1Works_constr", {
   set.seed(12341)
   data <- cocoSim(order = 1, type = "GP", par = par, length = length)
   
-  fit <- cocoReg(order = 1, type = "GP", data = data, constrained.optim = FALSE)
+  fit <- cocoReg(order = 1, type = "GP", data = data, constrained.optim = FALSE, legacy = TRUE)
   expect_no_error(fit)
 })
 
@@ -252,7 +252,7 @@ test_that("Poisson1Works_constr", {
   set.seed(12345)
   data <- cocoSim(order = 1, type = "Poisson", par = par, length = length)
   
-  fit <- cocoReg(order = 1, type = "Poisson", data = data, constrained.optim = FALSE)
+  fit <- cocoReg(order = 1, type = "Poisson", data = data, constrained.optim = FALSE, legacy = TRUE)
   expect_no_error(fit)
 })
 
@@ -269,7 +269,7 @@ test_that("Poisson1Works_cov_constr", {
   data <- cocoSim(order = 1, type = "Poisson", par = par,
                       xreg = cov, length = length)
   
-  fit <- cocoReg(order = 1, type = "Poisson", data = data, xreg = cov, constrained.optim = FALSE)
+  fit <- cocoReg(order = 1, type = "Poisson", data = data, xreg = cov, constrained.optim = FALSE, legacy = TRUE)
   expect_no_error(fit)
 })
 
@@ -285,7 +285,7 @@ test_that("GP1Works_cov_constr", {
   data <- cocoSim(order = 1, type = "GP", par = par,
                       xreg = cov, length = length)
   
-  fit <- cocoReg(order = 1, type = "GP", data = data, xreg = cov, constrained.optim = FALSE)
+  fit <- cocoReg(order = 1, type = "GP", data = data, xreg = cov, constrained.optim = FALSE, legacy = TRUE)
   expect_no_error(fit)
 })
 
@@ -302,7 +302,7 @@ test_that("GP2Works_cov_uncosntrained", {
                       xreg = cov, length = length)
   
   fit <- cocoReg(order = 2, type = "GP", data = data, xreg = cov,
-                 constrained.optim = FALSE)
+                 constrained.optim = FALSE, legacy = TRUE)
   expect_no_error(fit)
 })
 
@@ -318,7 +318,7 @@ test_that("Poisson2Works_cov_constr", {
   data <- cocoSim(order = 2, type = "Poisson", par = par,
                       xreg = cov, length = length)
   
-  fit <- cocoReg(order = 2, type = "Poisson", data = data, xreg = cov, constrained.optim = FALSE)
+  fit <- cocoReg(order = 2, type = "Poisson", data = data, xreg = cov, constrained.optim = FALSE, legacy = TRUE)
   expect_no_error(fit)
 })
 
@@ -597,13 +597,15 @@ test_that("counts above 170 are rejected with an informative error", {
   expect_lte(max(fc[[1]]$x), 170)
 })
 
-test_that("non-finite predictive pmf values raise an error instead of NaN/Inf scores", {
-  # GP innovation pmf at x = 170 with eta = 0.95: pow(lambda + 170 eta, 169)
-  # overflows in double precision
+test_that("predictive pmf values that overflow in the plain recursion are evaluated on the log scale", {
+  # GP innovation pmf at x = 170 with eta = 0.95: pow(lambda + 170 eta, 169) overflows in double
+  # precision. The plain evaluation gave an error (non-finite pmf); the log-scale fallback (#23) gives
+  # finite scores.
   coco <- list(ts = c(0, 170, 0, 3), par = c(1, 0.5, 0.95), type = "GP", order = 1,
                cov = NULL, likelihood = -100, link_function = "log")
   class(coco) <- "coco"
-  expect_error(cocoScore(coco), "predictive pmf is not finite")
+  sc <- cocoScore(coco)
+  expect_true(all(is.finite(unlist(sc))))
 })
 
 test_that("dR2_vec terminates on the finite support of R given (y, z)", {
@@ -618,7 +620,7 @@ test_that("dR2_vec terminates on the finite support of R given (y, z)", {
   set.seed(20261106)
   sim <- cocoSim(order = 2, type = "Poisson", par = c(1, 0.2, 0.1, 0.1), length = 100)
   fit <- cocoReg(order = 2, type = "Poisson", data = sim)
-  res <- cocoResid(fit, val.num = 1e-17)
+  res <- cocoResid(fit)
   expect_true(all(is.finite(res$fitted)))
   expect_length(res$fitted, 98)
 })
@@ -823,9 +825,9 @@ test_that("default_start_reference reproduces the default start of cocoReg (R)",
     m <- start_test_models[[i]]
     set.seed(4200 + i)
     data <- cocoSim(order = m$order, type = m$type, par = m$par, length = 150)
-    fit_default <- suppressWarnings(cocoReg(order = m$order, type = m$type,
+    fit_default <- suppressWarnings(cocoReg(order = m$order, type = m$type, legacy = TRUE,
                                             data = data))
-    fit_start <- cocoReg(order = m$order, type = m$type, data = data,
+    fit_start <- cocoReg(order = m$order, type = m$type, data = data, legacy = TRUE,
                          start = default_start_reference(m$type, m$order, data)$r)
     expect_equal(fit_start$par, fit_default$par, tolerance = 1e-8)
   }
@@ -1131,8 +1133,8 @@ test_that("order-1 likelihood, densities, residuals and PIT are finite at alpha 
   set.seed(20261114)
   datac <- cocoSim(order = 1, type = "GP", par = c(0.3, 0.2, 0.4, -0.2), xreg = cov,
                    length = length)
-  fit <- cocoReg(order = 1, type = "GP", data = data)
-  fitc <- cocoReg(order = 1, type = "GP", data = datac, xreg = cov)
+  fit <- cocoReg(order = 1, type = "GP", data = data, legacy = TRUE)
+  fitc <- cocoReg(order = 1, type = "GP", data = datac, xreg = cov, legacy = TRUE)
   for (case in list(list(fit = fit, i = 2), list(fit = fitc, i = 1))) {
     for (b in list(list(a = 0, a_in = 1e-12, ts = NULL),
                    list(a = 1, a_in = 1 - 1e-12, ts = data_up))) {

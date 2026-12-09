@@ -43,6 +43,7 @@
 #' @export
 
 cocoPit <- function(coco, J = 10, conf.alpha = 0.05, julia=FALSE) {
+  coco_check_order_supported(coco, "cocoPit", julia)
   start.time <- Sys.time()
   # conf.alpha is used directly below: the R branch assigns the model
   # parameter alpha (order 1), which must not replace the confidence level
@@ -64,6 +65,16 @@ cocoPit <- function(coco, J = 10, conf.alpha = 0.05, julia=FALSE) {
     J_test <- J
     u <- getJuliaValue(coco_pit, "bins")
     d <- getJuliaValue(coco_pit, "Pit_values")
+  } else if (coco_use_generic(coco)) {
+    data <- coco$ts
+    par <- coco$par
+    J_test <- J
+    u <- seq(0, 1, length = J + 1)
+    res <- coco_ho_assess(coco)
+    tmat <- (matrix(u, nrow(res), J + 1, byrow = TRUE) - res[, 4]) / (res[, 5] - res[, 4])
+    tmat[is.na(tmat)] <- 1
+    d <- diff(colMeans(pmin(pmax(tmat, 0), 1)))
+    u <- u[-1]
   } else {
 
   data <- coco$ts
@@ -245,6 +256,7 @@ cocoPit <- function(coco, J = 10, conf.alpha = 0.05, julia=FALSE) {
   end.time <- Sys.time()
 
   time <- end.time - start.time
+  J <- J_test + 1  # stored as bins + 1 on every path (print and summary subtract 1)
   list_out <- list(
     "type" = coco$type, "order" = coco$order, "ts" = coco$ts, "alpha" = conf.alpha,
     "par" = par, "PIT values" = d, "duration" = time, "p_value" = pval,

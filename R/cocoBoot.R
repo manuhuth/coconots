@@ -8,7 +8,10 @@
 #' @param julia_seed Seed for the \proglang{julia} implementation. Only used if \proglang{julia} equals TRUE
 #' @return an object of class cocoBoot. It contains the bootstrapped confidence intervals
 #' of the autocorrelations and information on the model specifications.
-#' @details Bootstrap-generated acceptance envelopes for the autocorrelation function provides an overall evaluation by comparing it with the sample autocorrelation function in a joint plot. 
+#' @details If the fitted \code{alpha} sum to one or the fitted model implies a mean count above the largest supported count 170, the function stops with an error before simulating, see \code{\link{cocoSim}}.
+#' @details For orders 3 and 4 the replicates are simulated with the multi-path simulator of \code{\link{cocoSim}}, whose memory behaviour applies: tables and caches stay within 2 GB, and one window table of a rare history of large counts may need more (up to 8 GB, with a warning that names its size and history). Beyond that the call stops with an error naming the history.
+#' Bootstrap-generated acceptance envelopes for the autocorrelation function provides an overall evaluation by comparing it with the sample autocorrelation function in a joint plot. 
+#' On the RCPP backend, the replicates of a fit with \code{legacy = FALSE} (the default of \code{\link{cocoReg}}; all orders) are simulated by the generic simulator in one multi-path call: without covariates each replicate starts from the exact stationary law of the window and no burn-in is used, with covariates each replicate starts from the first \code{order} observations. A fit with \code{legacy = TRUE} (orders 1 and 2) uses the dedicated simulators of earlier versions (burn-in of 200 observations without covariates).
 #' @importFrom forecast Acf
 #' @importFrom matrixStats rowQuantiles
 #' @importFrom ggplot2 autoplot
@@ -29,6 +32,7 @@
 cocoBoot <- function(coco, numb.lags = 21, rep.Bootstrap = 1000,
                  conf.alpha = 0.05, julia = FALSE, julia_seed = NULL
                  ) {
+  coco_check_order_supported(coco, "cocoBoot", julia)
   start.time <- Sys.time()
   confidence <- 1 - conf.alpha
   if ((confidence <= 0) | (confidence >= 1)) {
@@ -85,7 +89,10 @@ cocoBoot <- function(coco, numb.lags = 21, rep.Bootstrap = 1000,
     # alignment and draw order of the random numbers) and its ACF is the
     # stats::acf estimate forecast::Acf returned, so the procedure is
     # unchanged; the thinning distributions are memoized across replicates.
-    if ((is.null(coco$cov)) ) {
+    use_generic <- coco_use_generic(coco)
+    if (use_generic) {
+      ac <- coco_ho_boot_acf(coco, nlags, nB)
+    } else if ((is.null(coco$cov)) ) {
       # cocoSim(length = T + 10) with its burn-in of 200, first 10 values dropped
       bootCheckParBase(coco$type, coco$order, par)
       gp <- coco$type == "GP"
@@ -101,7 +108,7 @@ cocoBoot <- function(coco, numb.lags = 21, rep.Bootstrap = 1000,
     }
 
 
-    if (!is.null(coco$cov)) {
+    if (!use_generic && !is.null(coco$cov)) {
       # cocoSim(length = T, xreg = xreg) without burn-in
       xreg <- as.matrix(coco$cov)
       link_function <- coco$link_function
@@ -135,7 +142,7 @@ cocoBoot <- function(coco, numb.lags = 21, rep.Bootstrap = 1000,
 
   } #end julia
   acfdata <- forecast::Acf(data, plot = FALSE, lag.max = numb.lags)$acf[2:(numb.lags + 1)]
-  confidence_bands <- data.frame(matrixStats::rowQuantiles(ac, probs = c((1-confidence)/2, 1-(1-confidence)/2)))
+  confidence_bands <- data.frame(matrixStats::rowQuantiles(ac, probs = c((1-confidence)/2, 1-(1-confidence)/2), drop = FALSE))
   df_plot <- cbind(acfdata, 1:numb.lags, confidence_bands)
   colnames(df_plot) <- c("y", "x", "lower", "upper")
   
@@ -263,7 +270,7 @@ bootCheckParBase <- function(type, order, par) {
   if (par[1] <= 0) {
     stop("lambda must be a positive reel number")
   }
-  if (!((all(par[-1] > 0)) & all(par[-1] < 1))) {
+  if (!((all(par[-1] >= 0)) & all(par[-1] < 1))) {
     stop(" The autoregressive parameters and eta must be between zero and one")
   }
   n_par <- (if (type == "GP") 3 else 2) + 2 * (order - 1)

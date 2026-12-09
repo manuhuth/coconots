@@ -2,8 +2,9 @@
 #' @description The function computes log, quadratic and ranked probability scores for assessing relative performance of a fitted model.
 #' @param coco An object of class coco
 #' @param max_x An integer which is used as the maximum count for the computation
-#'  of the score (default: `50`)
-#' @param julia if TRUE, the scores are computed with \proglang{julia} (default: FALSE).
+#'  of the score (default: `50`). For orders 3 and 4 it is the smallest upper limit of the summation range,
+#'  which is extended until the predictive pmf carries a mass of at least 1 - 1e-10 (at most 170).
+#' @param julia if TRUE, the scores are computed with \proglang{julia} (default: FALSE); not available for orders 3 and 4.
 #' @return a list containing the log score, quadratic score and ranked probability score.
 #' @details Scoring rules assign a numerical score based on the predictive
 #'  distribution and the observed data  to measure the quality of probabilistic predictions.
@@ -43,6 +44,7 @@
 #' @export
 
 cocoScore <- function(coco, max_x = 50, julia=FALSE) {
+  coco_check_order_supported(coco, "cocoScore", julia)
   
   # the pmf is evaluated on 0..max(max_x, x_t), so max_x is bounded by the
   # largest supported count; at least one transition must be scored
@@ -64,6 +66,11 @@ cocoScore <- function(coco, max_x = 50, julia=FALSE) {
                 "aic" = 2*length(coco$par) - 2 * coco$likelihood,
                 "bic" = length(coco$par) * log(length(coco$ts)) - 2 * coco$likelihood
                 ))
+  } else if (coco_use_generic(coco)) {
+    res <- coco_ho_assess(coco, lower = max_x)
+    list_out <- list("log.score" = mean(-log(res[, 1])),
+                     "quad.score" = mean(-2 * res[, 1] + res[, 2]),
+                     "rps.score" = mean(res[, 3]))
   } else {
   T <- length(coco$ts)
   par <- coco$par

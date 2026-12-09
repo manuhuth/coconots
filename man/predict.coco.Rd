@@ -33,7 +33,7 @@
 
 \item{epsilon}{If max is NULL, epsilon determines the range of the support that is used by subsequent automatic plotting using R's plot() function.}
 
-\item{xcast}{An optional matrix of covariate values for the forecasting. If \code{NULL}, the function assumes no covariates.}
+\item{xcast}{An optional matrix of covariate values for the forecasting (one row per step; a vector is read as one covariate over the steps, or as the covariates of one step if the model has several). If \code{NULL}, the function assumes no covariates.}
 
 \item{decimals}{Number of decimal places for the forecast probabilities}
 
@@ -48,6 +48,7 @@ A \code{cocoForecastCollection} object (list of \code{cocoForecast} objects, one
 Computes the k-step ahead forecast (distributions) using the models in the coconots package.
 }
 \details{
+For \code{k > 1} the function simulates from the fitted model and stops with an error, before simulating, if the autoregressive coefficients sum to one or the model implies a mean count above the largest supported count 170 (see \code{\link{cocoSim}}). The one-step forecast stops with an error if less than half of the predictive probability lies on the supported counts 0, ..., 170 (an innovation rate far above the count limit); with an explicit \code{max} no such check is made.
 Returns forecasts for each mass point of the k-step ahead
 distribution for the fitted model. The exact predictive distributions for
 one-step ahead predictions for
@@ -55,7 +56,8 @@ the models included here are provided in Jung and Tremayne (2011), maximum
 likelihood estimates replace the true model parameters.
 For k>1 forecast distributions are estimated using a parametric bootstrap. See Jung and Tremanye (2006).
 Out-of-sample values
-for covariates can be provided, if necessary.
+for covariates can be provided, if necessary. The paths of the bootstrap are simulated by the generic simulator for a fit with \code{legacy = FALSE} and by the dedicated simulators for a fit with \code{legacy = TRUE} (orders 1 and 2). Models of order 3 and 4 are forecast with the RCPP
+backend only (\code{julia = TRUE} is not available for them).
 
 for k > 1
 }

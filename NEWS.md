@@ -1,7 +1,135 @@
-# coconots 2.0.5
+# coconots (development version)
 
+## Fit of orders 3 and 4 (evaluations)
+
+* The generic fit no longer repeats an evaluation at a point it has evaluated with at least the derivatives asked for (the value at the start was computed three times, the value at the end of the Newton method once more, and L-BFGS-B returns to the same boundary point in a line search), and the Newton method returns the derivatives of the point it ends at also without a certificate, so that the estimate needs no second Hessian when that point is the estimate. The results are bit-identical to those of the previous version (300 simulated series, orders 1 to 4, with and without covariates, boundary and near-unit-root series included: likelihood and parameters equal to 1e-17). In the five slow fits of a robustness study (orders 3 and 4 with large or trending counts) the gradient evaluations fall by 0 to 16 percent and the Hessians by 0 to 2 of 2 to 4; time at 14 threads by 6 to 20 percent.
+* For series with a table cost `mean(prod(window + 1))` above 5000 the active-set Newton method starts on the face of the constraints that are active at the L-BFGS-B point (the move that its first step makes in any case); the derivatives of its last point are then those of the estimate, and the Hessian that was evaluated once more after the final projection is saved.
+* A fit whose Hessian tables are above the memory cap (twice the size of those of the gradient) now ends at once with the error that the Hessian gave after the L-BFGS-B stage (an order-3 fit with counts around 100: the error came after 25 minutes, now after one evaluation).
+* Documented and not changed: an earlier hand-over to the Newton method (after 60 L-BFGS-B iterations), a looser `factr`, the memory of L-BFGS-B, a scaling of the box coordinates from the Hessian at the start and L-BFGS-B in the coordinates of the stationary mean needed as many or more evaluations (the Newton method then needs 34 to 42 Hessians to find the active set).
+
+## Window tables of orders 3 and 4 (simulators)
+
+* The early size bound of a window table (error "needs at least ...") now also exists for Poisson models (before only for Generalized Poisson), and it is tighter for unequal counts under both rules: the states reached while the leader is reduced, together with the states reached after it, with the closure of the next leader counted as well. All bounds are lower bounds of the size counted after the closure is built, so what was accepted before is accepted now. The size counted no longer includes the length of the prefix index left by an earlier build in a reused workspace; it is now the same for every history, never larger than before, and so some tables refused before at the limit are accepted.
+* A simulation step whose next table exceeds the limit first tries the largest extent that fits (the bytes of the size check are linear in the extent, slope 8 times the number of prefixes of the closure) and stops only if the draw lies beyond that table too; before, the error came as soon as the next table, larger by half, did not fit although the draw was within the largest table that did. The values drawn do not depend on the extent of a table.
+* The fill of a window table in the simulators (`cocoSim`, `cocoBoot` and the k-step forecast at orders 3 and 4; the runs of one level of the recursion are independent) uses several threads for tables of at least 20000 cells and enough work (`cores` of `simHOmulti`/`simHOcovmulti`, set to `coco_default_cores()`). Four counts of 60 at order 4, Generalized Poisson, took about 15 s on one core and about 4 s on 8; four counts of 70 about 210 s and 35 s. Draws are identical for every number of threads and to those of the previous version.
+
+## Bug fixes
+
+* Generic fit of the Generalized Poisson model of order 2 (`legacy = FALSE`): when the fitted coefficient of the lag set {1, 2} (`alpha3`) is 0, the fit takes one more run from a start with 0.3 on that set and `eta` 0.2 and keeps the result if the likelihood is higher. The likelihood can have a second local maximum with `alpha3` and `eta` positive next to the boundary maximum where the default start ends (found in 2 of 448 Generalized Poisson order-2 fits of a smoke experiment, log-likelihood higher by 0.28 and 1.67; the dedicated fit had reached it). The experiment found no other change; the extra run applies to 102 of the 448 fits and the fits take 33 percent longer on average (0.16 to 0.22 s). No further local maximum was found by 25 random starts per series.
+* Generic fit of orders 3 and 4 (`legacy = FALSE`): the active-set Newton method could cycle at a degenerate vertex until its iteration limit, so that the optimality check failed and the estimate was not a maximum (mostly order 4 near the unit root). In a smoke sample of 110 simulated series on which an earlier version failed the check, 23 still failed before this change and 3 fail now (Generalized Poisson fits with `eta` 0.9, and one boundary vertex with a singular Hessian); the likelihood of the fits that now pass is higher than before. Cause: a row of the active set was released by its multiplier at the minimiser of the quadratic model, which contains the term `H s` of the move onto the face (curvature of order 1e13 near the unit root) and need not have the sign of the multiplier at the current point; the step then did not leave the released row and was blocked by it at length zero, the row was activated again and released again. Now, after a step of length zero, a row is released only if its multiplier at the current point is negative too, the multipliers at the current point are used when the reduced Hessian is indefinite, a damped step that does not leave the released row is replaced by the projected gradient, and a row violated by rounding blocks at length zero instead of at a negative step length. Fits that were certified before are unchanged, and so is the speed (smoke sample of 100 regular series, orders 1 to 4, with and without covariates: likelihood and parameters unchanged to 1e-8 except one fit whose likelihood is higher by 2e-7).
+* Orders 3 and 4: a window table that exceeds the memory limit is refused before its closure is built when a lower bound of its size (the states reached by the leader steps alone, exact for equal counts) already exceeds the limit (error "needs at least ...", after minutes before: four counts of 100 took about 80 s), and while the closure is built as soon as the prefixes and cells counted so far exceed it. The closure takes only the steps of size 1 (the larger steps are repeated ones), which gives the same sets and run lengths and builds them 2 to 8 times faster. A simulation step whose table does not contain the draw extends the next table by the probability mass still missing instead of by half, so that a history far above the mean needs fewer, not ever larger, tables (#24). Draws, densities, likelihoods and assessment columns are unchanged.
+
+* Dedicated (legacy) order-1/2 fits: a numerically singular Hessian at the estimate (unit root) gives `NA` standard errors and a warning instead of an error from `solve()`.
+* Orders 3 and 4: the simulators (`cocoSim`, `cocoBoot`, k-step forecasts) keep tables, cache and box within one budget of 2 GB, release them before and after a window table that exceeds it, hand the freed memory back to the system, warn with the size and the history of such a table, and name the history, path and time in the error of a table above the limit (#24). Draws are unchanged. The memory behaviour is documented in `cocoReg`, `cocoSim` and `cocoBoot`.
+
+* Dedicated order-1 and order-2 code (`legacy = TRUE`, `cocoScore()`, `cocoPit()`, `predict()` and `cocoBoot()` for such fits, and the internal `dGP1`, `dGP2`, `pGP2`, `dR2`): the densities, likelihoods (with and without covariates, also their gradients and Hessians) and simulators returned `NaN`, `Inf` or 0 where the order-2 normaliser `P(y, z)` falls below the smallest double (alpha sum close to 1, so that the mean count is some hundred) or where the pow/exp tables overflow (large counts at large rates, and order 1 with `eta` near 1 at counts near 170). Where the plain evaluation is not usable (normaliser zero, subnormal or not finite, or a non-finite result) the same quantities are now evaluated as sums of logarithms; all other values are bit-identical to before. Reported as #23.
+
+* `legacy = TRUE` with covariates and the identity link: a point with `lambda_t <= 0` is no longer evaluated as a probability (the expression exceeded 1 there and produced log-likelihoods above 0, e.g. +613, with every `lambda_t` negative); such an observation now contributes the penalty `log(1e-12)` like the existing guard for a non-positive likelihood. Fits whose `lambda_t` stay positive are unchanged.
+
+* Generic fit (`legacy = FALSE`) near the unit root and at the kinks of the identity and relu link ended below the likelihood of the dedicated fit in 0.2 percent of the comparisons of a simulation study (almost always with `sum(alpha)` near 1; issue 22). Causes and changes: (1) the natural parameters `(lambda, alpha)` are singular at `sum(alpha) = 1` (the curvature in the direction of `lambda` is of order 1e17 and the damped Newton step of that scale did not move); the Newton method continues, after a failed certificate, in coordinates with the stationary mean `lambda / (1 - sum(alpha))` in place of `lambda` (`beta / (1 - sum(alpha))` for covariates with the identity and relu link), in which the likelihood is smooth up to the unit root; (2) an indefinite or singular reduced Hessian is handled by the step with the absolute values of its eigenvalues and, at a stationary point, a step along the direction of most negative curvature (instead of a shift of the order of the largest curvature); (3) with the identity and relu link the rows `x_t' beta >= 0` are constraints of the Newton method (relu: the optimiser could stop on the plateau where `lambda_t` is at its floor for all `t`); (4) the fit is repeated once from a start with the mass on the single-lag sets and `sum(alpha) = 0.98` when the fit has `sum(alpha) >= 0.75`, because the likelihood can have a second local maximum next to the unit root, and the restarts after a failed certificate continue in the new coordinates. The likelihood of fits that already reached a certified maximum is unchanged. The identity-link fits of the dedicated code can have `lambda_t <= 0` (the dedicated kernels do not reject it and the Generalized Poisson expression is then not a probability), and thus log-likelihoods above 0.
+
+* Models at the unit root no longer make `cocoBoot()`, `cocoSim()` and `predict()` with `k > 1` run for hours. The generic simulator (all orders, with and without covariates; also used by `cocoBoot()` and the k-step forecast) runs an upper bound of the mean count, `m_t = sum(alpha) * max(m_{t-1}, ..., m_{t-p}) + lambda_t / (1 - eta)`, forward from the start values and stops with an error naming the cause, before drawing any random number, if `1 - sum(alpha) <= 1e-7` (unit root: the stationary mean is not finite, whatever the horizon) or if the bound is not finite or exceeds the largest supported count 170 at some simulated step (without covariates: the stationary mean `lambda / ((1 - sum(alpha)) (1 - eta))` is above 170). A huge innovation rate (for example `beta` of 340 with the log link) is reported in the same way instead of as "negative or missing counts in the simulation history". Draws of models that pass the check are unchanged. `cocoReg()` warns when the fitted alpha sum is at 1 (`1 - sum(alpha) <= 1e-7`).
+
+* `predict()` with `k = 1` (without explicit `max`) stops with an error if less than half of the predictive probability lies on the counts 0 to 170 (it used to return a density of zeros or `NaN` without a message when `lambda_t` is far above the count limit).
+
+* `cocoReg()` rejects a constant series (an all-zero series included) at entry on all paths (generic, `legacy = TRUE`, Julia, with and without `xreg`) with the message that the model is not identified for such data. All such fits ended at an innovation rate of zero with the autoregressive coefficients summing to one (a unit root); all-zero series previously failed late with "lambda must be finite and positive".
+
+* `cocoResid()` and the assessment of models with covariates (and of histories whose box is too large to share) no longer stop with a memory error on machines with many cores: the number of threads is bounded by the memory budget (each thread holds one table), at least one thread always works. `coco_default_cores()` (default of `cores`) also respects the CPUs allocated to the process (`SLURM_CPUS_PER_TASK`, `NSLOTS`, the affinity mask on Linux); `OMP_NUM_THREADS` and `OMP_THREAD_LIMIT` are ignored (they limit OpenMP, not the CPUs allocated, and GNU `nproc` would otherwise follow them). Results do not depend on the number of threads.
+
+* `dGP()`, `pGP()` and the assessment functions of the generic implementation returned `Inf` or `NaN` for large past counts at small rates (the recursion tables underflow in double precision). The tables are now recomputed in an extended exponent range when they leave the range of double; results inside the range are unchanged.
+
+* `cocoReg()` validates `data` (numeric, finite, non-negative integers) and `xreg` (numeric, finite, one row per observation) at entry on all paths, with messages. A plain vector as `xreg` (also `xcast` of `predict()` and `xreg` of `cocoSim()`) is a one-column matrix, so `coef()`, `vcov()`, `predict()` and `cocoBoot()` work on such fits.
+
+* Series with a count of 170 can be scored, resolved and forecast at orders 2 to 4: the carried-over part of a history is limited to the count cap (counts above it are outside the model) instead of raising a count error from a history sum above 170. The predictive pmf is then truncated, with the existing warning.
+
+* Identity link: the generic likelihood is infinite where some `lambda_t = x_t' beta` is not positive, so the optimiser can no longer leave the admissible region (a fit with `beta` of order 1e15 and negative `lambda_t` is no longer returned); `cocoReg()` stops with a message if `lambda_t` is not positive at the starting values.
+
+* Generic fit near the unit root: the projection onto the active face moved estimates by O(1) in the likelihood; the Newton step handles an indefinite reduced Hessian by a damped step, and after a failed certificate the fit restarts at most twice from starting values with shrunk alphas and keeps the better result.
+
+* `cocoResid()` (affecting `cond.var`, Pearson residuals, `rstandard()`, `plot()` and
+  `autoplot()`): the conditional variance of order-1 Generalized-Poisson models used the
+  binomial-thinning formula, which is too small for `eta > 0` (in versions up to and including 2.0.5). The conditional mean and variance
+  of all orders now come from the one-step predictive distribution (the same exact
+  computation as for orders 3 and 4); the order-2 moments are summed over the whole finite
+  support instead of up to a mass of `1 - val.num`. `val.num` is no longer used. Poisson order 1 is unchanged.
+
+* `cocoSim()`, `cocoBoot()` and `predict()` (k > 1) at orders 3 and 4 no longer stop with "above the cap of 2 GB" when a rare history of large counts needs a larger table for one draw: the simulators allow up to 8 GB or 40 percent of the physical memory (whichever is smaller) for one evaluation. The draws are the same as with an unlimited cap. Assessment and likelihood keep the cap of 2 GB.
+
+* A failed optimality check in the generic fit states the reason (iteration limit, indefinite Hessian, no decrease). The restarts after a failed check are made only when the tables are small (mean over t of prod(window + 1) at most 5000).
+
+* `cocoSim()` at order 4 stops at once with the memory message when the stationary mean alone needs a window table above 8 GB (for example the degenerate fit of a constant series with mean about 100), instead of building larger and larger tables for minutes. Fits whose alphas sum to 1 up to rounding are not changed.
+
+## Changes in behaviour
+
+* One admissible parameter set for all generic computations (orders 1 to 4, default `legacy = FALSE`): the set of the regression (`lambda > 0`, `0 <= alpha <= 1`, `sum(alpha) <= 1`, component rates nonnegative up to rounding, `0 <= eta <= 1`), checked by one function with one set of messages in `cocoReg` (estimate and `start`), `cocoSim`, `cocoBoot`, `predict`, `cocoScore`, `cocoPit`, `cocoResid`, `dGP` and `pGP`. Every estimate of a generic fit, including fits on the boundary, passes all of them. Formerly the simulation required `alpha < 1`, `sum(alpha) < 1`, `eta < 1` and unit rates `>= -1e-12`, with messages differing from those of the assessment functions. `legacy = TRUE` keeps its checks.
+
+* `cocoReg()` fits models of all orders (1 to 4) by the generic implementation by default
+  (new argument `legacy = FALSE`): box-constrained L-BFGS-B with the exact gradient, followed
+  by an active-set Newton method with the exact Hessian. The estimates for orders 1 and 2
+  can differ from earlier versions by about 1e-7, and by more where the former
+  Nelder-Mead / `constrOptim` fit had not converged. The parameter layout and names of
+  `coef()` are unchanged (order 2: the lag sets {1}, {2}, {1,2} are `alpha1`, `alpha2`,
+  `alpha3`), and the admissible region is the same. If the estimate lies on the boundary
+  of the admissible region (for example `alpha = 0`), the standard errors are those of the
+  model restricted to the active face, `NA` for the coefficients fixed by the face,
+  and a warning is issued.
+* `cocoReg(..., legacy = TRUE)` restores the previous behaviour for orders 1 and 2 (dedicated
+  kernels, `method_optim`, `constrained.optim`, start-value arguments, numerical Hessian). It is an
+  error for orders 3 and 4 and is ignored with `julia = TRUE`. The arguments `method_optim`,
+  `constrained.optim`, `start.val.adjust`, `replace.start.val`, `iteration.start.val` and
+  `method.hessian` have an effect only with `legacy = TRUE`; `b.beta` only sets the
+  starting values of the covariate coefficients on the generic path.
+* `cocoSim()` for orders 1 and 2 (RCPP backend) uses the generic simulator of orders 3 and 4
+  by default (new argument `legacy = FALSE`). Seeded simulations at orders 1 and 2 give
+  different draws than in versions up to and including 2.0.5 (the distribution is the same):
+  without covariates and without `init` the first `order` values are an exact draw from the
+  stationary law and no burn-in of 200 observations is used, and the start values are no
+  longer drawn from the innovation distribution. `legacy = TRUE` restores the dedicated
+  simulator with its former draws. The argument is ignored with `julia = TRUE`.
+* `cocoBoot()` and the k-step forecast of `predict()` simulate all replicates or paths of a fit
+  with `legacy = FALSE` (the default of `cocoReg()`) in one multi-path call of the generic
+  simulator, also at orders 1 and 2; seeded results differ from earlier versions. Without
+  covariates the bootstrap replicates start from the exact stationary law, with covariates
+  from the first `order` observations. Fits with `legacy = TRUE`, Julia fits and fit objects
+  without the field `legacy` keep the dedicated simulators.
+* The fitted object has a field `legacy`. `cocoScore()`, `cocoPit()` and `predict()` (one-step
+  forecast) use the dedicated density code for a legacy fit and the generic code otherwise;
+  a fit without the field (older version, julia) is treated as legacy. `cocoBoot()` and
+  the simulation of the k-step forecast keep the dedicated simulators for orders 1 and 2.
+* `cocoSoc()` has an argument `legacy`, passed to `cocoReg()`.
+* The simulators for orders 1 and 2 accept `alpha = 0` and `eta = 0` without covariates
+  (previously the check required values strictly above zero), so that `cocoBoot()` and `predict()`
+  work for fits on the boundary.
+
+## New features
+
+* `cocoScore()`, `cocoPit()`, `cocoResid()`, `cocoBoot()`, `predict()` and the `coco`
+  methods that use them (`fitted()`, `residuals()`, `rstandard()`, `plot()`, `autoplot()`,
+  `summary(score = TRUE)`) work for fitted models of order 3 and 4 (RCPP backend; with and
+  without covariates). One C++ pass evaluates the one-step predictive pmfs (one per distinct
+  history without covariates, threaded); the summation range is extended until the pmf carries
+  a mass of at least 1 - 1e-10 (`max_x` of `cocoScore()` is its lower limit, `epsilon` of `predict()`
+  sets the mass left out); the conditional moments of `cocoResid()` are exact (summed over
+  the finite support of the part shared with the past, `val.num` is not used). `cocoBoot()` simulates
+  the replicates with the order-3/4 simulator.
+* `cocoSoc()` has an argument `order` (default `1:2`); `order = 1:4` also fits orders 3 and 4.
+* New exported functions `dGP()` and `pGP()`: transition probability and distribution function
+  of the models of order 1 to 4 given the last `order` observations. The parameter `eta` may be
+  omitted (Poisson model), so that `coef()` of a Poisson fit can be passed as `par`.
+
+## Other changes
+
+* Orders 3 and 4: the exact Hessian is computed with blocks of 4 or 8 tangents per pass of the recursion instead of one (the block size follows the number of parameters and the memory of the tables; the children of a run are also taken in blocks in the backward pass of the tangent types). Values, gradients and Hessians are bit-identical to before, fits are unchanged. A Hessian takes about 1.6 to 2.3 times less time at orders 3 and 4 (peak memory of a Hessian pass up to 600 MB for the tables), and fits that evaluate the Hessian a few times, e.g. at the optimality check, correspondingly less. `cocoReg()` prints one message when the first evaluation shows that a fit is expected to take three minutes or more (estimate: 300 evaluations of value and gradient, each three times a value-only evaluation).
+* `print()` of a fit shows the line "Link Function" only for models with covariates (legacy
+  fits without covariates printed an empty line).
+* The `J` element of a `cocoPit` object is the number of bins plus one on every path
+  (generic, legacy, julia), as used by `print()` and `summary()`.
 * `installJuliaPackages()` installs or updates Coconots.jl to version 0.2 or newer
   (an existing 0.1.x installation was previously kept).
+* Order 3 and 4 fits are projected onto the face of the active constraints, so that all component
+  rates of the estimate are nonnegative (within 1e-12, as required by `cocoSim()`).
+
+# coconots 2.0.5
 
 ## Bug fixes
 

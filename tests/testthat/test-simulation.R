@@ -158,7 +158,8 @@ test_that("bootAcfCov replicates are the cocoSim series", {
     set.seed(77)
     for (b in 1:2) {
       x <- suppressWarnings(cocoSim(type = cs$type, order = cs$order,
-                                    par = c(cs$dyn, beta), length = n, xreg = xreg))
+                                    par = c(cs$dyn, beta), length = n, xreg = xreg,
+                                    legacy = TRUE))
       expect_equal(ac[, b], stats::acf(x, lag.max = nlags, plot = FALSE)$acf[-1],
                    info = paste(cs$type, cs$order, b))
     }

@@ -6,20 +6,42 @@
 #'
 #' Method of moments estimators are used to initialize numerical optimization, though custom starting values can be provided. If \proglang{julia} is installed, users can opt to run the optimization in \proglang{julia} for potentially faster computation and improved numerical stability via automatic differentiation. See below for details on the \proglang{julia} implementation.
 #' @param type character, either "Poisson" or "GP" indicating the type of the innovation distribution
-#' @param order integer, either 1 or 2 indicating the order of the model
-#' @param data time series data to be used in the analysis
-#' @param xreg optional matrix of explanatory variables (without constant term) for use in a regression model
-#' @param constrained.optim logical indicating whether optimization should be constrained, currently only available in the R version
-#' @param b.beta numeric value indicating the lower bound for the parameters of the explanatory variables for the optimization, currently only available in the \proglang{R} version
-#' @param start optional numeric vector of starting values for the optimization, in the order of the fitted parameters: \code{lambda, alpha[, eta]} (order 1), \code{lambda, alpha1, alpha2, alpha3[, eta]} (order 2), or \code{alpha[s][, eta], beta1, ..., betak} with covariates
-#' @param start.val.adjust logical indicating whether starting values should be adjusted, currently only available in the R version
-#' @param method_optim character string indicating the optimization method to be used, currently only available in the R version. In the \proglang{julia} implementation this is by default the LBFGS algorithm
-#' @param replace.start.val numeric value indicating the value to replace any invalid starting values, currently only available in the \proglang{R} version
-#' @param iteration.start.val numeric value indicating the proportion of the interval to use as the new starting value, currently only available in the \proglang{R} version
+#' @param order integer, 1, 2, 3 or 4 indicating the order of the model. Orders 3 and 4 are the general
+#' window model: independent (Generalized) Poisson components for every nonempty subset of the window
+#' of \code{order + 1} consecutive observations, with one coefficient \code{alpha_L} per nonempty lag set
+#' (7 coefficients for order 3 and 15 for order 4, named by their lags, e.g. \code{alpha_13}). They are estimated by the
+#' RCPP backend only. The likelihood is first maximised by box-constrained L-BFGS-B over the fractions of the
+#' component rates, lambda, and eta, with the exact gradient of the recursion. An active-set Newton method in the
+#' natural parameters (the coefficients, lambda, eta and beta), with the exact Hessian, then finishes the fit and
+#' checks optimality (multipliers of the active constraints, positive definite reduced Hessian, Newton decrement);
+#' if this check fails, a warning is issued. The Newton method continues next to the unit root
+#' (\code{sum(alpha)} close to 1), where the natural parameters are singular, in the coordinates with the stationary
+#' mean \code{lambda / (1 - sum(alpha))} in place of \code{lambda}; with the identity and relu link the rows
+#' \code{X \%*\% beta >= 0} (all rows of the covariate matrix) are constraints, and the fit is repeated from a start with \code{sum(alpha)} close to 1 if
+#' the fit has \code{sum(alpha) >= 0.75} (the likelihood can have a second local maximum there), keeping the better
+#' result. If constraints of the admissible set are active at the estimate, the
+#' standard errors are those of the model restricted to the active face; coefficients fixed by the face get
+#' \code{NA} standard errors, and a warning is issued. With covariates, \code{b.beta} is used only for the starting
+#' values of the covariate coefficients; the coefficients are not bounded. The arguments
+#' \code{constrained.optim}, \code{method_optim}, \code{start.val.adjust}, \code{replace.start.val},
+#' \code{iteration.start.val}, \code{method.hessian} and \code{julia_installed} are ignored for orders 3 and 4, and
+#' \code{julia = TRUE} is not yet available. The assessment functions (\code{predict}, \code{cocoPit},
+#' \code{cocoScore}, \code{cocoResid}, \code{cocoBoot}, \code{cocoSoc}) work for orders 3 and 4 on the RCPP
+#' backend; \code{julia = TRUE} is not available for them.
+#' @param data time series data to be used in the analysis: a numeric vector (or one-column matrix or data frame) of finite, non-negative integer counts, with at least \code{order + 2} observations. Counts above 170 are not supported. A constant series (in particular an all-zero one) is rejected with an error: the likelihood of such data is largest at an innovation rate of zero with the autoregressive coefficients summing to one, so the model is not identified.
+#' @param xreg optional matrix (or data frame, or numeric vector for one covariate) of finite explanatory variables (without constant term) for use in a regression model, with one row per observation
+#' @param constrained.optim logical indicating whether optimization should be constrained, used only with \code{legacy = TRUE} (orders 1 and 2)
+#' @param b.beta numeric value indicating the lower bound for the parameters of the explanatory variables for the optimization, used as a bound only with \code{legacy = TRUE} (orders 1 and 2) and in the \proglang{julia} implementation. With the generic implementation (the default, and orders 3 and 4) the covariate coefficients are not bounded and \code{b.beta} only enters the starting values
+#' @param start optional numeric vector of starting values for the optimization, in the order of the fitted parameters: \code{lambda, alpha[, eta]} (order 1), \code{lambda, alpha1, alpha2, alpha3[, eta]} (order 2), \code{lambda, alpha_1, alpha_2, alpha_3, alpha_12, ...[, eta]} (orders 3 and 4, natural parameters), or \code{alpha[s][, eta], beta1, ..., betak} with covariates
+#' @param start.val.adjust logical indicating whether starting values should be adjusted, used only with \code{legacy = TRUE}
+#' @param method_optim character string indicating the optimization method to be used, used only with \code{legacy = TRUE} (the generic implementation always uses L-BFGS-B followed by an active-set Newton method). In the \proglang{julia} implementation this is by default the LBFGS algorithm
+#' @param replace.start.val numeric value indicating the value to replace any invalid starting values, used only with \code{legacy = TRUE}
+#' @param iteration.start.val numeric value indicating the proportion of the interval to use as the new starting value, used only with \code{legacy = TRUE}
 #' @param method.hessian deprecated and ignored. On both backends the gradient and the Hessian of the log-likelihood are computed by forward-mode automatic differentiation (dual numbers in the \proglang{R}/C++ version, ForwardDiff in the \proglang{julia} version).
-#' @param cores numeric indicating the number of threads used to evaluate the order-2 likelihood on the RCPP backend. Defaults to the number of physical cores minus one (capped at 2 while \code{_R_CHECK_LIMIT_CORES_} is set, e.g. during CRAN checks). Has no effect on order-1 models or the Julia backend. Results are identical for any number of threads.
+#' @param cores numeric indicating the number of threads used to evaluate the likelihood of order-2, order-3 and order-4 models on the RCPP backend. Defaults to the number of physical cores minus one, at most the CPUs allocated to the process (\code{SLURM_CPUS_PER_TASK}, \code{NSLOTS}, affinity mask on Linux) (capped at 2 while \code{_R_CHECK_LIMIT_CORES_} is set, e.g. during CRAN checks). Has no effect on order-1 models or the Julia backend. Results are identical for any number of threads.
 #' @param julia if TRUE, the model is estimated with \proglang{julia}. This can improve computational speed significantly since \proglang{julia} makes use of derivatives using autodiff. In this case, only \code{type}, \code{order}, \code{data}, \code{xreg}, and \code{start} are used as other inputs (default: FALSE).
 #' @param julia_installed if TRUE, the model \proglang{R} output will contain a \proglang{julia} compatible output element.
+#' @param legacy logical. If FALSE (default), models of all orders are fitted by the generic implementation: box-constrained L-BFGS-B with the exact gradient, followed by an active-set Newton method with the exact Hessian. If TRUE, models of order 1 and 2 are fitted by the dedicated implementation of earlier versions (Nelder-Mead or BFGS via \code{constrOptim}/\code{optim}, controlled by \code{method_optim}, \code{constrained.optim}, \code{start.val.adjust}, \code{replace.start.val} and \code{iteration.start.val}). \code{legacy = TRUE} is an error for orders 3 and 4 and is ignored if \code{julia = TRUE}. The fitted object stores the value in \code{$legacy}; \code{cocoScore}, \code{cocoPit} and \code{predict} use the dedicated density code for a legacy fit and the generic code otherwise (a fit without this field is treated as a legacy fit at orders 1 and 2). The simulations of \code{cocoBoot} and of the k-step forecasts use the generic simulator for a non-legacy fit and the dedicated simulators (orders 1 and 2) for a legacy fit; \code{cocoSim} has its own argument \code{legacy}.
 #' @param link_function Specifies the link function for the conditional mean of the innovation (\eqn{\lambda}). The default is `log`, but other available options include `identity`, `relu`, and `softplus`. This parameter is applicable only when covariates are used. Note that using the `identity` link function may result in \eqn{\lambda} becoming negative. To prevent this, ensure all covariates are positive and restrict the parameter \eqn{\beta} to positive values by setting `b.beta` to a small positive value.
 #' @importFrom JuliaConnectoR juliaGet juliaLet
 #' @importFrom stats nobs rstandard vcov coef residuals fitted extractAIC logLik
@@ -30,6 +52,9 @@
 #' parameter is set to TRUE, the results contain an additional Julia element that is called from the model \proglang{julia}
 #' assessment tools if they are run with the \proglang{julia} implementation.
 #' @details 
+#' Memory at orders 3 and 4: the likelihood evaluations of the fit are limited to 2 GB for all tables together and use fewer threads when the tables of several threads would exceed it; a window that needs more stops with an error giving the size. The assessment functions use the same 2 GB limit; simulation (also in \code{\link{cocoBoot}}) may exceed it for one table, see \code{\link{cocoSim}}.
+#'
+#' A warning is issued if the fitted autoregressive coefficients sum to one (1 - sum(alpha) <= 1e-7, the slack with which the generic fit treats a constraint as active): the implied stationary mean is then not finite and \code{\link{cocoSim}}, \code{\link{cocoBoot}} and \code{predict} with \code{k > 1} stop with an error for the fit.
 #' Let a time series of counts be \eqn{\{X_t\}} and be \eqn{R(\cdot)} a random operator that differs between model specifications.
 #' For more details on the random operator, see Jung and Tremayne (2011) and Joe (1996).
 #' The general first-order model is of the form
@@ -52,12 +77,13 @@
 #' 
 #' 
 #' Standard errors are computed by the square root of the diagonal elements of the inverse Hessian.
+#' With the default generic implementation, the parameters of the order-2 model are the coefficients of the lag sets \eqn{\{1\}}, \eqn{\{2\}} and \eqn{\{1,2\}}, in the same order and with the same names (\code{alpha1}, \code{alpha2}, \code{alpha3}) as before, and the admissible region is the same (\eqn{\alpha_i \ge 0}, \eqn{\alpha_1 + \alpha_2 + \alpha_3 \le 1}, \eqn{2\alpha_1 + \alpha_3 \le 1}). Estimates for orders 1 and 2 can differ from those of earlier versions (or of \code{legacy = TRUE}) by about 1e-7, and by more where the Nelder-Mead fit had not converged. If the estimate lies on the boundary of the admissible region, the standard errors are those of the model restricted to the active face, \code{NA} for the coefficients fixed by the face, and a warning is issued.
 #' 
 #' This function is implemented in two versions. The default runs on RCPP. 
 #' An alternative version uses a \proglang{julia} implementation which can be chosen by 
 #' setting the argument \proglang{julia} to TRUE. In order to
 #' use this feature, a running \proglang{julia} installation is required on the system.
-#' The RCPP implementation uses the derivative-free Nelder-Mead optimizer
+#' The RCPP implementation uses by default box-constrained L-BFGS-B followed by an active-set Newton method (exact derivatives); with \code{legacy = TRUE} (orders 1 and 2) it uses the derivative-free Nelder-Mead optimizer
 #' to obtain parameter estimates. The \proglang{julia} implementation makes use of \proglang{julia}'s
 #' automatic differentiation in order to obtain gradients such that it can use the LBFGS algorithm for
 #' optimization. This enhances the numeric stability of the optimization and yields 
@@ -97,7 +123,7 @@ cocoReg <- function(type, order, data, xreg = NULL,
                     start = NULL, start.val.adjust = TRUE, method_optim = "Nelder-Mead",
                     replace.start.val = 1e-5, iteration.start.val = 0.6,
                     method.hessian = NULL, cores=NULL, julia=FALSE,
-                    julia_installed=FALSE, link_function="log") {
+                    julia_installed=FALSE, link_function="log", legacy = FALSE) {
   seasonality <- c(1, 2) #will be used as argument in future versions
 
   if (!is.null(method.hessian)) {
@@ -112,20 +138,38 @@ cocoReg <- function(type, order, data, xreg = NULL,
     stop("Option 'type' must be either Poisson or GP")
   }
 
-  if ((order != 1) & (order != 2)) {
-    stop("Option 'order' must be 1 or 2")
-  }
+  coco_check_order(order)
 
   # Input checks shared by both backends: the starting values need the sample
   # variance and the autocorrelation at lag `order`, and the likelihood at
   # least two transitions; counts above COCO_MAX_COUNT overflow the
   # factorials; a rank-deficient xreg leaves the model unidentified.
+  coco_check_data(data)
+  xreg <- coco_as_xreg(xreg, length(coco_count_values(data)))
   coco_check_length(length(coco_count_values(data)), order + 2, "cocoReg",
                     sprintf("order-%d model: starting values from the lag-%d autocorrelation, at least two transitions in the likelihood",
                             order, order))
   coco_check_count_limit(data)
   if (!is.null(xreg)) {
     coco_check_xreg_rank(xreg)
+  }
+
+  if (order > 2) {
+    if (julia) stop("The julia implementation is not yet available for orders 3 and 4.")
+    if (isTRUE(legacy)) stop("legacy = TRUE is available only for orders 1 and 2; orders 3 and 4 are fitted by the generic implementation.")
+  }
+
+  # Default: the generic implementation for all orders (cocoReg_ho). The dedicated
+  # order-1/2 implementation (legacy = TRUE) and the julia backend are used otherwise.
+  if (!julia && !isTRUE(legacy)) {
+    output <- cocoReg_ho(type = type, order = order, data = data, xreg = xreg, start = start,
+                         b.beta = b.beta, link_function = link_function, cores = cores)
+    if (order <= 2 && julia_installed) {
+      output$julia_reg <- coco_make_julia_reg(output)
+    }
+    class(output) <- "coco"
+    coco_warn_unit_root(output)
+    return(output)
   }
 
   if (julia){
@@ -152,7 +196,9 @@ cocoReg <- function(type, order, data, xreg = NULL,
 
     class(julia_out) <- "coco"
     julia_out$link_function <- link_function
+    julia_out$legacy <- TRUE
 
+    coco_warn_unit_root(julia_out)
     return(julia_out)
   }
   
@@ -175,9 +221,57 @@ cocoReg <- function(type, order, data, xreg = NULL,
     )
   }
   
+  output$legacy <- TRUE
   class(output) <- "coco"
-  
+
+  coco_warn_unit_root(output)
   return(output)
+}
+
+#' Warning if the fitted autoregressive coefficients sum to one (1 - sum(alpha) at most 1e-7, the
+#' slack with which the active-set method of the generic fit treats a constraint as active): the
+#' stationary mean lambda / ((1 - sum(alpha)) (1 - eta)) is then not finite or huge and
+#' simulation-based tools (cocoSim, cocoBoot, predict with k > 1) stop with an error.
+#' @noRd
+coco_warn_unit_root <- function(fit) {
+  nU <- 2^fit$order - 1L
+  alpha <- unname(fit$par[(if (is.null(fit$cov)) 1L else 0L) + seq_len(nU)])
+  if (anyNA(alpha) || !all(is.finite(alpha))) return(invisible(NULL))
+  slack <- 1 - sum(alpha)
+  if (slack <= COCO_UNIT_ROOT_TOL) {
+    warning(sprintf(paste("The autoregressive coefficients of the fit sum to one (1 - sum(alpha) = %.2g): the",
+                          "estimate is at the unit root and the implied stationary mean is not finite. The",
+                          "likelihood-based tools remain available, but cocoSim(), cocoBoot() and predict() with",
+                          "k > 1 (which simulate from the fit) stop with an error."), max(slack, 0)), call. = FALSE)
+  }
+  invisible(NULL)
+}
+
+#' Julia-compatible result dict of a fit of order 1 or 2 (as built by the dedicated
+#' code for julia_installed = TRUE: lambda last without covariates)
+#' @noRd
+coco_make_julia_reg <- function(fit) {
+  pars <- fit$par
+  if (is.null(fit$cov)) pars <- c(pars[-1], pars[1])
+  addJuliaFunctions()
+  JuliaConnectoR::juliaCall("Coconots.create_julia_dict",
+                            list("parameter", "covariance_matrix", "log_likelihood",
+                                 "type", "order", "data", "covariates",
+                                 "link", "starting_values", "optimizer",
+                                 "lower_bounds", "upper_bounds", "optimization",
+                                 "max_loop"),
+                            list(pars, fit[["inv hessian"]], fit$likelihood,
+                                 fit$type, fit$order, fit$ts, fit$cov,
+                                 fit$link_function, NULL, NULL, NULL, NULL,
+                                 NULL, NULL))
+}
+
+#' Does the density-based assessment of a fit use the generic implementation?
+#' Orders 3 and 4 always; orders 1 and 2 unless the fit is a legacy fit (a fit
+#' without the `legacy` field, e.g. from an older version or from julia, counts as legacy).
+#' @noRd
+coco_use_generic <- function(coco) {
+  coco$order > 2 || identical(coco$legacy, FALSE)
 }
 
 #' @exportS3Method
@@ -202,38 +296,8 @@ print.summary.coco <- function(x, ...) {
                    "Std. Error" = se_values,
                    "t" = t_values)
   
-  # Generate parameter names based on model order and type
-  if (coco$order == 1) {
-    if (coco$type == "Poisson") {
-      param_names <- c("lambda", "alpha")
-    } else if (coco$type == "GP") {
-      param_names <- c("lambda", "alpha", "eta")
-    } else {
-      param_names <- character(0)
-    }
-  } else if (coco$order == 2) {
-    if (coco$type == "Poisson") {
-      param_names <- c("lambda", "alpha1", "alpha2", "alpha3")
-    } else if (coco$type == "GP") {
-      param_names <- c("lambda", "alpha1", "alpha2", "alpha3", "eta")
-    } else {
-      param_names <- character(0)
-    }
-  } else {
-    param_names <- character(0)
-  }
-  
-  # Append covariate names if they exist
-  if (!is.null(coco$cov)) {
-    if (is.null(colnames(coco$cov))) {
-      colnames(coco$cov) <- paste0("X", seq_len(ncol(coco$cov)))
-    }
-    # Remove "lambda" from the initial parameters and add covariate names
-    param_names <- c(param_names[param_names != "lambda"], colnames(coco$cov))
-  }
-  
-  # Set the row names of the coefficients dataframe
-  rownames(df) <- param_names
+  # Parameter names (model order and type; covariate names instead of lambda)
+  rownames(df) <- get_coco_param_names(coco)
   
   cat("Coefficients:\n")
   print(df, print.gap = 3, quote = FALSE, na.print = "")
@@ -280,7 +344,8 @@ print.coco <- function(x, ...) {
   cat("====================================\n")
   cat("Type: ", x$type, "\n", sep = "")
   cat("Order: ", x$order, "\n", sep = "")
-  cat("Link Function: ", x$link_function, "\n", sep = "")
+  # the link function exists only with covariates (legacy fits store NULL without them)
+  if (!is.null(x$cov) && !is.null(x$link_function)) cat("Link Function: ", x$link_function, "\n", sep = "")
   
   # Coefficient information (with names assigned via coef.coco)
   cat("\nCoefficients:\n")
@@ -381,6 +446,8 @@ get_coco_param_names <- function(object) {
     } else {
       param_names <- character(0)
     }
+  } else if (object$order > 2) {
+    param_names <- coco_ho_par_names(object$order, object$type == "GP")
   } else if (object$order == 2) {
     if (object$type == "Poisson") {
       param_names <- c("lambda", "alpha1", "alpha2", "alpha3")
