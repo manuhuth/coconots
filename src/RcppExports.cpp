@@ -580,6 +580,27 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// ho_sim_budget
+double ho_sim_budget(double bytes);
+RcppExport SEXP _coconots_ho_sim_budget(SEXP bytesSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< double >::type bytes(bytesSEXP);
+    rcpp_result_gen = Rcpp::wrap(ho_sim_budget(bytes));
+    return rcpp_result_gen;
+END_RCPP
+}
+// ho_sim_notice
+std::string ho_sim_notice();
+RcppExport SEXP _coconots_ho_sim_notice() {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    rcpp_result_gen = Rcpp::wrap(ho_sim_notice());
+    return rcpp_result_gen;
+END_RCPP
+}
 // ho_rates
 std::vector<double> ho_rates(std::vector<double> q, int p, bool nat, bool box);
 RcppExport SEXP _coconots_ho_rates(SEXP qSEXP, SEXP pSEXP, SEXP natSEXP, SEXP boxSEXP) {
@@ -711,6 +732,8 @@ static const R_CallMethodDef CallEntries[] = {
     {"_coconots_ho_g2", (DL_FUNC) &_coconots_ho_g2, 5},
     {"_coconots_ho_lagsets", (DL_FUNC) &_coconots_ho_lagsets, 1},
     {"_coconots_ho_mem_limit", (DL_FUNC) &_coconots_ho_mem_limit, 1},
+    {"_coconots_ho_sim_budget", (DL_FUNC) &_coconots_ho_sim_budget, 1},
+    {"_coconots_ho_sim_notice", (DL_FUNC) &_coconots_ho_sim_notice, 0},
     {"_coconots_ho_rates", (DL_FUNC) &_coconots_ho_rates, 4},
     {"_coconots_ho_rmoments_ref", (DL_FUNC) &_coconots_ho_rmoments_ref, 5},
     {"_coconots_ho_density", (DL_FUNC) &_coconots_ho_density, 6},

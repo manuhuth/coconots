@@ -35,6 +35,8 @@
 # include <chrono>
 # include <unistd.h>
 # include <condition_variable>
+# include <functional>
+# include <cstdio>
 
 // [[Rcpp::depends(Rcpp)]]
 
@@ -52,6 +54,13 @@ const int HO_MAX_D = 5;            // window length p + 1 <= 5
 const double HO_CHUNK_WORK = 2e4;  // inner-loop terms per work item of a wavefront level (see ho_run_work)
 const double HO_LEVEL_CHUNKS = 128; // chunks per level at most (about)
 const double HO_THREAD_WORK = 2e6; // terms of a pass per thread at least (smaller passes use fewer threads)
+// Simulators (simHOmulti, simHOcovmulti): the box, the per-history cache and the workspace of the tables
+// together stay within HO_SIM_BUDGET (default HO_MEM_CAP, settable for tests with ho_sim_budget). One window
+// table of a rare history of large counts may exceed it, up to the limit of ho_mem_limit: the cache and the
+// box are dropped before it is filled, a notice is recorded (ho_sim_notice, the R wrapper turns it into a
+// warning), and the workspace is released after the draw if it is larger than HO_SIM_KEEP.
+double HO_SIM_BUDGET = 2e9;
+const double HO_SIM_KEEP = 5.12e8;
 const double HO_HESS_MEM = 2.56e8;  // bytes of the tables of the Hessian columns evaluated at the same time
 const long HO_SPIN_NS = 50000;      // barrier: spin this long (ns), then sleep
 const int HO_DENSE_INDEX = 1 << 24; // prefix offset spaces up to this size get a dense index (else hashed)
@@ -1342,6 +1351,9 @@ struct HoWork {
   Layout l1, l0;
   std::vector<double> p1, p0, acc;
   double charged = 0.0;
+  // simulators: called with the bytes of the tables before they are filled when the evaluation is large; drops
+  // the caches of the caller and returns true if it dropped the box that ho_cond was given
+  std::function<bool(double)> big;
   double bytes(std::size_t n1, std::size_t n0) const {   // capacity once the tables have n1, n0 cells
     return l1.cap_bytes() + l0.cap_bytes() + 8.0 * (std::max(p1.capacity(), n1) + std::max(p0.capacity(), n0));
   }
@@ -1398,6 +1410,12 @@ double ho_cond(int p, const double* th, const double* w, int Ke, const int* h, i
   std::unique_ptr<HoWork> local;
   if (!ws) local.reset(new HoWork);
   HoWork& W = ws ? *ws : *local;
+  // without a gate (simulators, tests) a workspace beyond HO_SIM_KEEP is released when the call ends, also on an
+  // error: the memory goes back to the system instead of staying with the caller for the rest of its loop
+  struct Release {
+    HoWork& w; bool on;
+    ~Release() { if (on && w.bytes(0, 0) > HO_SIM_KEEP) w.free_all(); }
+  } release{W, gate == 0};
   Layout &b1 = W.l1, &b0 = W.l0;
   int win[HO_MAX_D + 1];
   for (int j = 0; j < p; ++j) win[j] = h[j];
@@ -1426,6 +1444,10 @@ double ho_cond(int p, const double* th, const double* w, int Ke, const int* h, i
     if (ensure(need)) break;   // else: rebuilt after the wait
   }
   const Layout &l1 = c1 ? *c1 : b1, &l0 = c0 ? *c0 : b0;
+  if (W.big && !gate) {
+    const double tabs = 8.0 * (static_cast<double>(l1.ncells) + l0.ncells);
+    if (tabs > 0.1 * HO_SIM_BUDGET && W.big(tabs)) B = 0;   // (the box is gone; its values equal the ones computed)
+  }
   double m[1 << HO_MAX_D];
   for (int T = 0; T < top; ++T) m[T] = 0.0;
   auto fit = [gate](std::vector<double>& v, std::size_t n) {   // room for n cells, capacity grows only
@@ -1621,25 +1643,59 @@ inline double ho_table2_cost(int y0, int y1) {
   return 300.0 + 2.4 * (y0 + 1.0) * (y1 + 1.0) * (std::min(y0, y1) + 1.0);
 }
 
-const double HO_SIM_BOX = 2.56e8;    // bytes of the dense box of simHO; larger: tables per history
-const double HO_SIM_CACHE = 2.56e8;  // bytes of the per-history cache of simHO
+const double HO_SIM_BOX_MAX = 2.56e8;    // bytes of the dense box of simHO; larger: tables per history
+const double HO_SIM_CACHE_MAX = 2.56e8;  // bytes of the per-history cache of simHO
+// both are at most 1/7.8125 of the budget of the simulators (the defaults at the budget of 2e9)
+inline double ho_sim_box_cap() { return std::min(HO_SIM_BOX_MAX, HO_SIM_BUDGET * 0.128); }
+inline double ho_sim_cache_cap() { return std::min(HO_SIM_CACHE_MAX, HO_SIM_BUDGET * 0.128); }
 const double HO_SIM_Q = 0.99;        // quantile of the histories per coordinate that the per-t box covers (simHOcovmulti)
+
+// Window tables above the budget of the simulators in the current call (the largest one kept).
+struct HoSimNotice { int n = 0, p = 0; double bytes = 0.0; int hist[HO_MAX_D] = {0}; };
+HoSimNotice ho_notice;
+
+inline void ho_sim_note(int p, const int* h, double bytes) {
+  ++ho_notice.n;
+  if (bytes > ho_notice.bytes) {
+    ho_notice.bytes = bytes; ho_notice.p = p;
+    for (int j = 0; j < p; ++j) ho_notice.hist[j] = h[j];
+  }
+}
+
+std::string ho_hist_string(int p, const int* h) {
+  std::string out;
+  for (int j = 0; j < p; ++j) out += (j ? " " : "") + std::to_string(h[j]);
+  return out;
+}
+
+// the error of a table that exceeds the limit, with the history and the position of the simulation
+[[noreturn]] void ho_sim_rethrow(const std::runtime_error& e, int p, const int* h, int path, int t) {
+  throw std::runtime_error(std::string(e.what()) + " [simulation, history (" + ho_hist_string(p, h) +
+                           "), path " + std::to_string(path + 1) + ", time " + std::to_string(t) +
+                           "; the simulators keep tables and caches within " + std::to_string(HO_SIM_BUDGET / 1e9) +
+                           " GB and allow one window table up to the cap above]");
+}
+
+inline double ho_box_bytes(const BoxPair& B) {
+  return 8.0 * (static_cast<double>(B.p1.capacity()) + B.p0.capacity()) + B.l1.cap_bytes() + B.l0.cap_bytes();
+}
 
 } // namespace
 
 
 // Constant innovation rate. A dense box table of the windows (history,
-// carried-over part) for the parameter value, at most HO_SIM_BOX bytes: grown
+// carried-over part) for the parameter value, at most ho_sim_box_cap() bytes: grown
 // (and refilled) when a history value or the draw leaves it, while it fits;
 // a step inside the box is a run lookup. Histories outside the box use the
 // tables of their window on its closure, cached per history (up to
-// HO_SIM_CACHE bytes). R is drawn from 0..rmax (rmax from the tail of its
+// ho_sim_cache_cap() bytes). R is drawn from 0..rmax (rmax from the tail of its
 // marginal), rmax grows until the draw is inside; both tables give the same
 // values, hence the same path.
 // [[Rcpp::export]]
 IntegerMatrix simHOmulti(int p, bool gp, double lambda, NumericVector alpha, double eta, int T, int N,
                          IntegerMatrix data, NumericMatrix uniform, IntegerMatrix innovations)
 {
+  ho_notice = HoSimNotice();
   const int nrep = data.nrow();
   if (p < 1 || p > 4) stop("order must be between 1 and 4");
   if (static_cast<int>(alpha.size()) != (1 << p) - 1) stop("wrong number of alpha parameters");
@@ -1653,7 +1709,7 @@ IntegerMatrix simHOmulti(int p, bool gp, double lambda, NumericVector alpha, dou
   th[top] = 0.0;                      // carried-over part: no singleton {p+1}
   ho_borel<double>(eta, MAX_COUNT, gp, w);
   // box extents: histories < eh coordinatewise, carried-over part < er
-  auto box_ok = [p](int e_h, int e_r) { return 8.0 * std::pow(static_cast<double>(e_h), p) * (e_r + 1.0) <= HO_SIM_BOX; };
+  auto box_ok = [p](int e_h, int e_r) { return 8.0 * std::pow(static_cast<double>(e_h), p) * (e_r + 1.0) <= ho_sim_box_cap(); };
   int eh = ho_gp_quantile(mu, eta, gp, 1e-4) + 1, er = ho_gp_quantile(mu - lambda, eta, gp, 1e-4) + 1;
   er = std::min(er, MAX_COUNT + 1);
   for (int b = 0; b < nrep; ++b)
@@ -1668,8 +1724,20 @@ IntegerMatrix simHOmulti(int p, bool gp, double lambda, NumericVector alpha, dou
   Cond tmp;
   HoWork ws;   // layouts and tables reused over the steps
   std::vector<int> h(p);
+  ws.big = [&](double need) -> bool {   // a table beyond the budget: drop the cache and the box first
+    if (need + cache_bytes + ho_box_bytes(B) <= HO_SIM_BUDGET) return false;
+    ho_sim_note(p, h.data(), need);
+    const bool had = filled;
+    cache.clear(); cache_bytes = 0.0;
+    B = BoxPair(); filled = false;
+    ho_return_memory();
+    return had;
+  };
+  int cur_b = 0, cur_t = N + 1;
+  try {
   for (int b = 0; b < nrep; ++b)
   for (int t = N + 1; t <= T; ++t) {
+    cur_b = b; cur_t = t;
     int hsum = 0, hmax = 0;
     uint32_t key = 0;
     for (int j = 0; j < p; ++j) {
@@ -1707,7 +1775,7 @@ IntegerMatrix simHOmulti(int p, bool gp, double lambda, NumericVector alpha, dou
         else {
           if (it != cache.end()) { cache_bytes -= 8.0 * it->second.run.size() + 64.0; cache.erase(it); }
           tmp.den = ho_cond(p, th.data(), w.data(), Ke, h.data(), rm, tmp.run, filled ? &B : 0, 0, &ws);
-          if (cache_bytes < HO_SIM_CACHE) {
+          if (cache_bytes < ho_sim_cache_cap()) {
             cache_bytes += 8.0 * tmp.run.size() + 64.0;
             e = &(cache[key] = tmp);
           }
@@ -1719,11 +1787,12 @@ IntegerMatrix simHOmulti(int p, bool gp, double lambda, NumericVector alpha, dou
       if (got >= hsum) { r = hsum; break; }
       if (er > MAX_COUNT) count_limit_error(er);   // R would exceed the largest supported count
       er = std::min(MAX_COUNT + 1, er + er / 2 + 1);
-      while (eh > 1 && !box_ok(eh, er)) --eh;       // the box keeps within HO_SIM_BOX
+      while (eh > 1 && !box_ok(eh, er)) --eh;       // the box keeps within its cap
     }
     data(b, t - 1) = r + innovations(b, t - 1);
     checkUserInterrupt();
   }
+  } catch (const std::runtime_error& e) { ho_sim_rethrow(e, p, h.data(), cur_b, cur_t); }
   return data;
 }
 
@@ -1753,6 +1822,7 @@ IntegerMatrix simHOcovmulti(int p, bool gp, NumericVector alpha, double eta, Num
                             NumericMatrix uniform, IntegerMatrix innovations,
                             std::string link_function)
 {
+  ho_notice = HoSimNotice();
   if (p < 1 || p > 4) stop("order must be between 1 and 4");
   if (static_cast<int>(alpha.size()) != (1 << p) - 1) stop("wrong number of alpha parameters");
   const LinkFunction link = parseLinkFunction(link_function);
@@ -1774,7 +1844,19 @@ IntegerMatrix simHOcovmulti(int p, bool gp, NumericVector alpha, double eta, Num
   HoWork ws;   // layouts and tables reused over the steps
   HoDirect2 d2;
   if (p == 2 && nrep == 1) d2.init(gp, eta);
+  bool use_box = false;
+  ws.big = [&](double need) -> bool {   // a table beyond the budget: drop the box first (the cache is small)
+    if (need + ho_box_bytes(B) <= HO_SIM_BUDGET) return false;
+    ho_sim_note(p, h.data(), need);
+    const bool had = use_box;
+    B = BoxPair(); use_box = false;
+    ho_return_memory();
+    return had;
+  };
+  int cur_b = 0, cur_t = N + 1;
+  try {
   for (int t = N + 1; t <= T; ++t) {
+    cur_t = t;
     const double lam = applyLink(rowInnerProduct(xreg, t - N - 1, beta), link);
     check_sim_lambda(lam);
     double mu = 0.0;
@@ -1857,7 +1939,7 @@ IntegerMatrix simHOcovmulti(int p, bool gp, NumericVector alpha, double eta, Num
         int rd = -1;
         uint64_t key = static_cast<uint64_t>(rmax);
         for (int j = 0; j < p; ++j) key = (key << 8) | static_cast<uint64_t>(h[j]);
-        if (lay_bytes >= HO_SIM_CACHE / 4) { ho_cond(p, th.data(), w.data(), Ke, h.data(), rmax, e.run, 0, 0, &ws, 0, 0, &u, &rd); return rd; }
+        if (lay_bytes >= ho_sim_cache_cap() / 4) { ho_cond(p, th.data(), w.data(), Ke, h.data(), rmax, e.run, 0, 0, &ws, 0, 0, &u, &rd); return rd; }
         LayPair& lp = lays[key];
         if (!lp.built) {
           if (!lp.seen && !keep_first) { lp.seen = true; lay_bytes += sizeof(LayPair); ho_cond(p, th.data(), w.data(), Ke, h.data(), rmax, e.run, 0, 0, &ws, 0, 0, &u, &rd); return rd; }
@@ -1904,9 +1986,10 @@ IntegerMatrix simHOcovmulti(int p, bool gp, NumericVector alpha, double eta, Num
     const int rbox = std::min(hsmax, rq);
     double bcells = rbox + 1.0;
     for (int j = 0; j < p; ++j) bcells *= hm[j] + 1.0;
-    const bool use_box = nrep > 1 && 8.0 * bcells <= HO_SIM_BOX / 2;   // p1 and p0: at most HO_SIM_BOX
+    use_box = nrep > 1 && 8.0 * bcells <= ho_sim_box_cap() / 2;   // p1 and p0: at most the cap of the box
     if (use_box) ho_box_fill(B, p, th.data(), w.data(), Ke, hm, rbox);
     for (int b = 0; b < nrep; ++b) {
+      cur_b = b;
       int hsum = 0;
       uint32_t key = 0;
       for (int j = 0; j < p; ++j) {
@@ -1944,6 +2027,7 @@ IntegerMatrix simHOcovmulti(int p, bool gp, NumericVector alpha, double eta, Num
     }
     checkUserInterrupt();
   }
+  } catch (const std::runtime_error& e) { ho_sim_rethrow(e, p, h.data(), cur_b, cur_t); }
   return data;
 }
 
@@ -2007,6 +2091,7 @@ std::vector<int> ho_lagsets(int p) { return ho_lagsets_vec(p); }
 double ho_mem_limit(double bytes)
 {
   const double old = HO_MEM_LIMIT;
+  if (bytes < 0) { HO_MEM_LIMIT = -bytes; return old; }   // tests: exactly -bytes, no lower bound
   double lim = bytes > 0 ? bytes : HO_MEM_CAP;
 #if defined(_SC_PHYS_PAGES) && defined(_SC_PAGESIZE)
   const double phys = static_cast<double>(sysconf(_SC_PHYS_PAGES)) * static_cast<double>(sysconf(_SC_PAGESIZE));
@@ -2016,6 +2101,35 @@ double ho_mem_limit(double bytes)
   return old;
 }
 
+
+// Memory budget of the simulators for the box, the cache and the workspace of the tables together (bytes; <= 0:
+// the default 2e9), returns the previous value. Larger single tables are allowed up to ho_mem_limit, see
+// HO_SIM_BUDGET; settable for tests.
+// [[Rcpp::export]]
+double ho_sim_budget(double bytes)
+{
+  const double old = HO_SIM_BUDGET;
+  HO_SIM_BUDGET = bytes > 0 ? bytes : HO_MEM_CAP;
+  return old;
+}
+
+// Text of the notice about the window tables above the budget that the simulators built since the last call
+// ("" if none), and reset; the R wrapper of the simulators turns it into a warning.
+// [[Rcpp::export]]
+std::string ho_sim_notice()
+{
+  if (ho_notice.n == 0) return std::string();
+  char buf[600];
+  std::snprintf(buf, sizeof(buf),
+                "the simulation built %d window table(s) above the %.1f GB that the simulators keep for tables and "
+                "caches together; the largest needed %.1f GB (order %d, history %s). Box and cache were released "
+                "for them and each table was freed after its draw. A single table may use up to the limit of "
+                "%.1f GB; larger ones stop with an error naming the history.",
+                ho_notice.n, HO_SIM_BUDGET / 1e9, ho_notice.bytes / 1e9, ho_notice.p,
+                ho_hist_string(ho_notice.p, ho_notice.hist).c_str(), HO_MEM_LIMIT / 1e9);
+  ho_notice = HoSimNotice();
+  return std::string(buf);
+}
 
 // Unit rates (lambda = 1) by mask (bit j-1 <-> element j of the window, bit p
 // the newest observation) from the natural alphas (nat) or the unconstrained

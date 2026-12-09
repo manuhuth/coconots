@@ -2,6 +2,9 @@
 
 ## Bug fixes
 
+* Dedicated (legacy) order-1/2 fits: a numerically singular Hessian at the estimate (unit root) gives `NA` standard errors and a warning instead of an error from `solve()`.
+* Orders 3 and 4: the simulators (`cocoSim`, `cocoBoot`, k-step forecasts) keep tables, cache and box within one budget of 2 GB, release them before and after a window table that exceeds it, hand the freed memory back to the system, warn with the size and the history of such a table, and name the history, path and time in the error of a table above the limit (#24). Draws are unchanged. The memory behaviour is documented in `cocoReg`, `cocoSim` and `cocoBoot`.
+
 * Dedicated order-1 and order-2 code (`legacy = TRUE`, `cocoScore()`, `cocoPit()`, `predict()` and `cocoBoot()` for such fits, and the internal `dGP1`, `dGP2`, `pGP2`, `dR2`): the densities, likelihoods (with and without covariates, also their gradients and Hessians) and simulators returned `NaN`, `Inf` or 0 where the order-2 normaliser `P(y, z)` falls below the smallest double (alpha sum close to 1, so that the mean count is some hundred) or where the pow/exp tables overflow (large counts at large rates, and order 1 with `eta` near 1 at counts near 170). Where the plain evaluation is not usable (normaliser zero, subnormal or not finite, or a non-finite result) the same quantities are now evaluated as sums of logarithms; all other values are bit-identical to before. Reported as #23.
 
 * `legacy = TRUE` with covariates and the identity link: a point with `lambda_t <= 0` is no longer evaluated as a probability (the expression exceeded 1 there and produced log-likelihoods above 0, e.g. +613, with every `lambda_t` negative); such an observation now contributes the penalty `log(1e-12)` like the existing guard for a non-positive likelihood. Fits whose `lambda_t` stay positive are unchanged.

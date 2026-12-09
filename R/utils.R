@@ -685,3 +685,20 @@ coco_as_xreg <- function(xreg, n = NULL, arg = "xreg") {
   }
   xreg
 }
+
+# Warning about window tables above the memory budget of the simulators (recorded by simHOmulti and
+# simHOcovmulti, see the C++ comment at HO_SIM_BUDGET); none in the usual case.
+coco_ho_sim_notice <- function() {
+  msg <- ho_sim_notice()
+  if (nzchar(msg)) warning(paste("coconots:", msg), call. = FALSE)
+  invisible(NULL)
+}
+
+# Inverse of the Hessian of the dedicated (legacy) fits. A numerically singular Hessian (an estimate at the
+# unit root, where the Hessian has almost rank one) gives a matrix of NA and a warning instead of an error.
+coco_solve_hessian <- function(hes) {
+  tryCatch(solve(hes), error = function(e) {
+    warning("The Hessian at the estimate is numerically singular; standard errors are not available.", call. = FALSE)
+    matrix(NA_real_, nrow(hes), ncol(hes))
+  })
+}

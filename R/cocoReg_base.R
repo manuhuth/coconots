@@ -175,7 +175,7 @@ cocoReg_base <- function(type, order, data, seasonality = c(1, 2), #mu = 1e-4, o
       derivs <- if (!is.null(derivs_opt)) derivs_opt else mlf_derivs(pars, data, 2L)
       gra <- derivs$gradient
       hes <- derivs$hessian
-      inv_hes <- solve(hes)
+      inv_hes <- coco_solve_hessian(hes)
       se <- diag(inv_hes)^0.5
       names(se) <- c("lambda", "alpha")
 
@@ -346,7 +346,7 @@ cocoReg_base <- function(type, order, data, seasonality = c(1, 2), #mu = 1e-4, o
       derivs <- if (!is.null(derivs_opt)) derivs_opt else mlf_derivs(pars, data, 2L)
       gra <- derivs$gradient
       hes <- derivs$hessian
-      inv_hes <- solve(hes)
+      inv_hes <- coco_solve_hessian(hes)
       se <- diag(inv_hes)^0.5
       names(se) <- c("lambda", "alpha", "eta")
 
@@ -556,7 +556,7 @@ cocoReg_base <- function(type, order, data, seasonality = c(1, 2), #mu = 1e-4, o
       derivs <- if (!is.null(derivs_opt)) derivs_opt else mlf_derivs(pars, data, 2L)
       gra <- derivs$gradient
       hes <- derivs$hessian
-      inv_hes <- solve(hes)
+      inv_hes <- coco_solve_hessian(hes)
       se <- diag(inv_hes)^0.5
       names(se) <- c("lambda", "alpha1", "alpha2", "alpha3")
 
@@ -785,7 +785,7 @@ cocoReg_base <- function(type, order, data, seasonality = c(1, 2), #mu = 1e-4, o
       derivs <- if (!is.null(derivs_opt)) derivs_opt else mlf_derivs(pars, data, 2L)
       gra <- derivs$gradient
       hes <- derivs$hessian
-      inv_hes <- solve(hes)
+      inv_hes <- coco_solve_hessian(hes)
       se <- diag(inv_hes)^0.5
       names(se) <- c("lambda", "alpha1", "alpha2", "alpha3", "eta")
       end_time <- Sys.time()

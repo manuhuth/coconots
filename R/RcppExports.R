@@ -129,6 +129,14 @@ ho_mem_limit <- function(bytes) {
     .Call(`_coconots_ho_mem_limit`, bytes)
 }
 
+ho_sim_budget <- function(bytes) {
+    .Call(`_coconots_ho_sim_budget`, bytes)
+}
+
+ho_sim_notice <- function() {
+    .Call(`_coconots_ho_sim_notice`)
+}
+
 ho_rates <- function(q, p, nat, box = FALSE) {
     .Call(`_coconots_ho_rates`, q, p, nat, box)
 }

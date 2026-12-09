@@ -139,6 +139,7 @@ cocoSim_ho <- function(type, order, par, length, xreg = NULL, init = NULL,
     uniform <- matrix(stats::runif(n = n * size, 0, 1), n, size)
     data <- simHOmulti(p, gp, lambda, alpha, eta, size, p, data, uniform,
                        matrix(innovations, n, size))
+    coco_ho_sim_notice()
     if (!is.null(init)) data <- data[, (p + 1):base::ncol(data), drop = FALSE]
     data <- data[, seq_len(length), drop = FALSE]
     return(if (is.null(nrep)) data[1, ] else data)
@@ -166,6 +167,7 @@ cocoSim_ho <- function(type, order, par, length, xreg = NULL, init = NULL,
   uniform <- matrix(stats::runif(n = n * size, 0, 1), n, size)
   data <- simHOcovmulti(p, gp, alpha, eta, beta, size, p, data, xreg[rows, , drop = FALSE],
                         uniform, innovations[, rows, drop = FALSE], link_function)
+  coco_ho_sim_notice()
   if (is.null(init)) {
     warning("No burn-in period is specified using the init argument. Hence, the resulting simulated time series might not be stationary. You can add a custom burn-in period by passing it to the init argument. This could be, for example, done by simulating a burn-in period with appropriate covariates using cocoSim and passing the resulting time series to the init argument of a new cocoSim run.")
     data <- data[, seq_len(length), drop = FALSE]

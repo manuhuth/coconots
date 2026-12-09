@@ -597,13 +597,15 @@ test_that("counts above 170 are rejected with an informative error", {
   expect_lte(max(fc[[1]]$x), 170)
 })
 
-test_that("non-finite predictive pmf values raise an error instead of NaN/Inf scores", {
-  # GP innovation pmf at x = 170 with eta = 0.95: pow(lambda + 170 eta, 169)
-  # overflows in double precision
+test_that("predictive pmf values that overflow in the plain recursion are evaluated on the log scale", {
+  # GP innovation pmf at x = 170 with eta = 0.95: pow(lambda + 170 eta, 169) overflows in double
+  # precision. The plain evaluation gave an error (non-finite pmf); the log-scale fallback (#23) gives
+  # finite scores.
   coco <- list(ts = c(0, 170, 0, 3), par = c(1, 0.5, 0.95), type = "GP", order = 1,
                cov = NULL, likelihood = -100, link_function = "log")
   class(coco) <- "coco"
-  expect_error(cocoScore(coco), "predictive pmf is not finite")
+  sc <- cocoScore(coco)
+  expect_true(all(is.finite(unlist(sc))))
 })
 
 test_that("dR2_vec terminates on the finite support of R given (y, z)", {

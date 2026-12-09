@@ -52,6 +52,8 @@
 #' parameter is set to TRUE, the results contain an additional Julia element that is called from the model \proglang{julia}
 #' assessment tools if they are run with the \proglang{julia} implementation.
 #' @details 
+#' Memory at orders 3 and 4: the likelihood evaluations of the fit are limited to 2 GB for all tables together and use fewer threads when the tables of several threads would exceed it; a window that needs more stops with an error giving the size. The assessment functions use the same 2 GB limit; simulation (also in \code{\link{cocoBoot}}) may exceed it for one table, see \code{\link{cocoSim}}.
+#'
 #' A warning is issued if the fitted autoregressive coefficients sum to one (1 - sum(alpha) <= 1e-7, the slack with which the generic fit treats a constraint as active): the implied stationary mean is then not finite and \code{\link{cocoSim}}, \code{\link{cocoBoot}} and \code{predict} with \code{k > 1} stop with an error for the fit.
 #' Let a time series of counts be \eqn{\{X_t\}} and be \eqn{R(\cdot)} a random operator that differs between model specifications.
 #' For more details on the random operator, see Jung and Tremayne (2011) and Joe (1996).
