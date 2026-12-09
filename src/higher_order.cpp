@@ -1515,9 +1515,10 @@ void ho_cond_layouts(int p, const int* h, int rmax, int Ke, Layout& l1, Layout& 
 // hold the draw. The prefix closure of the window does not depend on the extent and every run has the extent + 1
 // cells, so the bytes of the size check are linear in it with slope 8 P (P prefixes of the closure):
 // chk(r) = chk(rmin + 1) + 8 P (r - rmin - 1) for both layouts of ho_cond. Returns the largest r < rmax that the check
-// accepts, or -1 if none above rmin does (also if the table of extent rmin + 1 is already refused).
+// accepts, or -1 if none above rmin does (also if the table of extent rmin + 1 is already refused, or if rmin < 0: no
+// table of this history was built, and the closure of a history refused at once is not built to look for one).
 int ho_fit_rmax(int p, const int* h, int Ke, int rmin, int rmax) {
-  if (rmax <= rmin + 1) return -1;
+  if (rmin < 0 || rmax <= rmin + 1) return -1;   // (no table built yet: a refusal of the first table stays at once)
   int win[HO_MAX_D + 1];
   for (int j = 0; j < p; ++j) win[j] = h[j];
   win[p] = rmin + 1;
