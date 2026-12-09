@@ -54,7 +54,7 @@ and parameter values.
 }
 \details{
 The function checks for valid input of the type, order, parameters, and initial data
-before generating the time series.
+before generating the time series. Criterion for the generic simulator: an upper bound of the mean count, m_t = sum(alpha) * max(m_(t-1), ..., m_(t-p)) + lambda_t / (1 - eta), is run forward over the simulated steps from the mean of the start values (the values of \code{init}, or lambda_t / (1 - eta) of the first \code{order} time points; without covariates it is the stationary mean lambda / ((1 - sum(alpha)) (1 - eta))). The function stops with an error before any random number is drawn if (i) 1 - sum(alpha) <= 1e-7 (the autoregressive coefficients sum to one: the stationary mean is not finite and the counts grow like a random walk, which makes the recursions very slow long before the count limit is reached), or (ii) the bound is not finite or exceeds the largest supported count 170 at some simulated step (innovation rate too large for the count limit, or a stationary mean above 170). Models whose bound stays below 170 are simulated as before. The same check applies to \code{\link{cocoBoot}} and to \code{predict} with \code{k > 1} of a fit (which simulate from the fitted model).
 
 The init parameter allows users to set a custom burn-in period
 for the simulation. By default, when simulating with covariates, no burn-in

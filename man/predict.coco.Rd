@@ -48,6 +48,7 @@ A \code{cocoForecastCollection} object (list of \code{cocoForecast} objects, one
 Computes the k-step ahead forecast (distributions) using the models in the coconots package.
 }
 \details{
+For \code{k > 1} the function simulates from the fitted model and stops with an error, before simulating, if the autoregressive coefficients sum to one or the model implies a mean count above the largest supported count 170 (see \code{\link{cocoSim}}). The one-step forecast stops with an error if less than half of the predictive probability lies on the supported counts 0, ..., 170 (an innovation rate far above the count limit); with an explicit \code{max} no such check is made.
 Returns forecasts for each mass point of the k-step ahead
 distribution for the fitted model. The exact predictive distributions for
 one-step ahead predictions for

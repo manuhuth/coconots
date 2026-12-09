@@ -25,6 +25,54 @@ coco_ho_stationary_start <- function(lambda, alpha, eta, p, gp, n = 1L) {
   matrix(vapply(seq_len(p), function(j) rowSums(W[, bitwAnd(tt, bitwShiftL(1L, j - 1L)) > 0, drop = FALSE]),
                 numeric(n)), n, p)
 }
+#' Stop before simulating if the model implies counts that cannot stay below the count limit
+#' COCO_MAX_COUNT (170). An upper bound m_t of the mean count is run forward over the simulated
+#' steps: m_t = sum(alpha) * max(m_(t-1), ..., m_(t-p)) + lambda_t / (1 - eta), started at the
+#' means `start` of the p start values (the means of the init values, or lambda_t / (1 - eta) of
+#' the first p time points; the stationary mean without covariates). The bound is exact for the
+#' stationary mean lambda / ((1 - sum(alpha)) (1 - eta)) and grows without limit when
+#' sum(alpha) = 1 (unit root). The simulation, `cocoBoot` and the k-step `predict` stop with an error if
+#' the bound is not finite or exceeds the limit at some step: without it a path whose counts grow like a
+#' random walk builds ever larger recursion tables for hours before the count limit is reached.
+#' The unit root is rejected whatever the horizon: 1 - sum(alpha) <= COCO_UNIT_ROOT_TOL (1e-7, the slack with which the generic fit
+#' treats the constraint as active), where the stationary mean is not finite for practical purposes and the counts grow like a random walk.
+#' `lambdas`: innovation rates of the simulated steps (one value and `constant = TRUE` without covariates).
+#' @noRd
+coco_check_sim_mean <- function(p, alpha, eta, lambdas, start, constant = FALSE) {
+  s <- sum(alpha)
+  inn <- lambdas / (1 - eta)
+  fail <- function(msg, ...) {
+    stop(paste0(sprintf("coconots: counts above %d are not supported (factorial overflow in the C++ backend); ",
+                        COCO_MAX_COUNT), sprintf(msg, ...),
+                sprintf(" The mean count would exceed the largest supported count %d (a simulation, bootstrap or k-step",
+                        COCO_MAX_COUNT),
+                " forecast cannot stay below it). Causes are an innovation rate that is too large for the count limit or",
+                " autoregressive coefficients that sum to one (unit root); check the fitted parameters."), call. = FALSE)
+  }
+  if (1 - s <= COCO_UNIT_ROOT_TOL) {
+    fail("The autoregressive coefficients sum to one (1 - sum(alpha) = %s <= %s), so the stationary mean is not finite.",
+         format(1 - s, digits = 3), format(COCO_UNIT_ROOT_TOL))
+  }
+  if (constant) {   # constant rate: the bound is monotone in t and tends to the stationary mean
+    mu <- inn / (1 - s)
+    if (!is.finite(mu) || mu > COCO_MAX_COUNT || max(start) > COCO_MAX_COUNT) {
+      fail("The stationary mean lambda / ((1 - sum(alpha)) (1 - eta)) = %s (sum(alpha) = %s, eta = %s).",
+           format(mu, digits = 4), format(s, digits = 12), format(eta, digits = 4))
+    }
+    return(invisible(NULL))
+  }
+  m <- as.numeric(start)
+  for (t in seq_along(inn)) {
+    new <- s * max(m) + inn[t]
+    if (!is.finite(new) || new > COCO_MAX_COUNT) {
+      fail("At step %d the mean count is bounded by %s (innovation mean lambda_t / (1 - eta) = %s, sum(alpha) = %s).",
+           t, format(new, digits = 4), format(inn[t], digits = 4), format(s, digits = 12))
+    }
+    m <- c(m[-1L], new)
+  }
+  invisible(NULL)
+}
+
 #' @importFrom stats rpois runif
 cocoSim_ho <- function(type, order, par, length, xreg = NULL, init = NULL,
                        link_function = "log", nrep = NULL) {
@@ -82,6 +130,7 @@ cocoSim_ho <- function(type, order, par, length, xreg = NULL, init = NULL,
       stop(sprintf(paste("coconots: the order-%d recursion needs about %.1f GB for one evaluation at the stationary",
                          "mean %.1f, above the cap (the counts are too large for this order)"), p, need / 1e9, mu), call. = FALSE)
     }
+    coco_check_sim_mean(p, alpha, eta, lambda, if (is.null(start)) 0 else start, constant = TRUE)
     data <- if (is.null(start)) coco_ho_stationary_start(lambda, alpha, eta, p, gp, n) else
       matrix(start, n, p, byrow = TRUE)
     coco_check_count_limit(data, "simulated")   # stationary mean lambda / (1 - sum(alpha)) too large
@@ -101,8 +150,12 @@ cocoSim_ho <- function(type, order, par, length, xreg = NULL, init = NULL,
   ok <- coco_ho_check_par(alpha, eta, gp, p, lambdas)
   alpha <- ok$alpha
   eta <- ok$eta
+  rows <- simCovRows(size, p, init, xreg)
+  lam1 <- if (is.null(start)) applyLinkFunctionVec(xreg[seq_len(p), , drop = FALSE] %*% beta, link_function)
+  coco_check_sim_mean(p, alpha, eta, lambdas[rows][seq_len(size - p)],
+                      if (is.null(start)) lam1 / (1 - eta) else start)
   data <- if (is.null(start)) {
-    lam0 <- rep(applyLinkFunctionVec(xreg[seq_len(p), , drop = FALSE] %*% beta, link_function), each = n)
+    lam0 <- rep(lam1, each = n)
     matrix(if (gp) rgenpois(n = n * p, lam0, eta) else stats::rpois(n = n * p, lam0), n, p)
   } else matrix(start, n, p, byrow = TRUE)
   data <- cbind(data, matrix(NA_real_, n, size - p))
@@ -111,7 +164,6 @@ cocoSim_ho <- function(type, order, par, length, xreg = NULL, init = NULL,
   innovations <- matrix(if (gp) rgenpois(n = n * nl, lam_rep, eta) else
     stats::rpois(n = n * nl, lam_rep), n, nl)
   uniform <- matrix(stats::runif(n = n * size, 0, 1), n, size)
-  rows <- simCovRows(size, p, init, xreg)
   data <- simHOcovmulti(p, gp, alpha, eta, beta, size, p, data, xreg[rows, , drop = FALSE],
                         uniform, innovations[, rows, drop = FALSE], link_function)
   if (is.null(init)) {

@@ -47,6 +47,7 @@
 #' parameter is set to TRUE, the results contain an additional Julia element that is called from the model \proglang{julia}
 #' assessment tools if they are run with the \proglang{julia} implementation.
 #' @details 
+#' A warning is issued if the fitted autoregressive coefficients sum to one (1 - sum(alpha) <= 1e-7, the slack with which the generic fit treats a constraint as active): the implied stationary mean is then not finite and \code{\link{cocoSim}}, \code{\link{cocoBoot}} and \code{predict} with \code{k > 1} stop with an error for the fit.
 #' Let a time series of counts be \eqn{\{X_t\}} and be \eqn{R(\cdot)} a random operator that differs between model specifications.
 #' For more details on the random operator, see Jung and Tremayne (2011) and Joe (1996).
 #' The general first-order model is of the form
@@ -160,6 +161,7 @@ cocoReg <- function(type, order, data, xreg = NULL,
       output$julia_reg <- coco_make_julia_reg(output)
     }
     class(output) <- "coco"
+    coco_warn_unit_root(output)
     return(output)
   }
 
@@ -189,6 +191,7 @@ cocoReg <- function(type, order, data, xreg = NULL,
     julia_out$link_function <- link_function
     julia_out$legacy <- TRUE
 
+    coco_warn_unit_root(julia_out)
     return(julia_out)
   }
   
@@ -214,7 +217,27 @@ cocoReg <- function(type, order, data, xreg = NULL,
   output$legacy <- TRUE
   class(output) <- "coco"
 
+  coco_warn_unit_root(output)
   return(output)
+}
+
+#' Warning if the fitted autoregressive coefficients sum to one (1 - sum(alpha) at most 1e-7, the
+#' slack with which the active-set method of the generic fit treats a constraint as active): the
+#' stationary mean lambda / ((1 - sum(alpha)) (1 - eta)) is then not finite or huge and
+#' simulation-based tools (cocoSim, cocoBoot, predict with k > 1) stop with an error.
+#' @noRd
+coco_warn_unit_root <- function(fit) {
+  nU <- 2^fit$order - 1L
+  alpha <- unname(fit$par[(if (is.null(fit$cov)) 1L else 0L) + seq_len(nU)])
+  if (anyNA(alpha) || !all(is.finite(alpha))) return(invisible(NULL))
+  slack <- 1 - sum(alpha)
+  if (slack <= COCO_UNIT_ROOT_TOL) {
+    warning(sprintf(paste("The autoregressive coefficients of the fit sum to one (1 - sum(alpha) = %.2g): the",
+                          "estimate is at the unit root and the implied stationary mean is not finite. The",
+                          "likelihood-based tools remain available, but cocoSim(), cocoBoot() and predict() with",
+                          "k > 1 (which simulate from the fit) stop with an error."), max(slack, 0)), call. = FALSE)
+  }
+  invisible(NULL)
 }
 
 #' Julia-compatible result dict of a fit of order 1 or 2 (as built by the dedicated

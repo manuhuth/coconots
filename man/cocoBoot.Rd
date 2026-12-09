@@ -34,6 +34,7 @@ of the autocorrelations and information on the model specifications.
 Model checking procedure emphasising reproducibility in fitted models, as proposed by Tsay (1992).
 }
 \details{
+If the fitted \code{alpha} sum to one or the fitted model implies a mean count above the largest supported count 170, the function stops with an error before simulating, see \code{\link{cocoSim}}.
 Bootstrap-generated acceptance envelopes for the autocorrelation function provides an overall evaluation by comparing it with the sample autocorrelation function in a joint plot.
 On the RCPP backend, the replicates of a fit with \code{legacy = FALSE} (the default of \code{\link{cocoReg}}; all orders) are simulated by the generic simulator in one multi-path call: without covariates each replicate starts from the exact stationary law of the window and no burn-in is used, with covariates each replicate starts from the first \code{order} observations. A fit with \code{legacy = TRUE} (orders 1 and 2) uses the dedicated simulators of earlier versions (burn-in of 200 observations without covariates).
 }

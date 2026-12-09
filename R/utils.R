@@ -93,6 +93,10 @@ validate_gp2_par <- function(lambda, alpha1, alpha2, alpha3, eta) {
 #' @noRd
 COCO_MAX_COUNT <- 170L
 
+# slack 1 - sum(alpha) up to which the autoregressive coefficients count as summing to one (unit root): the
+# slack with which the active-set method of the generic fit treats a constraint as active
+COCO_UNIT_ROOT_TOL <- 1e-7
+
 #' Count values of a data argument (vector, ts, matrix or data frame)
 #' @noRd
 coco_count_values <- function(data) {
