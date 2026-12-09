@@ -110,9 +110,9 @@ coco_ho_z_to_nat <- function(z, p, gp, cov, box = FALSE) {
 #' sets from the sample autocorrelations at lags 1..p, 0.01 on all other sets
 #' (rescaled and halved until the derived rates are positive), and for
 #' covariates the GLM-based beta of cocoReg_cov (rescaled to the innovation
-#' rate).
+#' rate). `top`: 0.3 on the largest lag set, eta 0.2.
 #' @noRd
-coco_ho_start <- function(y, p, gp, X, link_function, b.beta, shrink = 1, persistent = FALSE) {
+coco_ho_start <- function(y, p, gp, X, link_function, b.beta, shrink = 1, persistent = FALSE, top = FALSE) {
   ybar <- mean(y)
   v <- stats::var(y)
   eta <- 0
@@ -126,7 +126,14 @@ coco_ho_start <- function(y, p, gp, X, link_function, b.beta, shrink = 1, persis
   alpha <- rep(0.01, length(ls))
   single <- which(ls %in% bitwShiftL(1L, 0:(p - 1L)))
   alpha[single] <- pmin(pmax(rho[match(ls[single], bitwShiftL(1L, 0:(p - 1L)))], 0.02), 0.8)
-  if (persistent) {   # the mass on the single-lag sets, sum(alpha) = 0.98 (reduced until the derived rates are positive)
+  if (top) {   # 0.3 on the largest lag set, 0.01 elsewhere, eta 0.2 (halved on the largest set until the derived rates are positive)
+    alpha <- replace(rep(0.01, length(ls)), which.max(ls), 0.3)
+    if (gp) eta <- 0.2
+    for (i in seq_len(40)) {
+      if (all(ho_rates(alpha, p, TRUE)[-1] > 1e-8)) break
+      alpha[which.max(ls)] <- alpha[which.max(ls)] / 2
+    }
+  } else if (persistent) {   # the mass on the single-lag sets, sum(alpha) = 0.98 (reduced until the derived rates are positive)
     alpha <- replace(rep(0.001, length(ls)), single, 1)
     alpha <- alpha / sum(alpha)
     tot <- 0.98
@@ -625,6 +632,13 @@ cocoReg_ho <- function(type, order, data, xreg = NULL, start = NULL, b.beta = -1
     if (sum(nt$par[ia]) >= 0.75) {
       nt1 <- run_start(tryCatch(coco_ho_start(y, p, gp, X, link_function, b.beta, persistent = TRUE), error = function(e) NULL),
                        maxit = 200L, gate = nt$value - 1e-6 * abs(nt$value))
+      if (!is.null(nt1) && better(nt1, nt)) nt <- nt1
+    }
+    # (3) Generalized Poisson order 2 with the coefficient of the lag set {1, 2} at 0: a second local maximum with that
+    # coefficient and eta positive occurred in 2 of 102 such fits of a simulation experiment (and none in the other 456
+    # fits); one more run from a start with 0.3 on that set, kept only if its L-BFGS-B stage ends below the value of the fit
+    if (gp && p == 2L && nt$par[ia[nU]] <= 1e-8) {
+      nt1 <- run_start(tryCatch(coco_ho_start(y, p, gp, X, link_function, b.beta, top = TRUE), error = function(e) NULL))
       if (!is.null(nt1) && better(nt1, nt)) nt <- nt1
     }
   }
