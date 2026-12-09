@@ -112,6 +112,7 @@
 
 ## Other changes
 
+* Orders 3 and 4: the exact Hessian is computed with blocks of 4 or 8 tangents per pass of the recursion instead of one (the block size follows the number of parameters and the memory of the tables; the children of a run are also taken in blocks in the backward pass of the tangent types). Values, gradients and Hessians are bit-identical to before, fits are unchanged. A Hessian takes about 1.6 to 2.3 times less time at orders 3 and 4 (peak memory of a Hessian pass up to 600 MB for the tables), and fits that evaluate the Hessian a few times, e.g. at the optimality check, correspondingly less. `cocoReg()` prints one message when the first evaluation shows that a fit is expected to take three minutes or more (estimate: 300 evaluations of value and gradient, each three times a value-only evaluation).
 * `print()` of a fit shows the line "Link Function" only for models with covariates (legacy
   fits without covariates printed an empty line).
 * The `J` element of a `cocoPit` object is the number of bins plus one on every path

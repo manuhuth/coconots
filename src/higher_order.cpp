@@ -61,6 +61,8 @@ const double HO_THREAD_WORK = 2e6; // terms of a pass per thread at least (small
 // warning), and the workspace is released after the draw if it is larger than HO_SIM_KEEP.
 double HO_SIM_BUDGET = 2e9;
 const double HO_SIM_KEEP = 5.12e8;
+const int HO_HESS_VEC_MIN = 5;      // blocks of tangents (4 or 8 per pass) from this many parameters on
+const double HO_HESS_VEC_MEM = 6e8; // bytes of the tables of one pass with blocks of tangents (else one tangent per pass)
 const double HO_HESS_MEM = 2.56e8;  // bytes of the tables of the Hessian columns evaluated at the same time
 const long HO_SPIN_NS = 50000;      // barrier: spin this long (ns), then sleep
 const int HO_DENSE_INDEX = 1 << 24; // prefix offset spaces up to this size get a dense index (else hashed)
@@ -791,6 +793,77 @@ void ho_fwd_run(const Layout& L, int po, const S* th, const S* w, int K, S* P, S
   }
 }
 
+// One child (S, k) of a run in the backward pass: its table, coefficients and the lengths of the two sums.
+const int HO_BWD_BLOCK = 4;
+template <class S>
+struct BwdChild {
+  const S* B;
+  int k, mask0, mask1, n0, n1;
+  double inv;
+  S a0, a1, D0, D1;
+};
+
+// bar[x] += a0 B[x] + a1 B[x + k] and the sums D0 = sum B[x] Py[x] (x < n0), D1 = sum B[x + k] Py[x] (x < n1)
+// for the NB children q[0..NB): over the common range of x with all NB terms, then the rest.
+template <class S, int NB>
+void ho_bwd_block_n(BwdChild<S>* q, int len, const S* Py, S* bar) {
+  const S* B[NB]; S a0[NB], a1[NB], D0[NB], D1[NB]; int k[NB], n0[NB], n1[NB];
+  int nc = len, nm = 0;
+  for (int j = 0; j < NB; ++j) {
+    B[j] = q[j].B; a0[j] = q[j].a0; a1[j] = q[j].a1; k[j] = q[j].k; n0[j] = q[j].n0; n1[j] = q[j].n1;
+    D0[j] = S(0.0); D1[j] = S(0.0);
+    nc = std::min(nc, std::min(n0[j], n1[j]));
+    nm = std::max(nm, std::max(n0[j], n1[j]));
+  }
+  int x = 0;
+  for (; x < nc; ++x) {
+    S b = bar[x];
+    const S py = Py[x];
+    for (int j = 0; j < NB; ++j) {
+      b = b + a0[j] * B[j][x]; D0[j] = D0[j] + B[j][x] * py;
+      b = b + a1[j] * B[j][x + k[j]]; D1[j] = D1[j] + B[j][x + k[j]] * py;
+    }
+    bar[x] = b;
+  }
+  for (; x < nm; ++x) {
+    S b = bar[x];
+    const S py = Py[x];
+    for (int j = 0; j < NB; ++j) {
+      if (x < n0[j]) { b = b + a0[j] * B[j][x]; D0[j] = D0[j] + B[j][x] * py; }
+      if (x < n1[j]) { b = b + a1[j] * B[j][x + k[j]]; D1[j] = D1[j] + B[j][x + k[j]] * py; }
+    }
+    bar[x] = b;
+  }
+  for (int j = 0; j < NB; ++j) { q[j].D0 = D0[j]; q[j].D1 = D1[j]; }
+}
+// Plain doubles: one child at a time, the loops as they were before blocks (the compiler vectorizes them with
+// ordered sums; blocks would change which products are fused with the sums, in the last digits).
+inline void ho_bwd_block_double(BwdChild<double>* q, int n, const double* Py, double* bar) {
+  for (int j = 0; j < n; ++j) {
+    const double* B = q[j].B;
+    const double a0 = q[j].a0, a1 = q[j].a1;
+    const int k = q[j].k, n0 = q[j].n0, n1 = q[j].n1;
+    double D0 = 0.0, D1 = 0.0;
+    for (int x = 0; x < n0; ++x) { bar[x] = bar[x] + a0 * B[x]; D0 = D0 + B[x] * Py[x]; }
+    for (int x = 0; x < n1; ++x) { bar[x] = bar[x] + a1 * B[x + k]; D1 = D1 + B[x + k] * Py[x]; }
+    q[j].D0 = D0; q[j].D1 = D1;
+  }
+}
+template <class S>
+void ho_bwd_block(BwdChild<S>* q, int n, int len, const S* Py, S* bar) {
+  switch (n) {
+  case 4: ho_bwd_block_n<S, 4>(q, len, Py, bar); break;
+  case 3: ho_bwd_block_n<S, 3>(q, len, Py, bar); break;
+  case 2: ho_bwd_block_n<S, 2>(q, len, Py, bar); break;
+  case 1: ho_bwd_block_n<S, 1>(q, len, Py, bar); break;
+  default: break;
+  }
+}
+template <>
+inline void ho_bwd_block<double>(BwdChild<double>* q, int n, int, const double* Py, double* bar) {
+  ho_bwd_block_double(q, n, Py, bar);
+}
+
 // Backward: adjoint of the run of prefix po, pulled from the runs above it: the
 // children x = y + k 1_S (S a set of prefix coordinates) that are in the closure
 // and whose rule coordinate lies in S. P holds forward values and is overwritten
@@ -813,6 +886,22 @@ void ho_bwd_run(const Layout& L, int po, const S* th, const S* w, int K, S* P, S
     ++wi;
   }
   const int jy = ho_rule(c, pd, L.rule);
+  // The children (S, k), in the order of the loops over S and k, are handled in blocks of HO_BWD_BLOCK: the
+  // sums D0, D1 of the members are independent chains (each keeps its order of terms) and bar[x] receives the
+  // terms of the members in the same order as without blocks, so the results are those of one child at a time
+  // (for the tangent types of the Hessian; plain doubles go through one child at a time, ho_bwd_block_double).
+  BwdChild<S> blk[HO_BWD_BLOCK];
+  int nbk = 0;
+  auto flush = [&]() {
+    ho_bwd_block<S>(blk, nbk, len, Py, bar);
+    for (int j = 0; j < nbk; ++j) {
+      const BwdChild<S>& q = blk[j];
+      acc[q.mask0] = acc[q.mask0] + (w[q.k] * q.inv) * q.D0;
+      acc[q.mask1] = acc[q.mask1] + (w[q.k] * q.inv) * q.D1;
+      acc[nth + q.k] = acc[nth + q.k] + (th[q.mask0] * q.inv) * q.D0 + (th[q.mask1] * q.inv) * q.D1;
+    }
+    nbk = 0;
+  };
   for (int sm = 1; sm < (1 << pd); ++sm) {
     if (L.rule == 0 && !(sm & ((2 << jy) - 1))) continue;   // first-nonzero rule: min S <= j(y)
     int rm = K, ss = 0;
@@ -827,18 +916,15 @@ void ho_bwd_run(const Layout& L, int po, const S* th, const S* w, int K, S* P, S
       for (int i = 0; i < pd; ++i) xc[i] = c[i] + (((sm >> i) & 1) ? k : 0);
       const int js = ho_rule(xc, pd, L.rule);
       if (!((sm >> js) & 1)) continue;   // the child recurses on a coordinate outside S
-      const S* B = P + ys;
-      const double inv = 1.0 / xc[js];
-      const S a0 = th[mask0] * w[k] * inv, a1 = th[mask1] * w[k] * inv;
-      S D0 = S(0.0), D1 = S(0.0);
-      const int n0 = std::min(len, ylen), n1 = std::min(len, ylen - k);
-      for (int x = 0; x < n0; ++x) { bar[x] = bar[x] + a0 * B[x]; D0 = D0 + B[x] * Py[x]; }
-      for (int x = 0; x < n1; ++x) { bar[x] = bar[x] + a1 * B[x + k]; D1 = D1 + B[x + k] * Py[x]; }
-      acc[mask0] = acc[mask0] + (w[k] * inv) * D0;
-      acc[mask1] = acc[mask1] + (w[k] * inv) * D1;
-      acc[nth + k] = acc[nth + k] + (th[mask0] * inv) * D0 + (th[mask1] * inv) * D1;
+      BwdChild<S>& q = blk[nbk++];
+      q.B = P + ys; q.k = k; q.mask0 = mask0; q.mask1 = mask1;
+      q.inv = 1.0 / xc[js];
+      q.a0 = th[mask0] * w[k] * q.inv; q.a1 = th[mask1] * w[k] * q.inv;
+      q.n0 = std::min(len, ylen); q.n1 = std::min(len, ylen - k);
+      if (nbk == HO_BWD_BLOCK) flush();
     }
   }
+  flush();
   if (jy == pd) {                      // children inside the run (set {last}): top-down
     const int m5 = 1 << pd;
     for (int x = len - 1; x >= 0; --x) {
@@ -2782,6 +2868,32 @@ NumericMatrix ho_assess(int p, bool gp, NumericVector lambda, NumericVector alph
 }
 
 
+// Columns of the Hessian (row b of Hc holds column b): the tangents e_b, NT at a time, through the adjoint
+// (one pass carries NT tangents, so the index work of the recursion is shared and the NT chains of every
+// sum are independent; each component is computed with the operations of a pass with a single tangent).
+// Without covariates the passes run in parallel while their tables fit in HO_HESS_MEM (each on its own
+// tables; the threads left over work inside a pass), so small problems, whose levels are too small to
+// share, use the threads too.
+template <int NT>
+void ho_hessian_cols(HOProblem& pr, const HOSpec& sp, const std::vector<double>& qv, bool cov, std::vector<double>& Hc) {
+  typedef coco_ad::Dual<double, NT> D;
+  const int n = static_cast<int>(qv.size()), nblk = (n + NT - 1) / NT, cores = sp.cores;
+  const double colb = sizeof(D) * (static_cast<double>(pr.L1.ncells) + pr.L0.ncells);
+  const int tc = cov ? 1 : resolve_threads(nblk, static_cast<int>(std::min<double>(cores, HO_HESS_MEM / colb)));
+  parallel_for(nblk, tc, [&](int tid, int blk) {
+    HOSpec spc = sp;   // the cores split over the pass threads
+    spc.cores = std::max(1, cores / tc + (tid < cores % tc ? 1 : 0));
+    std::vector<D> qd(n), gd;
+    for (int k = 0; k < n; ++k) {
+      qd[k] = D(qv[k]);
+      for (int j = 0; j < NT; ++j) qd[k].d[j] = (k == blk * NT + j) ? 1.0 : 0.0;
+    }
+    ho_negloglik<D>(pr, spc, qd, &gd);
+    for (int j = 0; j < NT && blk * NT + j < n; ++j)
+      for (int k = 0; k < n; ++k) Hc[static_cast<std::size_t>(blk * NT + j) * n + k] = gd[k].d[j];
+  });
+}
+
 // Problem handle: the windows of the series (and, once needed, the closure
 // structures of the recursion) for repeated evaluations.
 // [[Rcpp::export]]
@@ -2833,19 +2945,26 @@ List ho_eval(SEXP prob, NumericVector q, bool nat, bool gp, SEXP xreg = R_NilVal
   // so small problems, whose levels are too small to share, use the threads too.
   pr->dbuf.clear();
   pr->dbuf.shrink_to_fit();
-  typedef coco_ad::Dual<double, 1> D;
   const int n = static_cast<int>(qv.size());
-  const double colb = sizeof(D) * (static_cast<double>(pr->L1.ncells) + pr->L0.ncells);
-  const int tc = cov ? 1 : resolve_threads(n, static_cast<int>(std::min<double>(cores, HO_HESS_MEM / colb)));
   std::vector<double> Hc(static_cast<std::size_t>(n) * n);
-  parallel_for(n, tc, [&](int tid, int b) {
-    HOSpec spc = sp;   // the cores split over the column threads
-    spc.cores = std::max(1, cores / tc + (tid < cores % tc ? 1 : 0));
-    std::vector<D> qd(n), gd;
-    for (int k = 0; k < n; ++k) { qd[k] = D(qv[k]); qd[k].d[0] = (k == b) ? 1.0 : 0.0; }
-    ho_negloglik<D>(*pr, spc, qd, &gd);
-    for (int k = 0; k < n; ++k) Hc[static_cast<std::size_t>(b) * n + k] = gd[k].d[0];
-  });
+  // tangents per pass: the least estimated time among those that fit in memory (time per tangent relative to
+  // 4 tangents per pass, measured at orders 3 and 4: 2.4 with one, 1 with 4, 0.84 with 8; ties go to fewer)
+  // (tables of the pass: the shared ones, or with covariates one per thread)
+  const double cells = cov ? (static_cast<double>(pr->W1.maxcells) + pr->W0.maxcells) * resolve_threads(pr->nterms, cores)
+                           : static_cast<double>(pr->L1.ncells) + pr->L0.ncells;
+  int nt = 1;
+  if (n >= HO_HESS_VEC_MIN) {
+    double best = 2.4 * n;
+    const int cand[2] = {4, 8};
+    const double rel[2] = {1.0, 0.84};
+    for (int i = 0; i < 2; ++i) {
+      const double t = rel[i] * cand[i] * ((n + cand[i] - 1) / cand[i]);
+      if (8.0 * (cand[i] + 1) * cells <= HO_HESS_VEC_MEM && t < best) { nt = cand[i]; best = t; }
+    }
+  }
+  if (nt == 8) ho_hessian_cols<8>(*pr, sp, qv, cov, Hc);
+  else if (nt == 4) ho_hessian_cols<4>(*pr, sp, qv, cov, Hc);
+  else ho_hessian_cols<1>(*pr, sp, qv, cov, Hc);
   NumericMatrix H(n, n);
   for (int b = 0; b < n; ++b)
     for (int k = 0; k < n; ++k) H(k, b) = Hc[static_cast<std::size_t>(b) * n + k];

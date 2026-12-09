@@ -702,3 +702,17 @@ coco_solve_hessian <- function(hes) {
     matrix(NA_real_, nrow(hes), ncol(hes))
   })
 }
+
+# Evaluations of the likelihood and its gradient of a fit of order 3 or 4 that finished took 100 to 300 (a
+# value-only evaluation costs about a third of one with gradient); fits that need more exist. Message once
+# per fit if the time of this many evaluations, from the time of the first value-only evaluation, is at least
+# `min_minutes`. Returns the estimate in minutes (invisibly).
+coco_ho_cost_note <- function(sec_value, order, evals = 300, min_minutes = 3) {
+  minutes <- 3 * sec_value * evals / 60
+  if (is.finite(minutes) && minutes >= min_minutes) {
+    message(sprintf(paste0("An evaluation of the likelihood and its gradient of this order-%d model takes about %.1f s. ",
+                           "A fit needs several hundred evaluations or more: expected time %.0f minutes or longer."),
+                    as.integer(order), 3 * sec_value, minutes))
+  }
+  invisible(minutes)
+}

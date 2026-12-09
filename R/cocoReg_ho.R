@@ -494,9 +494,13 @@ cocoReg_ho <- function(type, order, data, xreg = NULL, start = NULL, b.beta = -1
     stop(paste0("The innovation rate lambda_t = link(x_t' beta) is not positive at the starting values",
                 if (link_function == "identity") " (with the identity link every row of xreg needs x_t' beta > 0; supply start values or rescale xreg)" else ""))
   }
-  if (!is.finite(eval_b(q0, "none")$value)) {
+  t_eval <- proc.time()[["elapsed"]]
+  v0 <- eval_b(q0, "none")$value
+  t_eval <- proc.time()[["elapsed"]] - t_eval
+  if (!is.finite(v0)) {
     stop("The likelihood is not finite at the starting values")
   }
+  coco_ho_cost_note(t_eval, p)
 
   f <- function(q) eval_b(q, "none")$value
   # simple bounds q >= lo0 (rows e_i, ci = lo0) and q <= up0 (rows -e_i);
