@@ -149,7 +149,7 @@ ho_new <- function(data, p) {
     .Call(`_coconots_ho_new`, data, p)
 }
 
-ho_eval <- function(prob, q, nat, gp, xreg = NULL, link_function = "log", grad = "adjoint", cores = 1L, box = FALSE) {
-    .Call(`_coconots_ho_eval`, prob, q, nat, gp, xreg, link_function, grad, cores, box)
+ho_eval <- function(prob, q, nat, gp, xreg = NULL, link_function = "log", grad = "adjoint", cores = 1L, box = FALSE, mean = FALSE) {
+    .Call(`_coconots_ho_eval`, prob, q, nat, gp, xreg, link_function, grad, cores, box, mean)
 }
 

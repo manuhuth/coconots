@@ -361,7 +361,7 @@ coco_constr_nm_fit <- function(sta, f, gr, ui, ci, mu, outer.it, outer.eps,
 #' The final acceptance test uses `f`.
 #' @noRd
 coco_polish_fit <- function(fit, f, ui, ci, gr = NULL, ..., fg = NULL,
-                            margin = 1e-8, lmm = 5L) {
+                            margin = 1e-8, lmm = 5L, maxit = 1000L) {
   dots <- list(...)
   f_eval <- function(p) {
     v <- tryCatch(do.call(f, c(list(p), dots)), error = function(e) NA_real_)
@@ -452,7 +452,7 @@ coco_polish_fit <- function(fit, f, ui, ci, gr = NULL, ..., fg = NULL,
     stats::optim(
       par = start, fn = obj, gr = obj_gr, method = "L-BFGS-B",
       lower = lower, upper = upper,
-      control = list(maxit = 1000, factr = 1e5, ndeps = rep(1e-6, n_par), lmm = lmm)
+      control = list(maxit = maxit, factr = 1e5, ndeps = rep(1e-6, n_par), lmm = lmm)
     ),
     error = function(e) NULL
   )

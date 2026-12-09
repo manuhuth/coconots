@@ -14,7 +14,12 @@
 #' component rates, lambda, and eta, with the exact gradient of the recursion. An active-set Newton method in the
 #' natural parameters (the coefficients, lambda, eta and beta), with the exact Hessian, then finishes the fit and
 #' checks optimality (multipliers of the active constraints, positive definite reduced Hessian, Newton decrement);
-#' if this check fails, a warning is issued. If constraints of the admissible set are active at the estimate, the
+#' if this check fails, a warning is issued. The Newton method continues next to the unit root
+#' (\code{sum(alpha)} close to 1), where the natural parameters are singular, in the coordinates with the stationary
+#' mean \code{lambda / (1 - sum(alpha))} in place of \code{lambda}; with the identity and relu link the rows
+#' \code{X \%*\% beta >= 0} (all rows of the covariate matrix) are constraints, and the fit is repeated from a start with \code{sum(alpha)} close to 1 if
+#' the fit has \code{sum(alpha) >= 0.75} (the likelihood can have a second local maximum there), keeping the better
+#' result. If constraints of the admissible set are active at the estimate, the
 #' standard errors are those of the model restricted to the active face; coefficients fixed by the face get
 #' \code{NA} standard errors, and a warning is issued. With covariates, \code{b.beta} is used only for the starting
 #' values of the covariate coefficients; the coefficients are not bounded. The arguments

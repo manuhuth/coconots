@@ -658,8 +658,8 @@ BEGIN_RCPP
 END_RCPP
 }
 // ho_eval
-List ho_eval(SEXP prob, NumericVector q, bool nat, bool gp, SEXP xreg, std::string link_function, std::string grad, int cores, bool box);
-RcppExport SEXP _coconots_ho_eval(SEXP probSEXP, SEXP qSEXP, SEXP natSEXP, SEXP gpSEXP, SEXP xregSEXP, SEXP link_functionSEXP, SEXP gradSEXP, SEXP coresSEXP, SEXP boxSEXP) {
+List ho_eval(SEXP prob, NumericVector q, bool nat, bool gp, SEXP xreg, std::string link_function, std::string grad, int cores, bool box, bool mean);
+RcppExport SEXP _coconots_ho_eval(SEXP probSEXP, SEXP qSEXP, SEXP natSEXP, SEXP gpSEXP, SEXP xregSEXP, SEXP link_functionSEXP, SEXP gradSEXP, SEXP coresSEXP, SEXP boxSEXP, SEXP meanSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
@@ -672,7 +672,8 @@ BEGIN_RCPP
     Rcpp::traits::input_parameter< std::string >::type grad(gradSEXP);
     Rcpp::traits::input_parameter< int >::type cores(coresSEXP);
     Rcpp::traits::input_parameter< bool >::type box(boxSEXP);
-    rcpp_result_gen = Rcpp::wrap(ho_eval(prob, q, nat, gp, xreg, link_function, grad, cores, box));
+    Rcpp::traits::input_parameter< bool >::type mean(meanSEXP);
+    rcpp_result_gen = Rcpp::wrap(ho_eval(prob, q, nat, gp, xreg, link_function, grad, cores, box, mean));
     return rcpp_result_gen;
 END_RCPP
 }
@@ -715,7 +716,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_coconots_ho_density", (DL_FUNC) &_coconots_ho_density, 6},
     {"_coconots_ho_assess", (DL_FUNC) &_coconots_ho_assess, 10},
     {"_coconots_ho_new", (DL_FUNC) &_coconots_ho_new, 2},
-    {"_coconots_ho_eval", (DL_FUNC) &_coconots_ho_eval, 9},
+    {"_coconots_ho_eval", (DL_FUNC) &_coconots_ho_eval, 10},
     {NULL, NULL, 0}
 };
 

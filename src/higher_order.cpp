@@ -932,6 +932,28 @@ void ho_rates_alpha(int p, const S* alpha, std::vector<S>& c) {
   for (int T = top - 1; T >= 1; --T) c[T] = c[T << 1] + c[(T << 1) | 1] - c[T | top];
 }
 
+// Rates scaled by 1 - sum(alpha): c'_m = (1 - sum(alpha)) c_m (c'_top = 1 - sum(alpha), the others affine in
+// alpha). The components have the means mu c'_m with the stationary mean mu = lambda / (1 - sum(alpha)); the
+// likelihood is smooth in (mu, alpha) up to the unit root sum(alpha) = 1, where (lambda, alpha) is singular
+// (lambda = mu (1 - sum(alpha)) -> 0 against the factor 1 / (1 - sum(alpha)) of c). (Not clamped at 0, as
+// ho_rates_alpha: a clamp would drop the derivative of a rate that is 0 up to rounding, an active constraint.)
+template <class S>
+void ho_rates_alpha_mu(int p, const S* alpha, std::vector<S>& c) {
+  const int top = 1 << p;
+  c.assign(2 * top, S(0.0));
+  const std::vector<int> ls = ho_lagsets_vec(p);
+  S sum = 0.0;
+  for (std::size_t i = 0; i < ls.size(); ++i) sum = sum + alpha[i];
+  c[top] = 1.0 - sum;
+  for (std::size_t i = 0; i < ls.size(); ++i) {
+    int m = top;
+    for (int l = 1; l <= p; ++l)
+      if ((ls[i] >> (l - 1)) & 1) m |= 1 << (p - l);
+    c[m] = alpha[i];
+  }
+  for (int T = top - 1; T >= 1; --T) c[T] = c[T << 1] + c[(T << 1) | 1] - c[T | top];
+}
+
 // Unit rates for the density and the simulators: rounding in the differences of ho_rates_alpha can leave rates
 // that are 0 in exact arithmetic slightly negative (alpha sum near 1, coefficients on the boundary); the admissibility
 // check accepts them, a negative Poisson/GP rate in the recursion gives negative probabilities, so they are set to 0.
@@ -1064,7 +1086,7 @@ template <> struct HOBufs<double> {
 struct HOSpec {
   int p;
   bool gp, cov;
-  int mode;                         // coordinates of q: 0 natural, 1 logistic/log (z), 2 box (u, lambda, eta)
+  int mode;                         // coordinates of q: 0 natural, 1 logistic/log (z), 2 box (u, lambda, eta), 3 stationary-mean scaled natural
   LinkFunction link;
   const NumericMatrix* X;
   int cores;
@@ -1081,7 +1103,7 @@ void ho_small_map(int p, int mode, const S* blk, std::vector<S>& c, std::vector<
     typedef coco_ad::Dual<S, N> D; \
     std::vector<D> x(nU), cd; \
     for (int i = 0; i < nU; ++i) { x[i].v = blk[i]; x[i].d[i] = S(1.0); } \
-    if (mode == 0) ho_rates_alpha<D>(p, x.data(), cd); else ho_rates_flow<D>(p, x.data(), cd, mode == 1); \
+    if (mode == 0) ho_rates_alpha<D>(p, x.data(), cd); else if (mode == 3) ho_rates_alpha_mu<D>(p, x.data(), cd); else ho_rates_flow<D>(p, x.data(), cd, mode == 1); \
     for (int m = 0; m < nth; ++m) { \
       c[m] = cd[m].v; \
       for (int i = 0; i < nU; ++i) J[static_cast<std::size_t>(m) * nU + i] = cd[m].d[i]; \
@@ -1101,7 +1123,10 @@ void ho_small_map(int p, int mode, const S* blk, std::vector<S>& c, std::vector<
 // Parameter layout of q (all parametrisations):
 //   [lambda | zeta (no covariates)] [alpha | u (2^p - 1)] [eta | xi (GP)] [beta (covariates)]
 // mode 0: natural parameters (alpha); mode 1: zeta = log lambda, u = expit(z_u), eta = expit(xi);
-// mode 2: lambda, the fractions u and eta themselves (box coordinates).
+// mode 2: lambda, the fractions u and eta themselves (box coordinates);
+// mode 3: natural coefficients with the stationary mean mu = lambda / (1 - sum(alpha)) in place of lambda
+// (no covariates), or the coefficients beta / (1 - sum(alpha)) of a positively homogeneous link
+// (covariates; the caller's choice): the rates are the scaled ones of ho_rates_alpha_mu.
 template <class S>
 S ho_negloglik(HOProblem& pr, const HOSpec& sp, const std::vector<S>& q, std::vector<S>* grad) {
   const int p = sp.p, nU = (1 << p) - 1, nth = 1 << (p + 1);
@@ -2425,18 +2450,19 @@ SEXP ho_new(std::vector<int> data, int p)
 // Negative log-likelihood (and gradient with respect to q) of the order-p
 // model. q is laid out as: [lambda | zeta] [alpha | z_u] [eta | xi] [beta]
 // (see ho_negloglik; nat = TRUE: natural parameters, FALSE: unconstrained
-// coordinates z, or the box coordinates (u, lambda, eta) if box = TRUE). grad: "adjoint" (value, gradient), "hessian" (value, gradient,
+// coordinates z, or the box coordinates (u, lambda, eta) if box = TRUE; nat = TRUE and mean = TRUE: the natural
+// coefficients with mu = lambda / (1 - sum(alpha)) in the place of lambda, see ho_rates_alpha_mu). grad: "adjoint" (value, gradient), "hessian" (value, gradient,
 // exact Hessian by forward-over-adjoint) or "none" (value only).
 // [[Rcpp::export]]
 List ho_eval(SEXP prob, NumericVector q, bool nat, bool gp, SEXP xreg = R_NilValue,
              std::string link_function = "log", std::string grad = "adjoint", int cores = 1,
-             bool box = false)
+             bool box = false, bool mean = false)
 {
   Rcpp::XPtr<HOProblem> pr(prob);
   const bool cov = !Rf_isNull(xreg);
   const NumericMatrix X = cov ? NumericMatrix(xreg) : NumericMatrix(0, 0);
   HOSpec sp;
-  sp.p = pr->p; sp.gp = gp; sp.mode = nat ? 0 : (box ? 2 : 1); sp.cov = cov;
+  sp.p = pr->p; sp.gp = gp; sp.mode = nat ? (mean ? 3 : 0) : (box ? 2 : 1); sp.cov = cov;
   sp.link = cov ? parseLinkFunction(link_function) : LINK_LOG;
   sp.X = &X;
   sp.cores = cores;
