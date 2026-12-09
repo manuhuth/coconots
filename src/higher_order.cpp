@@ -1367,7 +1367,7 @@ S ho_negloglik(HOProblem& pr, const HOSpec& sp, const std::vector<S>& q, std::ve
       per_thread = sz * (pr.W1.maxcells + pr.W0.maxcells + 4.0 * (Ke + 1) * nth) +
                    5.0 * (pr.W1.maxnpref + pr.W0.maxnpref);
     const int nthreads = std::max(1, std::min(resolve_threads(nterms, sp.cores),
-                                              static_cast<int>((HO_MEM_CAP - fixed) / per_thread)));
+                                              static_cast<int>((HO_MEM_LIMIT - fixed) / per_thread)));
     ho_check_mem(fixed + nthreads * per_thread, p);
     if (sp.check_only) return S(0.0);
     std::vector<std::vector<S> >& b = bufs.get(pr, 2 * nthreads);

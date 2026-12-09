@@ -35,7 +35,14 @@ RCPP backend only. The likelihood is first maximised by box-constrained L-BFGS-B
 component rates, lambda, and eta, with the exact gradient of the recursion. An active-set Newton method in the
 natural parameters (the coefficients, lambda, eta and beta), with the exact Hessian, then finishes the fit and
 checks optimality (multipliers of the active constraints, positive definite reduced Hessian, Newton decrement);
-if this check fails, a warning is issued. The Newton method continues next to the unit root
+if this check fails, a warning is issued. The Newton method ends without a certificate, with the reason in the
+warning, if it reaches a stationary point whose reduced Hessian is singular (the likelihood is flat in some
+direction, e.g. for a series with too little variation; the standard errors are \code{NA}), if the gradient grows to
+more than 1e6 times its value at the start of the run (the likelihood has no maximum in the interior of the parameter
+set, as for a nearly deterministic series), or after 40 iterations (15 in the natural parameters if the
+coordinates with the stationary mean are available); a fit never takes more than five runs of the optimiser, and
+a run takes at most 1000 L-BFGS-B iterations, each costing at least one gradient evaluation (a message announces fits expected to
+take minutes). The Newton method continues next to the unit root
 (\code{sum(alpha)} close to 1), where the natural parameters are singular, in the coordinates with the stationary
 mean \code{lambda / (1 - sum(alpha))} in place of \code{lambda}; with the identity and relu link the rows
 \code{X \%*\% beta >= 0} (all rows of the covariate matrix) are constraints, and the fit is repeated from a start with \code{sum(alpha)} close to 1 if
@@ -95,7 +102,7 @@ These models can be viewed as stationary finite-order Markov chains, where the i
 Method of moments estimators are used to initialize numerical optimization, though custom starting values can be provided. If \proglang{julia} is installed, users can opt to run the optimization in \proglang{julia} for potentially faster computation and improved numerical stability via automatic differentiation. See below for details on the \proglang{julia} implementation.
 }
 \details{
-Memory at orders 3 and 4: the likelihood evaluations of the fit are limited to 2 GB for all tables together and use fewer threads when the tables of several threads would exceed it; a window that needs more stops with an error giving the size. The assessment functions use the same 2 GB limit; simulation (also in \code{\link{cocoBoot}}) may exceed it for one table, see \code{\link{cocoSim}}.
+Memory at orders 3 and 4: the likelihood evaluations of the fit are limited to 8 GB or 40 percent of the physical memory, whichever is smaller (the Hessian pass has dual numbers and needs twice the table size of the gradient), for all tables together, and use fewer threads when the tables of several threads would exceed it; a window that needs more stops with an error giving the size, checked for the Hessian pass before the optimisation starts. The assessment functions use the same 2 GB limit; simulation (also in \code{\link{cocoBoot}}) may exceed it for one table, see \code{\link{cocoSim}}.
 
 A warning is issued if the fitted autoregressive coefficients sum to one (1 - sum(alpha) <= 1e-7, the slack with which the generic fit treats a constraint as active): the implied stationary mean is then not finite and \code{\link{cocoSim}}, \code{\link{cocoBoot}} and \code{predict} with \code{k > 1} stop with an error for the fit.
 Let a time series of counts be \eqn{\{X_t\}} and be \eqn{R(\cdot)} a random operator that differs between model specifications.
