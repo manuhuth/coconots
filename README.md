@@ -43,6 +43,15 @@ likelihood is evaluated numerically: the Julia backend uses automatic
 differentiation to obtain exact gradients, which can improve numerical
 stability and speed of convergence for complex models.
 
+`cocoReg()` and `cocoSim()` support models of order 1 to 4; orders 3 and
+4 are available on the Rcpp backend only. By default, `cocoReg()` fits
+all orders by the same generic implementation: box-constrained L-BFGS-B
+followed by an active-set Newton method with the exact Hessian. With
+`legacy = TRUE`, models of order 1 and 2 are fitted by the dedicated
+code of earlier versions. `dGP()` and `pGP()` evaluate the one-step
+transition probabilities and distribution function of the models of
+order 1 to 4.
+
 Both backends gave qualitatively similar results in our tests. Rcpp is
 therefore the default, so that the package works without Julia.
 
@@ -195,9 +204,9 @@ plot(resid)
 
 ## Compare models
 
-`cocoSoc()` fits the Poisson and generalized Poisson models of order 1
-and 2 to the same data and tabulates the scoring rules for model
-selection.
+`cocoSoc()` fits the Poisson and generalized Poisson models of the
+orders given in `order` (default 1 and 2, up to 4) to the same data and
+tabulates the scoring rules for model selection.
 
 ``` r
 library(coconots)
