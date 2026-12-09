@@ -21,6 +21,91 @@ using namespace Rcpp ;
 
 namespace {
 
+// ------------------------------------------------- log-scale fallback
+//
+// The dedicated kernels evaluate the pmf tables (pow, exp, factorial) and the
+// order-2 normalizer P(y, z) directly in double. At large counts or rates
+// these under- or overflow: P(y, z) carries the factor exp(-(beta1 + beta3) -
+// 2 lu13), which is below the smallest double when the mean count is a few
+// hundred, and pow(rate + i eta, i - 1) exceeds the largest double for rates
+// of a few hundred at counts near the limit; the quotients g(r | y, z) and
+// the thinning pmf of order 1 are then NaN, Inf or 0 / 0 although they are
+// ordinary probabilities. The functions below evaluate the same quantities
+// as sums of logarithms (log-sum-exp), for double and dual numbers alike.
+// They are used only where the plain evaluation is not usable (a normalizer
+// that is zero, subnormal or not finite, or a non-finite result); all other
+// values are produced by the unchanged plain code.
+
+inline bool gp_plain_bad(double v) {
+  return !(v >= std::numeric_limits<double>::min()) || !std::isfinite(v);
+}
+
+// zero, subnormal, negative, NaN or Inf (value of a dual number)
+template <class S>
+inline bool gp_bad(const S& s) { return gp_plain_bad(coco_ad::value_of(s)); }
+
+// NaN or +-Inf
+template <class S>
+inline bool gp_nonfinite(const S& s) { return !std::isfinite(coco_ad::value_of(s)); }
+
+const double GP_NEG_INF = -std::numeric_limits<double>::infinity();
+
+// log(i!) for 0 <= i <= MAX_COUNT (count-limit error above)
+struct LogFactTable {
+  double v[MAX_COUNT + 1];
+  LogFactTable() {
+    v[0] = 0.0;
+    for (int i = 1; i <= MAX_COUNT; ++i) v[i] = std::log(FACT_TABLE.v[i]);
+  }
+};
+const LogFactTable LOGFACT_TABLE;
+
+inline double gp_lfact(int i) {
+  if (i < 2) return 0.0;
+  if (i <= MAX_COUNT) return LOGFACT_TABLE.v[i];
+  count_limit_error(i);
+}
+
+// k * log(base), exactly 0 for k = 0 (pow(base, 0) = 1 for every base)
+template <class S>
+inline S gp_lpow(const S& base, int k) {
+  if (k == 0) return S(0.0);
+  return static_cast<double>(k) * log(base);
+}
+
+// log(sum_i exp(v[i])); -Inf when all entries are -Inf
+template <class S>
+inline S gp_lse(const std::vector<S>& v) {
+  double m = GP_NEG_INF;
+  for (std::size_t i = 0; i < v.size(); ++i) m = std::max(m, coco_ad::value_of(v[i]));
+  if (!(m > GP_NEG_INF)) return S(GP_NEG_INF);
+  S acc = 0.0;
+  for (std::size_t i = 0; i < v.size(); ++i) acc = acc + exp(v[i] - m);
+  return log(acc) + m;
+}
+
+// The fallback applies only to admissible parameters (all rates and eta
+// non-negative, alpha in [0, 1], lambda > 0); outside that region the pmf is
+// not a probability and the plain evaluation (with its NaN or negative
+// values) is kept.
+template <class S>
+inline bool gp1_ok(const S& alpha, const S& lambda, const S& eta) {
+  return coco_ad::value_of(alpha) >= 0 && coco_ad::value_of(alpha) <= 1 &&
+    coco_ad::value_of(lambda) > 0 && coco_ad::value_of(eta) >= 0;
+}
+
+// log of the Generalized Poisson pmf rate * (rate + i eta)^(i-1) / i! *
+// exp(-rate - i eta); exp(-rate) at i = 0 (also at rate 0), and -Inf for
+// i > 0 at a zero rate.
+template <class S>
+inline S gp_log_pmf(const S& rate, const S& eta, int i) {
+  if (i == 0) return -rate;
+  if (is_zero_value(rate)) return S(GP_NEG_INF);
+  S lg = log(rate) - rate - i * eta - gp_lfact(i);
+  if (i > 1) lg = lg + static_cast<double>(i - 1) * log(rate + i * eta);
+  return lg;
+}
+
 
 // ------------------------------------------------------------------ order 1
 //
@@ -114,7 +199,7 @@ inline S gp1_density_bound(int x, int y, const GP1TablesT<S>& tb) {
 // original inline expression exactly. With alpha on a boundary,
 // gp1_density_bound.
 template <class S>
-inline S gp1_density(int x, int y, const GP1TablesT<S>& tb) {
+inline S gp1_density_plain(int x, int y, const GP1TablesT<S>& tb) {
   if (gp1_alpha_on_bound(tb.alpha)) return gp1_density_bound(x, y, tb);
   const S& alpha = tb.alpha;
   const S& lambda = tb.lambda;
@@ -124,6 +209,48 @@ inline S gp1_density(int x, int y, const GP1TablesT<S>& tb) {
     nain = nain + factorial(y) / factorial(y - r) / factorial(r) * alpha * (1 - alpha) *
       tb.powA[r] * tb.powB[y - r] / tb.denom[y] *
       lambda * tb.powL[x - r] * tb.expL[x - r] / factorial(x - r);
+  }
+  return nain;
+}
+
+// Log-scale fallback of order 1 (see gp_log_pmf): log of the quasi-binomial
+// thinning pmf g(r | y), with the boundary limits of gp1_thin_a / gp1_thin_b
+// (the factor is exactly 1 at r = 0 resp. y - r = 0), and the log of
+// P(x | y) as a log-sum-exp over r.
+template <class S>
+inline S gp1_log_thin(int r, int y, const S& alpha, const S& psi) {
+  S lg = gp_lfact(y) - gp_lfact(y - r) - gp_lfact(r);
+  if (r > 0) {
+    if (is_zero_value(alpha)) return S(GP_NEG_INF);
+    lg = lg + log(alpha) + gp_lpow(alpha + psi * r, r - 1);
+  }
+  if (y - r > 0) {
+    if (is_zero_value(1 - alpha)) return S(GP_NEG_INF);
+    lg = lg + log(1 - alpha) + gp_lpow(1 - alpha + psi * (y - r), y - r - 1);
+  }
+  return lg - gp_lpow(1 + psi * y, y - 1);
+}
+
+template <class S>
+inline S gp1_log_px(int x, int y, const S& lambda, const S& eta, const S& alpha,
+                    const S& psi) {
+  std::vector<S> t;
+  const int top = std::min(x, y);
+  t.reserve(static_cast<std::size_t>(top) + 1);
+  for (int r = 0; r <= top; ++r) {
+    t.push_back(gp1_log_thin(r, y, alpha, psi) + gp_log_pmf(lambda, eta, x - r));
+  }
+  return gp_lse(t);
+}
+
+// P(x | y): the plain evaluation, or the log-scale one when the thinning
+// normalizer pow(1 + psi y, y - 1) or the result is not finite.
+template <class S>
+inline S gp1_density(int x, int y, const GP1TablesT<S>& tb) {
+  const S nain = gp1_density_plain(x, y, tb);
+  if (x >= 0 && y >= 0 && (gp_nonfinite(tb.denom[y]) || gp_nonfinite(nain)) &&
+      gp1_ok(tb.alpha, tb.lambda, tb.eta)) {
+    return exp(gp1_log_px(x, y, tb.lambda, tb.eta, tb.alpha, tb.psi));
   }
   return nain;
 }
@@ -327,6 +454,119 @@ inline S gp2_zwerg(int r, int y, int z, const GP2ParamsT<S>& p, const GP2TablesT
   return zwerg;
 }
 
+// Log-scale fallback of order 2: log P(y, z) (the bivariate GP normalizer,
+// the same sum as gp2_pyz, whose j = 0 summand carries the factor
+// (beta1 + beta3) / lu13a = 1) and log g(r | y, z), r = 0..y+z, from the
+// factored sum of GP2ConvT (W(m, n) tabulated, then the double sum over
+// s, v, k), each as a log-sum-exp. Cost O(y z min(y, z)); used only when the
+// plain evaluation fails.
+template <class S>
+inline S gp2_log_pyz(int y, int z, const GP2ParamsT<S>& p) {
+  const S b13 = p.beta1 + p.beta3;
+  const int minyz = std::min(y, z);
+  std::vector<S> t;
+  t.reserve(static_cast<std::size_t>(minyz) + 1);
+  for (int j = 0; j <= minyz; ++j) {
+    S lt = gp_lpow(p.lu13 + p.eta * (y - j), y - j - 1) - gp_lfact(y - j) +
+      gp_lpow(p.lu13 + p.eta * (z - j), z - j - 1) - gp_lfact(z - j) - gp_lfact(j) +
+      j * p.eta;
+    if (j > 0) {
+      lt = lt + gp_lpow(p.lu13a + p.eta * j, j - 1);
+      lt = is_zero_value(b13) ? S(GP_NEG_INF) : lt + log(b13);
+    }
+    t.push_back(lt);
+  }
+  const S ls = 2 * log(p.lu13) - b13 - 2 * p.lu13 - (y + z) * p.eta;
+  return ls + gp_lse(t);
+}
+
+template <class S>
+void gp2_log_g(int y, int z, const GP2ParamsT<S>& p, std::vector<S>& lg) {
+  const int ymin = std::min(y, z);
+  std::vector<S> l1(y + 1), lZ(y + 1), l2(z + 1), l3(ymin + 1), lL(z + 1);
+  for (int i = 0; i <= y; ++i) {
+    l1[i] = gp_log_pmf(p.beta1, p.eta, i);
+    lZ[i] = gp_log_pmf(p.zeta, p.eta, i);
+  }
+  for (int i = 0; i <= z; ++i) {
+    l2[i] = gp_log_pmf(p.beta2, p.eta, i);
+    lL[i] = gp_log_pmf(p.lambda, p.eta, i);
+  }
+  for (int i = 0; i <= ymin; ++i) l3[i] = gp_log_pmf(p.beta3, p.eta, i);
+
+  // logW(m, n) = log sum_w q1[w] qL[m - w] qZ[n - w]
+  const std::size_t ld = static_cast<std::size_t>(y) + 1;
+  std::vector<S> W((static_cast<std::size_t>(z) + 1) * ld);
+  std::vector<S> buf;
+  for (int n = 0; n <= y; ++n) {
+    for (int m = 0; m <= z; ++m) {
+      buf.clear();
+      const int wmax = std::min(m, n);
+      for (int w = 0; w <= wmax; ++w) buf.push_back(l1[w] + lZ[n - w] + lL[m - w]);
+      W[static_cast<std::size_t>(m) * ld + n] = gp_lse(buf);
+    }
+  }
+
+  const int rmax = y + z;
+  // two passes: maxima per r (values only), then the scaled sums
+  std::vector<double> mx(static_cast<std::size_t>(rmax) + 1, GP_NEG_INF);
+  for (int s = 0; s <= ymin; ++s) {
+    for (int v = 0; v <= y - s; ++v) {
+      for (int k = 0; k <= z - s; ++k) {
+        const double tv = coco_ad::value_of(
+          l3[s] + l1[v] + l2[k] + W[static_cast<std::size_t>(z - s - k) * ld + (y - s - v)]);
+        double& m = mx[s + v + k];
+        if (tv > m) m = tv;
+      }
+    }
+  }
+  std::vector<S> acc(static_cast<std::size_t>(rmax) + 1, S(0.0));
+  for (int s = 0; s <= ymin; ++s) {
+    for (int v = 0; v <= y - s; ++v) {
+      for (int k = 0; k <= z - s; ++k) {
+        const double m = mx[s + v + k];
+        if (!(m > GP_NEG_INF)) continue;
+        const S tv = l3[s] + l1[v] + l2[k] + W[static_cast<std::size_t>(z - s - k) * ld + (y - s - v)];
+        acc[s + v + k] = acc[s + v + k] + exp(tv - m);
+      }
+    }
+  }
+  const S lpyz = gp2_log_pyz(y, z, p);
+  lg.resize(static_cast<std::size_t>(rmax) + 1);
+  for (int r = 0; r <= rmax; ++r) {
+    lg[r] = (mx[r] > GP_NEG_INF) ? log(acc[r]) + mx[r] - lpyz : S(GP_NEG_INF);
+  }
+}
+
+// g(r | y, z) = exp(log g), r = 0..y+z
+template <class S>
+inline void gp2_g_log(int y, int z, const GP2ParamsT<S>& p, std::vector<S>& g) {
+  std::vector<S> lg;
+  gp2_log_g(y, z, p, lg);
+  g.resize(lg.size());
+  for (std::size_t r = 0; r < lg.size(); ++r) g[r] = exp(lg[r]);
+}
+
+// log P(x | y, z) = log sum_r g(r | y, z) GP(x - r; lambda, eta) from log g
+template <class S>
+inline S gp2_log_px(int x, int y, int z, const std::vector<S>& lg, const S& lambda,
+                    const S& eta) {
+  std::vector<S> t;
+  const int top = std::min(x, y + z);
+  t.reserve(static_cast<std::size_t>(top) + 1);
+  for (int r = 0; r <= top; ++r) t.push_back(lg[r] + gp_log_pmf(lambda, eta, x - r));
+  return gp_lse(t);
+}
+
+template <class S>
+inline bool gp2_ok(const GP2ParamsT<S>& p) {
+  return coco_ad::value_of(p.beta1) >= 0 && coco_ad::value_of(p.beta2) >= 0 &&
+    coco_ad::value_of(p.beta3) >= 0 && coco_ad::value_of(p.zeta) >= 0 &&
+    coco_ad::value_of(p.lambda) > 0 && coco_ad::value_of(p.lu13) > 0 &&
+    coco_ad::value_of(p.lu13a) >= 0 && coco_ad::value_of(p.eta) >= 0 &&
+    std::isfinite(coco_ad::value_of(p.U));
+}
+
 // g(r | y, z) for r = 0..y+z plus the value used beyond the support
 // (0 * pow(pyz, -1), which is NaN when pyz underflows to 0 -- kept for
 // exact behavioural equivalence of the simulation while-loops).
@@ -344,10 +584,16 @@ void gp2_build_g(int y, int z, const GP2ParamsT<S>& p, const GP2TablesT<S>& tb, 
   const S pyz = gp2_pyz(y, z, p);
   const int rmax = y + z;
   out.g.resize(rmax + 1);
+  bool bad = gp_bad(pyz);
   for (int r = 0; r <= rmax; ++r) {
     out.g[r] = gp2_zwerg(r, y, z, p, tb) * pow(pyz, -1);
+    if (gp_nonfinite(out.g[r])) bad = true;
   }
   out.tail = 0.0 * pow(pyz, -1);
+  if (bad && gp2_ok(p)) {   // normalizer underflow or table overflow: log-scale evaluation
+    gp2_g_log(y, z, p, out.g);
+    out.tail = S(0.0);
+  }
 }
 
 // Factored evaluation of gp2_zwerg (same math, summation reordered).
@@ -739,7 +985,16 @@ S likelihoodGP2_impl(const S& lambda, const S& alpha1, const S& alpha2,
         std::vector<S>& g = gv[i];
         cv.zwerg_upto_stair(hh.y, hh.z, hh.rcap, g);
         const S ipyz = pow(pyz, -1);
-        for (std::size_t r = 0; r < g.size(); ++r) g[r] = g[r] * ipyz;
+        bool bad = gp_bad(pyz);
+        for (std::size_t r = 0; r < g.size(); ++r) {
+          g[r] = g[r] * ipyz;
+          if (gp_nonfinite(g[r])) bad = true;
+        }
+        if (bad && gp2_ok(p)) {   // normalizer underflow or table overflow: log scale
+          std::vector<S> gl;
+          gp2_g_log(hh.y, hh.z, p, gl);
+          g.assign(gl.begin(), gl.begin() + g.size());
+        }
       });
     }
   } else if (!hist.empty()) {
@@ -758,6 +1013,8 @@ S likelihoodGP2_impl(const S& lambda, const S& alpha1, const S& alpha2,
   for (std::size_t h = 0; h < hist.size(); ++h) {
     const Hist& hh = hist[h];
     const std::vector<S>& g = gv[h];
+    std::vector<S> lg;   // log g(r | y, z), built when an observation needs it
+    bool have_lg = false;
     for (std::size_t i = hh.begin; i < hh.end; ) {
       const int x = obs[i].x;
       std::size_t j = i + 1;
@@ -771,7 +1028,13 @@ S likelihoodGP2_impl(const S& lambda, const S& alpha1, const S& alpha2,
           nain = nain + g[r] * lambda * tb.powL[x - r] * tb.expL[x - r] / factorial(x - r);
         }
       }
-      const S ln = log(nain);
+      S ln;
+      if (gp_bad(nain) && gp2_ok(p)) {   // probability zero, subnormal or not finite: log scale
+        if (!have_lg) { gp2_log_g(hh.y, hh.z, p, lg); have_lg = true; }
+        ln = gp2_log_px(x, hh.y, hh.z, lg, lambda, eta);
+      } else {
+        ln = log(nain);
+      }
       const std::size_t cnt = j - i;
       mlef = (cnt == 1) ? mlef + ln : mlef + static_cast<double>(cnt) * ln;
       i = j;
@@ -869,12 +1132,15 @@ S likelihoodGP1_impl(const S& lambda, const S& alpha, const S& eta, int T, int s
     // obs[i, e) share y, sorted by x; K over r <= min(y, max x)
     const int rk = std::min(y, obs[e - 1].second);
     S denom = 1.0;
+    bool ybad = false;   // K or denom not finite: log scale for this y
     if (y >= 0 && rk >= 0) {
       K.resize(static_cast<std::size_t>(rk) + 1);
       for (int r = 0; r <= rk; ++r) {
         K[r] = factorial(y) / factorial(y - r) / factorial(r) * powA[r] * powB[y - r];
+        if (gp_nonfinite(K[r])) ybad = true;
       }
       denom = pow(1 + psi * y, y - 1);
+      if (gp_nonfinite(denom)) ybad = true;
     }
     while (i < e) {
       const int x = obs[i].second;
@@ -886,7 +1152,8 @@ S likelihoodGP1_impl(const S& lambda, const S& alpha, const S& eta, int T, int s
         for (int r = 0; r <= minxy; ++r) nain = nain + K[r] * L[x - r];
         nain = nain / denom;
       }
-      const S ln = log(nain);
+      const S ln = (minxy >= 0 && (ybad || gp_bad(nain)) && gp1_ok(alpha, lambda, eta)) ?
+        gp1_log_px(x, y, lambda, eta, alpha, psi) : log(nain);
       const std::size_t cnt = j - i;
       mlef = (cnt == 1) ? mlef + ln : mlef + static_cast<double>(cnt) * ln;
       i = j;
@@ -943,11 +1210,18 @@ S likelihoodGP2cov_impl(const S& alpha1, const S& alpha2, const S& alpha3,
 
     const S mathelp = rowInnerProductT<S>(xreg, t - 1, lambdas);
     const S lambda = applyLink(mathelp, link);
+    if (!(coco_ad::value_of(lambda) > 0)) {
+      // lambda_t <= 0 (identity link): not a rate, the expression below is no
+      // probability (it can exceed 1); same penalty as the guard further down
+      logn[i] = S(std::log(1e-12));
+      return;
+    }
     GP2ParamsT<S>& p = pv[tid];
     p.init_hoisted(lambda, alpha1, alpha2, alpha3, eta, U, fz, f13, f13a);
 
     const int minxyz = std::min(x, y + z);
     S nain = 0.0;
+    bool bad = false;   // normalizer or g not usable: log-scale evaluation below
     if (x >= 0 && y >= 0 && z >= 0 &&
         static_cast<double>(y + 1) * (z + 1) <= entries_limit<S>(GP2_CONV_MAX_ENTRIES)) {
       // Every pmf table is built only over the indices it is read at for
@@ -965,8 +1239,10 @@ S likelihoodGP2cov_impl(const S& alpha1, const S& alpha2, const S& alpha3,
       cv.build_W_factored(std::max(0, z - minxyz), z, std::max(0, y - minxyz), y);
       cv.zwerg_upto(y, z, minxyz, cv.zw);
       const S ipyz = pow(pyz, -1);
+      bad = gp_bad(pyz);
       for (int r = 0; r <= minxyz; ++r) {
         const S gryz = cv.zw[r] * ipyz;
+        if (gp_nonfinite(gryz)) bad = true;
         nain = nain + gryz * cv.qL[x - r];
       }
     } else {
@@ -974,10 +1250,22 @@ S likelihoodGP2cov_impl(const S& alpha1, const S& alpha2, const S& alpha3,
       tb.init(p);
       tb.ensure(std::max(std::max(std::max(x, y), z), 0));
       const S pyz = gp2_pyz(y, z, p);
+      bad = gp_bad(pyz);
       for (int r = 0; r <= minxyz; ++r) {
         const S gryz = gp2_zwerg(r, y, z, p, tb) * pow(pyz, -1);
+        if (gp_nonfinite(gryz)) bad = true;
         nain = nain + gryz * lambda * tb.powL[x - r] * tb.expL[x - r] / factorial(x - r);
       }
+    }
+
+    if ((bad || gp_bad(nain)) && x >= 0 && y >= 0 && z >= 0 && gp2_ok(p)) {
+      // normalizer or probability below the normal range, or a table
+      // overflow: log P(x | y, z) from the log-scale evaluation
+      std::vector<S> lg;
+      gp2_log_g(y, z, p, lg);
+      const S lp = gp2_log_px(x, y, z, lg, lambda, eta);
+      logn[i] = (coco_ad::value_of(lp) == GP_NEG_INF) ? S(std::log(1e-12)) : lp;
+      return;
     }
 
     // guard branch: constant, i.e. zero derivative
@@ -1006,6 +1294,11 @@ S likelihoodGP1cov_impl(const S& alpha, const S& eta, const V& lambdas, int T, i
 
     const S mathelp = rowInnerProductT<S>(xreg, t - 1, lambdas);
     const S lambda = applyLink(mathelp, link);
+    if (x >= 0 && y >= 0 && !(coco_ad::value_of(lambda) > 0)) {
+      // lambda_t <= 0 (identity link): not a rate, P(x | y) is no probability
+      mlef = mlef + S(std::log(1e-12));
+      continue;
+    }
     const S psi = eta * (1 - alpha) / lambda;
     const S denom = (y >= 0) ? pow(1 + psi * y, y - 1) : S(0.0);
 
@@ -1021,7 +1314,11 @@ S likelihoodGP1cov_impl(const S& alpha, const S& eta, const V& lambdas, int T, i
         pow(alpha + psi * r, r - 1) * pow(1 - alpha + psi * (y - r), y - r - 1) / denom *
         lambda * pow(lambda + (x - r) * eta, x - r - 1) * exp(-lambda - (x - r) * eta) / factorial(x - r);
     }
-    mlef = mlef + log(nain);
+    if (x >= 0 && y >= 0 && (gp_nonfinite(denom) || gp_bad(nain)) && gp1_ok(alpha, lambda, eta)) {
+      mlef = mlef + gp1_log_px(x, y, lambda, eta, alpha, psi);   // log scale
+    } else {
+      mlef = mlef + log(nain);
+    }
   }
 
   return (-mlef);
@@ -1239,13 +1536,27 @@ std::vector<int> simGP1(double lambda, double alpha, double eta, int T, int N,
     // (rounding), y is drawn
     int r = 0;
     double nain = 0.0;
+    // thinning normalizer or terms not finite: log-scale pmf (as the plain
+    // terms where those are finite)
+    const bool ok1 = y >= 0 && gp1_ok(alpha, lambda, eta);
+    bool logscale = ok1 && gp_nonfinite(tb.denom[y]);
     while (nain <= unif && r <= y) {
-      if (bound) {
-        nain = nain + gp1_thin_bound(r, y, tb.alpha, tb.psi) / tb.denom[y];
+      double inc;
+      if (logscale) {
+        inc = exp(gp1_log_thin(r, y, tb.alpha, tb.psi));
+      } else if (bound) {
+        inc = gp1_thin_bound(r, y, tb.alpha, tb.psi) / tb.denom[y];
       } else {
-        nain = nain + factorial(y) / factorial(y - r) / factorial(r) * tb.alpha * (1 - tb.alpha) *
+        inc = factorial(y) / factorial(y - r) / factorial(r) * tb.alpha * (1 - tb.alpha) *
           tb.powA[r] * tb.powB[y - r] / tb.denom[y];
       }
+      if (!logscale && ok1 && gp_nonfinite(inc)) {   // restart on the log scale
+        logscale = true;
+        nain = 0.0;
+        r = 0;
+        continue;
+      }
+      nain = nain + inc;
       r = r + 1;
     }
     data[t - 1] = r - 1 + innovations[t - 1];
@@ -1272,6 +1583,12 @@ double dGP2h(int x, int y, int z, double lambda, double alpha1, double alpha2, d
     nain = nain + gryz * lambda * tb.powL[x - r] * tb.expL[x - r] / factorial(x - r);
   }
 
+  if (x >= 0 && y >= 0 && z >= 0 && (gp_bad(pyz) || gp_nonfinite(nain)) && gp2_ok(p)) {
+    // normalizer underflow or table overflow: log-scale evaluation
+    std::vector<double> lg;
+    gp2_log_g(y, z, p, lg);
+    return exp(gp2_log_px(x, y, z, lg, lambda, eta));
+  }
   return (nain);
 }
 
@@ -1293,11 +1610,17 @@ NumericVector dGP2h_vec(int xmax, int y, int z, double lambda, double alpha1,
   if (y >= 0 && z >= 0) {
     GVec gv;
     gp2_build_g(y, z, p, tb, gv);
+    std::vector<double> lg;   // log g, built when a table overflows
+    bool have_lg = false;
     for (int x = 0; x <= xmax; ++x) {
       const int minxyz = std::min(x, y + z);
       double nain = 0.0;
       for (int r = 0; r <= minxyz; ++r) {
         nain = nain + gv.g[r] * lambda * tb.powL[x - r] * tb.expL[x - r] / factorial(x - r);
+      }
+      if (gp_nonfinite(nain) && gp2_ok(p)) {
+        if (!have_lg) { gp2_log_g(y, z, p, lg); have_lg = true; }
+        nain = exp(gp2_log_px(x, y, z, lg, lambda, eta));
       }
       out[x] = nain;
     }
@@ -1330,6 +1653,10 @@ double dGP1h(int x, int y, double lambda, double alpha, double eta)
       lambda * pow(lambda + (x - r) * eta, x - r - 1) * exp(-lambda - (x - r) * eta) / factorial(x - r);
   }
 
+  if (x >= 0 && y >= 0 && (gp_nonfinite(denom) || gp_nonfinite(nain)) &&
+      gp1_ok(alpha, lambda, eta)) {
+    return exp(gp1_log_px(x, y, lambda, eta, alpha, psi));   // log scale
+  }
   return (nain);
 }
 
@@ -1360,7 +1687,13 @@ double dR2(int r, int y, int z, double lambda, double alpha1, double alpha2, dou
   tb.ensure(std::max(std::max(y, z), 0));
 
   const double pyz = gp2_pyz(y, z, p);
-  return (gp2_zwerg(r, y, z, p, tb) * pow(pyz, -1));
+  const double res = gp2_zwerg(r, y, z, p, tb) * pow(pyz, -1);
+  if (y >= 0 && z >= 0 && r >= 0 && r <= y + z && (gp_bad(pyz) || gp_nonfinite(res)) && gp2_ok(p)) {
+    std::vector<double> lg;   // normalizer underflow or table overflow
+    gp2_log_g(y, z, p, lg);
+    return exp(lg[r]);
+  }
+  return res;
 }
 
 
@@ -1385,8 +1718,20 @@ NumericVector dR2_vec(int y, int z, double lambda, double alpha1, double alpha2,
   std::vector<double> probs;
   double acc = 0.0;
   int r = 0;
+  const bool valid = y >= 0 && z >= 0 && gp2_ok(p);
+  bool logscale = valid && gp_bad(pyz);   // normalizer underflow: log scale
+  std::vector<double> lg;
+  if (logscale) gp2_log_g(y, z, p, lg);
   while (acc < 1 - val_num && r <= rmax) {
-    const double prob = gp2_zwerg(r, y, z, p, tb) * pow(pyz, -1);
+    const double prob = logscale ? exp(lg[r]) : gp2_zwerg(r, y, z, p, tb) * pow(pyz, -1);
+    if (valid && !logscale && gp_nonfinite(prob)) {   // table overflow: restart
+      logscale = true;
+      gp2_log_g(y, z, p, lg);
+      probs.clear();
+      acc = 0.0;
+      r = 0;
+      continue;
+    }
     probs.push_back(prob);
     acc = acc + prob;
     r = r + 1;
@@ -1434,8 +1779,20 @@ std::vector<int> simGP2cov(double alpha1, double alpha2, double alpha3,
     const int rmax = y + z;
     int r = 0;
     double nain = 0.0;
+    const bool valid = y >= 0 && z >= 0 && gp2_ok(p);
+    bool logscale = valid && gp_bad(pyz);   // normalizer underflow: log scale
+    std::vector<double> gfb;   // g(r | y, z) by the log-scale evaluation
+    if (logscale) gp2_g_log(y, z, p, gfb);
     while (nain <= unif && r <= rmax) {
-      nain = nain + gp2_zwerg(r, y, z, p, tb) * pow(pyz, -1);
+      const double inc = logscale ? gfb[r] : gp2_zwerg(r, y, z, p, tb) * pow(pyz, -1);
+      if (valid && !logscale && gp_nonfinite(inc)) {   // table overflow: restart
+        logscale = true;
+        gp2_g_log(y, z, p, gfb);
+        nain = 0.0;
+        r = 0;
+        continue;
+      }
+      nain = nain + inc;
       r = r + 1;
     }
 
@@ -1469,13 +1826,25 @@ std::vector<int> simGP1cov(double alpha, double eta,
     // (rounding), y is drawn
     int r = 0;
     double nain = 0.0;
+    const bool ok1 = y >= 0 && gp1_ok(alpha, lambda, eta);
+    bool logscale = ok1 && gp_nonfinite(denom);   // log-scale pmf, see simGP1
     while (nain <= unif && r <= y) {
-      if (bound) {
-        nain = nain + gp1_thin_bound(r, y, alpha, psi) / denom;
+      double inc;
+      if (logscale) {
+        inc = exp(gp1_log_thin(r, y, alpha, psi));
+      } else if (bound) {
+        inc = gp1_thin_bound(r, y, alpha, psi) / denom;
       } else {
-        nain = nain + factorial(y) / factorial(y - r) / factorial(r) * alpha * (1 - alpha) *
+        inc = factorial(y) / factorial(y - r) / factorial(r) * alpha * (1 - alpha) *
           pow(alpha + psi * r, r - 1) * pow(1 - alpha + psi * (y - r), y - r - 1) / denom;
       }
+      if (!logscale && ok1 && gp_nonfinite(inc)) {
+        logscale = true;
+        nain = 0.0;
+        r = 0;
+        continue;
+      }
+      nain = nain + inc;
       r = r + 1;
     }
     data[t - 1] = r - 1 + innovations[t - N - 1];
@@ -1703,6 +2072,22 @@ struct CdfIndex {
   }
 };
 
+// Whole cumulative table c[0..y+z+1] of the order-2 thinning distribution
+// from the log-scale evaluation (used when pyz is not usable); c[y+z+1] is
+// the (zero) term beyond the support, as in the plain loops.
+inline void gp2_cdf_fill_log(LazyCdf& e, int y, int z, const GP2Params& p) {
+  std::vector<double> g;
+  gp2_g_log(y, z, p, g);
+  e.c.clear();
+  double prev = 0.0;
+  for (std::size_t r = 0; r < g.size(); ++r) {
+    prev = prev + g[r];
+    e.c.push_back(prev);
+  }
+  e.c.push_back(prev);
+  e.ready = true;
+}
+
 // Thinning draw of order 2 for uniform u: the index r returned by the
 // simGP2 / simGP2cov while-loop, i.e. the first r with !(c[r] <= u).
 // The loops add zwerg(r) * pow(pyz, -1) also beyond r = y + z (where zwerg
@@ -1710,17 +2095,25 @@ struct CdfIndex {
 // largest feasible value y + z is returned. Tables must cover max(y, z).
 inline int gp2_cdf_draw(LazyCdf& e, int y, int z, double u,
                         const GP2Params& p, const GP2Tables& tb) {
+  const int rmax = y + z;
   if (!e.ready) {
-    e.aux = pow(gp2_pyz(y, z, p), -1);
+    const double pyz = gp2_pyz(y, z, p);
+    e.aux = pow(pyz, -1);
     e.c.clear();
     e.ready = true;
+    if (y >= 0 && z >= 0 && gp_bad(pyz) && gp2_ok(p)) gp2_cdf_fill_log(e, y, z, p);
   }
-  const int rmax = y + z;
   for (int j = 0; ; ++j) {
     if (j == static_cast<int>(e.c.size())) {
       if (j > rmax + 1) return rmax;
       const double prev = (j == 0) ? 0.0 : e.c[j - 1];
-      e.c.push_back(prev + gp2_zwerg(j, y, z, p, tb) * e.aux);
+      const double next = prev + gp2_zwerg(j, y, z, p, tb) * e.aux;
+      if (y >= 0 && z >= 0 && gp_nonfinite(next) && gp2_ok(p)) {   // table overflow: log scale
+        gp2_cdf_fill_log(e, y, z, p);
+        j = -1;
+        continue;
+      }
+      e.c.push_back(next);
     }
     if (!(e.c[j] <= u)) return j;
   }
@@ -1830,9 +2223,11 @@ struct GP2BootTabs {
 // stopping rule is unchanged.
 inline int gp2cov_cdf_draw(LazyCdf& e, int y, int z, double u, GP2BootTabs& bt) {
   if (!e.ready) {
-    e.aux = pow(bt.pyz(y, z), -1);
+    const double pyz = bt.pyz(y, z);
+    e.aux = pow(pyz, -1);
     e.c.clear();
     e.ready = true;
+    if (gp_bad(pyz) && gp2_ok(bt.p)) gp2_cdf_fill_log(e, y, z, bt.p);   // normalizer underflow
   }
   const int rmax = y + z;
   for (int j = 0; ; ++j) {
@@ -1848,26 +2243,53 @@ inline int gp2cov_cdf_draw(LazyCdf& e, int y, int z, double u, GP2BootTabs& bt) 
           prev = prev + bt.zbuf[static_cast<std::size_t>(r - j)] * e.aux;
           e.c.push_back(prev);
         }
+        if (gp_nonfinite(prev) && gp2_ok(bt.p)) {   // table overflow: log scale, restart
+          gp2_cdf_fill_log(e, y, z, bt.p);
+          j = -1;
+          continue;
+        }
       }
     }
     if (!(e.c[j] <= u)) return j;
   }
 }
 
+// Whole cumulative table c[0..y] of the order-1 thinning distribution from
+// the log-scale evaluation (used when the plain terms are not finite).
+inline void gp1_cdf_fill_log(LazyCdf& e, int y, double alpha, double psi) {
+  e.c.clear();
+  double prev = 0.0;
+  for (int j = 0; j <= y; ++j) {
+    prev = prev + exp(gp1_log_thin(j, y, alpha, psi));
+    e.c.push_back(prev);
+  }
+}
+
 // Thinning draw of order 1 without covariates (simGP1 loop); terms vanish
 // beyond r = y, where the former loop never terminated if c[y] <= u.
 inline int gp1_cdf_draw(LazyCdf& e, int y, double u, const GP1Tables& tb) {
+  const bool ok1 = y >= 0 && gp1_ok(tb.alpha, tb.lambda, tb.eta);
+  if (!e.ready && ok1 && gp_nonfinite(tb.denom[y])) {
+    gp1_cdf_fill_log(e, y, tb.alpha, tb.psi);   // normalizer overflow
+  }
   e.ready = true;
   for (int j = 0; ; ++j) {
     if (j == static_cast<int>(e.c.size())) {
       if (j > y) return y;
       const double prev = (j == 0) ? 0.0 : e.c[j - 1];
+      double next;
       if (gp1_alpha_on_bound(tb.alpha)) {
-        e.c.push_back(prev + gp1_thin_bound(j, y, tb.alpha, tb.psi) / tb.denom[y]);
+        next = prev + gp1_thin_bound(j, y, tb.alpha, tb.psi) / tb.denom[y];
       } else {
-        e.c.push_back(prev + factorial(y) / factorial(y - j) / factorial(j) * tb.alpha *
-                      (1 - tb.alpha) * tb.powA[j] * tb.powB[y - j] / tb.denom[y]);
+        next = prev + factorial(y) / factorial(y - j) / factorial(j) * tb.alpha *
+          (1 - tb.alpha) * tb.powA[j] * tb.powB[y - j] / tb.denom[y];
       }
+      if (ok1 && gp_nonfinite(next)) {   // table overflow: log scale, restart
+        gp1_cdf_fill_log(e, y, tb.alpha, tb.psi);
+        j = -1;
+        continue;
+      }
+      e.c.push_back(next);
     }
     if (!(e.c[j] <= u)) return j;
   }
@@ -1875,21 +2297,30 @@ inline int gp1_cdf_draw(LazyCdf& e, int y, double u, const GP1Tables& tb) {
 
 // Thinning draw of order 1 with covariates (simGP1cov loop) at psi(lambda_t).
 inline int gp1cov_cdf_draw(LazyCdf& e, int y, double u, double alpha, double psi) {
+  const bool ok1 = y >= 0 && alpha >= 0 && alpha <= 1 && psi >= 0 && std::isfinite(psi);
   if (!e.ready) {
     e.aux = pow(1 + psi * y, y - 1);
     e.c.clear();
     e.ready = true;
+    if (ok1 && gp_nonfinite(e.aux)) gp1_cdf_fill_log(e, y, alpha, psi);   // normalizer overflow
   }
   for (int j = 0; ; ++j) {
     if (j == static_cast<int>(e.c.size())) {
       if (j > y) return y;
       const double prev = (j == 0) ? 0.0 : e.c[j - 1];
+      double next;
       if (gp1_alpha_on_bound(alpha)) {
-        e.c.push_back(prev + gp1_thin_bound(j, y, alpha, psi) / e.aux);
+        next = prev + gp1_thin_bound(j, y, alpha, psi) / e.aux;
       } else {
-        e.c.push_back(prev + factorial(y) / factorial(y - j) / factorial(j) * alpha * (1 - alpha) *
-                      pow(alpha + psi * j, j - 1) * pow(1 - alpha + psi * (y - j), y - j - 1) / e.aux);
+        next = prev + factorial(y) / factorial(y - j) / factorial(j) * alpha * (1 - alpha) *
+          pow(alpha + psi * j, j - 1) * pow(1 - alpha + psi * (y - j), y - j - 1) / e.aux;
       }
+      if (ok1 && gp_nonfinite(next)) {   // table overflow: log scale, restart
+        gp1_cdf_fill_log(e, y, alpha, psi);
+        j = -1;
+        continue;
+      }
+      e.c.push_back(next);
     }
     if (!(e.c[j] <= u)) return j;
   }
