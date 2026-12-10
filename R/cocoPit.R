@@ -291,8 +291,9 @@ autoplot.cocoPit <- function(object, ...){
     ggplot2::geom_hline(yintercept = 1 / J, colour = coco_cols[["dark"]]) +
     ggplot2::geom_hline(yintercept = c(object$confidence_bands[1], object$confidence_bands[2]),
                         linetype = "dashed", colour = coco_cols[["vermillion"]]) +
-    ggplot2::scale_x_continuous(breaks = df$bin) +
-    ggplot2::scale_y_continuous(limits = c(0, NA)) +
+    ggplot2::scale_x_continuous(breaks = df$bin, expand = ggplot2::expansion(add = 0.6)) +
+    ggplot2::scale_y_continuous(limits = c(0, 1.1 * max(pit, object$confidence_bands, 1 / J)),
+                                labels = coco_dec_labels, expand = ggplot2::expansion(mult = c(0, 0))) +
     ggplot2::labs(title = "Non-randomized PIT histogram", x = "Bin", y = "Relative frequency",
                   caption = sprintf("%s; dashed lines: %s percent confidence limits under uniformity",
                                     coco_caption(object), format(100 * (1 - object$alpha)))) +

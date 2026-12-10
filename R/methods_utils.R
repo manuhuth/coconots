@@ -95,6 +95,52 @@ coco_int_breaks <- function(l) {
   unique(b[b == round(b)])
 }
 
+# integer breaks for lag axes with 1, 2, 5, 10, ... lags between breaks, starting at lag 1
+coco_lag_breaks <- function(l) {
+  hi <- max(1, floor(l[2] + 1e-8))
+  step <- c(1, 2, 5, 10, 20, 50, 100, 200, 500)
+  step <- step[which(hi / step <= 10)[1]]
+  b <- seq(step, hi, by = step)
+  unique(c(if (step > 1) 1, b))
+}
+
+# integer breaks from 0 with at most about 12 breaks
+coco_count_breaks <- function(l) {
+  hi <- max(1, floor(l[2] + 1e-8))
+  step <- c(1, 2, 5, 10, 20, 50, 100, 200, 500)
+  seq(0, hi, by = step[which(hi / step <= 12)[1]])
+}
+
+# scales shared by the plots; small padding, counts from 0, decimal labels without trailing zeros
+coco_scale_lag <- function(...) {
+  ggplot2::scale_x_continuous(breaks = coco_lag_breaks, expand = ggplot2::expansion(add = 0.6), ...)
+}
+coco_scale_time <- function(...) {
+  ggplot2::scale_x_continuous(breaks = function(l) pretty(l, n = 6), expand = ggplot2::expansion(mult = 0.01), ...)
+}
+coco_scale_count <- function(...) {
+  ggplot2::scale_y_continuous(breaks = coco_int_breaks, expand = ggplot2::expansion(mult = c(0, 0.05)), ...)
+}
+coco_dec_labels <- function(v) format(v, trim = TRUE, drop0trailing = TRUE)
+
+# symmetric y limits around 0 that contain all values
+coco_sym_limits <- function(...) {
+  m <- max(abs(c(...)), na.rm = TRUE)
+  c(-1, 1) * min(1, m * 1.1)
+}
+
+# x range of a pmf plot: from the lowest count with relevant mass to the smallest count with an upper tail
+# below tol, at least one beyond the prediction limits; counts start at 0
+coco_pmf_range <- function(x, p, lower = NULL, upper = NULL, tol = 1e-3) {
+  o <- order(x); x <- x[o]; p <- p[o]
+  tot <- sum(p)
+  below <- cumsum(p) - p   # mass strictly below x
+  above <- tot - cumsum(p) # mass strictly above x
+  lo <- max(c(min(x), x[below < tol * tot]))
+  hi <- min(c(max(x), x[above < tol * tot]))
+  c(max(0, min(lo, if (!is.null(lower)) lower - 1)), max(hi, if (!is.null(upper)) upper + 1))
+}
+
 coco_fmt_secs <- function(d) sprintf("%.2f seconds", as.numeric(d, units = "secs"))
 
 coco_ic <- function(fit) {
@@ -153,6 +199,8 @@ coco_acf_plot <- function(x, title = "Autocorrelation", lag.max = NULL) {
     ggplot2::geom_hline(yintercept = 0, colour = coco_cols[["grey"]]) +
     ggplot2::geom_hline(yintercept = c(-b, b), linetype = "dashed", colour = coco_cols[["orange"]]) +
     ggplot2::geom_col(width = 0.25, fill = coco_cols[["blue"]]) +
+    coco_scale_lag() +
+    ggplot2::scale_y_continuous(limits = coco_sym_limits(df$ACF, b)) +
     ggplot2::labs(title = title, x = "Lag", y = "Autocorrelation") +
     coco_theme()
 }

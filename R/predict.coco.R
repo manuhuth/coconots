@@ -95,12 +95,15 @@ autoplot.cocoForecast <- function(object, width = 0.9, ...) {
   df$inside <- factor(df$x >= object$lower & df$x <= object$upper, levels = c(TRUE, FALSE),
                       labels = c("Inside prediction interval", "Outside prediction interval"))
   k <- if (!is.null(object$k)) object$k else 1L
+  rg <- coco_pmf_range(df$x, df$p, object$lower, object$upper)
+  df <- df[df$x >= rg[1] & df$x <= rg[2], ]
   ggplot2::ggplot(df, ggplot2::aes(x = .data$x, y = .data$p, fill = .data$inside)) +
     ggplot2::geom_col(width = width) +
     ggplot2::scale_fill_manual(NULL, values = c("Inside prediction interval" = coco_cols[["blue"]],
                                                 "Outside prediction interval" = coco_cols[["grey"]]),
                                drop = FALSE) +
-    ggplot2::scale_x_continuous(breaks = coco_int_breaks) +
+    ggplot2::scale_x_continuous(breaks = coco_count_breaks, expand = ggplot2::expansion(add = 0.6)) +
+    ggplot2::scale_y_continuous(labels = coco_dec_labels, expand = ggplot2::expansion(mult = c(0, 0.05))) +
     ggplot2::labs(title = sprintf("Forecast distribution, %d step%s ahead", k, if (k == 1) "" else "s"),
                   x = "Count", y = "Probability") +
     coco_theme()
@@ -137,7 +140,7 @@ autoplot.cocoForecastCollection <- function(object, forecast_type="mode",
                            colour = coco_cols[["blue"]], width = 0.3) +
     ggplot2::geom_point(data = past, ggplot2::aes(x = .data$t, y = .data$x, colour = "Data")) +
     ggplot2::geom_point(data = fc, ggplot2::aes(x = .data$t, y = .data$forecast, colour = "Forecast"), size = 2.5) +
-    ggplot2::scale_y_continuous(breaks = coco_int_breaks) +
+    coco_scale_count(limits = c(0, NA)) + coco_scale_time() +
     ggplot2::scale_colour_manual(NULL, breaks = c("Data", "Forecast"),
                                  values = c(Data = coco_cols[["dark"]], Forecast = coco_cols[["blue"]])) +
     ggplot2::labs(title = sprintf("Forecast of the next %d observation%s (%s) with prediction intervals",

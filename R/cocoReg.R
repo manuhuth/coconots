@@ -459,7 +459,7 @@ autoplot.coco <- function(object, which = "fitted", ...) {
     ggplot2::ggplot(df, ggplot2::aes(x = .data$Time, y = .data$Count, colour = .data$Series,
                                      linetype = .data$Series)) +
       ggplot2::geom_line() +
-      ggplot2::scale_y_continuous(breaks = coco_int_breaks) +
+      coco_scale_count(limits = c(0, NA)) + coco_scale_time() +
       ggplot2::scale_colour_manual(NULL, values = c(Observed = coco_cols[["dark"]], Fitted = coco_cols[["blue"]])) +
       ggplot2::scale_linetype_manual(NULL, values = c(Observed = "solid", Fitted = "dashed")) +
       labs + coco_theme() + ggplot2::theme(legend.position = "top")
@@ -469,6 +469,7 @@ autoplot.coco <- function(object, which = "fitted", ...) {
     ggplot2::ggplot(df, ggplot2::aes(x = .data$Time, y = .data$Residual)) +
       ggplot2::geom_hline(yintercept = 0, colour = coco_cols[["grey"]]) +
       ggplot2::geom_line(colour = coco_cols[["blue"]]) +
+      coco_scale_time() +
       labs + coco_theme()
   }
   p_acf <- function(title) coco_acf_plot(resid_out$pe.resid, title)

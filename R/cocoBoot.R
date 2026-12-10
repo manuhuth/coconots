@@ -187,7 +187,8 @@ autoplot.cocoBoot <- function(object, ...){
     ggplot2::geom_hline(yintercept = 0, colour = coco_cols[["grey"]]) +
     ggplot2::geom_line(ggplot2::aes(y = .data$y), colour = coco_cols[["dark"]]) +
     ggplot2::geom_point(ggplot2::aes(y = .data$y, colour = .data$outside), size = 2) +
-    ggplot2::scale_x_continuous(breaks = function(l) unique(round(pretty(l)))) +
+    coco_scale_lag() +
+    ggplot2::scale_y_continuous(limits = coco_sym_limits(df$y, df$lower, df$upper)) +
     ggplot2::scale_colour_manual(NULL, values = c("Inside envelope" = coco_cols[["dark"]],
                                                   "Outside envelope" = coco_cols[["vermillion"]])) +
     ggplot2::labs(title = "Sample autocorrelation and bootstrap envelope", x = "Lag",

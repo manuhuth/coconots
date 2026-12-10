@@ -154,7 +154,7 @@ autoplot.cocoSoc <- function(object, ...) {
     ggplot2::geom_line() +
     ggplot2::geom_point(size = 2.5) +
     ggplot2::facet_wrap(ggplot2::vars(.data$Criterion), scales = "free_y", ncol = 3) +
-    ggplot2::scale_x_continuous(breaks = sort(unique(tab$Order))) +
+    ggplot2::scale_x_continuous(breaks = sort(unique(tab$Order)), expand = ggplot2::expansion(add = 0.3)) +
     ggplot2::scale_colour_manual(NULL, values = c(Poisson = coco_cols[["blue"]], "Generalized Poisson" = coco_cols[["vermillion"]])) +
     ggplot2::scale_shape_manual(NULL, values = c(Poisson = 16, "Generalized Poisson" = 17)) +
     ggplot2::labs(title = "Model comparison by order", x = "Model order", y = "Value (lower is better)") +

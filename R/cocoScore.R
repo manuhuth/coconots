@@ -288,6 +288,7 @@ autoplot.cocoScore <- function(object, ...) {
     ggplot2::geom_hline(data = means, ggplot2::aes(yintercept = .data$value), linetype = "dashed",
                         colour = coco_cols[["vermillion"]]) +
     ggplot2::facet_wrap(ggplot2::vars(.data$score), ncol = 1, scales = "free_y") +
+    coco_scale_time() +
     ggplot2::labs(title = "Scores of the single observations", x = "Time", y = "Score",
                   caption = paste0(coco_caption(attr(object, "model"), attr(object, "model")$n),
                                    "; dashed line: mean")) +
