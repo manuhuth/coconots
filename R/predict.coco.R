@@ -91,24 +91,26 @@ ggplot2::autoplot
 
 #' @exportS3Method
 autoplot.cocoForecast <- function(object, width = 0.9, ...) {
-  df <- data.frame(x = factor(object$x, levels = sort(unique(object$x))),
-                   p = as.numeric(object$densities_plot))
-  
-  ggplot2::ggplot(df, ggplot2::aes(x = x, y = p)) +
+  df <- data.frame(x = as.numeric(object$x), p = as.numeric(object$densities_plot))
+  df$inside <- factor(df$x >= object$lower & df$x <= object$upper, levels = c(TRUE, FALSE),
+                      labels = c("Inside prediction interval", "Outside prediction interval"))
+  k <- if (!is.null(object$k)) object$k else 1L
+  ggplot2::ggplot(df, ggplot2::aes(x = .data$x, y = .data$p, fill = .data$inside)) +
     ggplot2::geom_col(width = width) +
-    ggplot2::labs(title = "Probability Forecast", x = "Support", y = "Probability") +
-    ggplot2::theme_bw() +
-    ggplot2::theme(text = ggplot2::element_text(size = 20))
+    ggplot2::scale_fill_manual(NULL, values = c("Inside prediction interval" = coco_cols[["blue"]],
+                                                "Outside prediction interval" = coco_cols[["grey"]]),
+                               drop = FALSE) +
+    ggplot2::scale_x_continuous(breaks = function(l) unique(round(pretty(l)))) +
+    ggplot2::labs(title = sprintf("Forecast distribution, %d step%s ahead", k, if (k == 1) "" else "s"),
+                  x = "Count", y = "Probability") +
+    coco_theme()
 }
 
 
 #' @exportS3Method
 plot.cocoForecast <- function(x, ...) {
-  p <- autoplot(
-    x,
-    ...
-  )
-  suppressWarnings({print(p)})
+  suppressWarnings(print(autoplot(x, ...)))
+  invisible(x)
 }
 
 #' @importFrom ggplot2 autoplot
@@ -117,54 +119,73 @@ ggplot2::autoplot
 #' @exportS3Method
 autoplot.cocoForecastCollection <- function(object, forecast_type="mode",
                                             n_lags_plot=30, ...){
-  return_forecast <- function(i){
-    L <- object[[i]]
-    c(df_data[nrow(df_data), "t"]+i, NA, L[[forecast_type]], L[["lower"]], L[["upper"]])
-  }
-  
-  relevant_data <- object[[1]]$data[max(1,(length(object[[1]]$data)-n_lags_plot+1)):length(object[[1]]$data)]
-  df_data <- cbind(max(1,(length(object[[1]]$data)-n_lags_plot+1)):length(object[[1]]$data), relevant_data, NA, NA, NA)
-  colnames(df_data) <- c("t", "x", "forecast", "lower", "upper")
-  
-  df <- as.data.frame(t(sapply(1:length(object), return_forecast)))
-  colnames(df) <- c("t", "x", "forecast", "lower", "upper")
-  
-  df_plot <- rbind(df_data, df)
-  
-  df_transition <- df_plot[(nrow(df_plot)-length(object)):nrow(df_plot) ,]
-  df_transition[1, "forecast"] <- df_transition[1, "x"] 
-  
-  pl <- ggplot2::ggplot(mapping = ggplot2::aes(x = df_plot[, "t"], y = df_plot[, "x"])) +
-    ggplot2::geom_point(ggplot2::aes(color="Data")) + ggplot2::geom_line() + 
-    ggplot2::geom_point(mapping = ggplot2::aes(x = df[, "t"], y = df[, "forecast"],
-                                               color = "Prediction")) +
-    ggplot2::geom_line(mapping = ggplot2::aes(x = df_transition[, "t"],
-                                              y = df_transition[, "forecast"]),
-                       color = "steelblue", linetype = "dotted") +
-    ggplot2::geom_errorbar(mapping = ggplot2::aes(
-      ymin = df_plot[, "lower"],
-      ymax = df_plot[, "upper"]), color = "steelblue") +
-    ggplot2::labs(title = paste0(forecast_type, " forecast"), x = "Time", y = "Count (x)") +
-    ggplot2::theme_bw() + ggplot2::theme(text = ggplot2::element_text(size = 20)) +
-    ggplot2::scale_color_manual(name='',
-                                breaks=c('Data', 'Prediction'),
-                                values=c('Data'='black', 'Prediction'='steelblue'))
-  
-  pl
+  data <- object[[1]]$data
+  n <- length(data)
+  idx <- max(1, n - n_lags_plot + 1):n
+  past <- data.frame(t = idx, x = data[idx])
+  fc <- data.frame(t = n + seq_along(object),
+                   forecast = vapply(object, function(L) as.numeric(L[[forecast_type]]), 0),
+                   lower = vapply(object, function(L) as.numeric(L[["lower"]]), 0),
+                   upper = vapply(object, function(L) as.numeric(L[["upper"]]), 0))
+  link <- data.frame(t = c(n, fc$t), y = c(data[n], fc$forecast))
+
+  ggplot2::ggplot() +
+    ggplot2::geom_line(data = past, ggplot2::aes(x = .data$t, y = .data$x), colour = coco_cols[["dark"]]) +
+    ggplot2::geom_line(data = link, ggplot2::aes(x = .data$t, y = .data$y),
+                       colour = coco_cols[["blue"]], linetype = "dotted") +
+    ggplot2::geom_errorbar(data = fc, ggplot2::aes(x = .data$t, ymin = .data$lower, ymax = .data$upper),
+                           colour = coco_cols[["blue"]], width = 0.3) +
+    ggplot2::geom_point(data = past, ggplot2::aes(x = .data$t, y = .data$x, colour = "Data")) +
+    ggplot2::geom_point(data = fc, ggplot2::aes(x = .data$t, y = .data$forecast, colour = "Forecast"), size = 2.5) +
+    ggplot2::scale_colour_manual(NULL, breaks = c("Data", "Forecast"),
+                                 values = c(Data = coco_cols[["dark"]], Forecast = coco_cols[["blue"]])) +
+    ggplot2::labs(title = sprintf("Forecast of the next %d observation%s (%s) with prediction intervals",
+                                  length(object), if (length(object) == 1) "" else "s", forecast_type),
+                  x = "Time", y = "Count") +
+    coco_theme()
 }
 
 #' @exportS3Method
 plot.cocoForecastCollection <- function(x, ...) {
-  p <- autoplot(
-    x,
-    ...
-  )
-  suppressWarnings({print(p)})
+  suppressWarnings(print(autoplot(x, ...)))
+  invisible(x)
 }
 
-#'@exportS3Method
+# one row per step: step, mean, median, mode, lower, upper
+coco_forecast_rows <- function(object) {
+  do.call(rbind, lapply(seq_along(object), function(i) {
+    fc <- object[[i]]
+    data.frame(step = if (!is.null(fc$k)) fc$k else i, mean = fc$mean, median = fc$median,
+               mode = fc$mode, lower = fc$lower, upper = fc$upper)
+  }))
+}
+
+# formatted table of forecast rows (step as row name)
+coco_forecast_matrix <- function(d) {
+  m <- cbind(Mean = coco_fmt(d$mean), Median = coco_fmt(d$median), Mode = coco_fmt(d$mode),
+             Interval = sprintf("[%s, %s]", coco_fmt(d$lower), coco_fmt(d$upper)))
+  rownames(m) <- paste("step", d$step)
+  m
+}
+
+#' @exportS3Method
+print.cocoForecast <- function(x, ...) {
+  k <- if (!is.null(x$k)) x$k else 1L
+  coco_head(sprintf("cocoForecast: %d step%s ahead", k, if (k == 1) "" else "s"))
+  coco_kv(Mean = coco_fmt(x$mean), Median = coco_fmt(x$median), Mode = coco_fmt(x$mode),
+          "Prediction interval" = sprintf("[%s, %s]", coco_fmt(x$lower), coco_fmt(x$upper)),
+          "Support shown" = sprintf("0 to %s", coco_fmt(max(x$x))))
+  invisible(x)
+}
+
+#' @exportS3Method
 print.cocoForecastCollection <- function(x, ...) {
-  suppressWarnings({print(autoplot(x, ...,))})
+  n <- length(x)
+  coco_head(sprintf("cocoForecastCollection: %d step%s ahead", n, if (n == 1) "" else "s"))
+  show <- seq_len(min(n, 5L))
+  coco_print_table(coco_forecast_matrix(coco_forecast_rows(unclass(x)[show])))
+  if (n > length(show)) coco_hint(sprintf("... %d more steps", n - length(show)))
+  coco_hint("Use summary() for all steps and plot() for the forecast.")
   invisible(x)
 }
 
@@ -184,32 +205,21 @@ summary.cocoForecast <- function(object, ...) {
 
 #' @exportS3Method
 print.summary.cocoForecast <- function(x, ...) {
-  cat("---- Forecast Summary ----\n")
-  print.data.frame(x, row.names = FALSE, ...)
+  coco_head("Summary of the forecast")
+  coco_print_table(coco_forecast_matrix(as.data.frame(unclass(x))))
   invisible(x)
 }
 
 #' @exportS3Method
 summary.cocoForecastCollection <- function(object, ...) {
-  rows <- lapply(seq_along(object), function(i) {
-    fc <- object[[i]]
-    data.frame(
-      step   = if (!is.null(fc$k)) fc$k else i,
-      mean   = fc$mean,
-      median = fc$median,
-      mode   = fc$mode,
-      lower  = fc$lower,
-      upper  = fc$upper
-    )
-  })
-  out <- do.call(rbind, rows)
+  out <- coco_forecast_rows(unclass(object))
   class(out) <- c("summary.cocoForecastCollection", "data.frame")
   out
 }
 
 #' @exportS3Method
 print.summary.cocoForecastCollection <- function(x, ...) {
-  cat("---- Forecast Summary ----\n")
-  print.data.frame(x, row.names = FALSE, ...)
+  coco_head("Summary of the forecasts")
+  coco_print_table(coco_forecast_matrix(as.data.frame(unclass(x))))
   invisible(x)
 }

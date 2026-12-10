@@ -282,85 +282,73 @@ pitChisqPValue <- function(d, n_pit, J) {
 ggplot2::autoplot
 #' @exportS3Method
 autoplot.cocoPit <- function(object, ...){
-  
-  df <- data.frame(object$`PIT values`, 1:rep(length(object$`PIT values`)),
-                   rep(object$confidence_bands[1], length(object$`PIT values`)),
-                   rep(object$confidence_bands[2], length(object$`PIT values`)))
-  colnames(df) <- c("pit", "bins", "lower", "upper")
-  df_bands <- df
-  df_bands$bins[1] <- df$bins[1] - 0.25
-  df_bands$bins[length(df$bins)] <- df$bins[length(df$bins)] + 0.25
-  pl <- ggplot2::ggplot(data=df, mapping = ggplot2::aes_string(x = "bins", y = "pit")) +
-    ggplot2::geom_bar(stat="identity", position="dodge", width=0.3) + 
-    ggplot2::labs(title = "Pit histogram", x = "Bins", y = "") +
-    ggplot2::scale_x_continuous(breaks=df$bins) +
-    ggplot2::theme_bw() + ggplot2::theme(text = ggplot2::element_text(size = 20)) +
-    ggplot2::geom_ribbon(data=df_bands, ggplot2::aes_string(ymin="lower",ymax="upper"),
-                         fill="steelblue", alpha=0.3) +
-    ggplot2::ylim(c(0, min(1.05, max(df$pit)*1.5)))
-  pl
+  pit <- object$"PIT values"
+  J <- length(pit)
+  df <- data.frame(bin = seq_len(J), pit = pit)
+  ggplot2::ggplot() +
+    ggplot2::geom_col(data = df, ggplot2::aes(x = .data$bin, y = .data$pit), width = 0.7,
+                      fill = coco_cols[["blue"]]) +
+    ggplot2::geom_hline(yintercept = 1 / J, colour = coco_cols[["dark"]]) +
+    ggplot2::geom_hline(yintercept = c(object$confidence_bands[1], object$confidence_bands[2]),
+                        linetype = "dashed", colour = coco_cols[["vermillion"]]) +
+    ggplot2::scale_x_continuous(breaks = df$bin) +
+    ggplot2::scale_y_continuous(limits = c(0, NA)) +
+    ggplot2::labs(title = "Non-randomized PIT histogram", x = "Bin", y = "Relative frequency",
+                  caption = sprintf("%s; dashed lines: %s percent confidence limits under uniformity",
+                                    coco_caption(object), coco_fmt(100 * (1 - object$alpha), 4))) +
+    coco_theme()
 }
 
 #' @exportS3Method
 plot.cocoPit <- function(x, ...) {
-  p <- autoplot(
-    x,
-    ...
-  )
-  print(p)
-}
-
-#'@exportS3Method
-print.cocoPit <- function(x, ...) {
-  print(autoplot(x, ...,))
+  print(autoplot(x, ...))
   invisible(x)
 }
 
 #' @exportS3Method
 print.cocoPit <- function(x, ...) {
-  cat("cocoPit Object")
-  cat("\nModel Type: ", x$type, sep = "")
-  cat("\nModel Order: ", x$order, sep = "")
-  cat("\nPIT p-value: ", x$p_value, sep = "")
-  cat("\nNumber of bins: ", x$J-1, sep = "")
-  cat("\nBootstrapping Duration: ", as.numeric(x$duration, units = "secs"), " seconds", sep = "")
-  cat("\n")
-  
+  coco_head(paste("cocoPit:", coco_model_name(x)))
+  coco_kv("Model" = coco_model_long(x),
+          "Number of bins" = as.character(x$J - 1),
+          "Chi-square p-value" = coco_fmt_p(x$p_value),
+          "Duration" = coco_fmt_secs(x$duration))
+  coco_hint("Use summary() for the bin table and plot() for the PIT histogram.")
   invisible(x)
 }
 
 #' @exportS3Method
 summary.cocoPit <- function(object, ...) {
+  pit <- object[["PIT values"]]
+  band <- object$confidence_bands
   sum_obj <- list(
     model_type          = object$type,
     model_order         = object$order,
     ts_length           = length(object$ts),
     significance_level  = object$alpha,
-    pit_values_summary  = summary(object[["PIT values"]]),
-    confidence_bands    = object$confidence_bands,
+    pit_values_summary  = summary(pit),
+    confidence_bands    = band,
     n_bins              = object$J - 1,
-    pit_pvalue          = object$p_value
+    pit_pvalue          = object$p_value,
+    table               = data.frame(Bin = seq_along(pit), Frequency = pit,
+                                     Within = pit >= band[1] & pit <= band[2])
   )
-  
   class(sum_obj) <- "summary.cocoPit"
   return(sum_obj)
 }
 
 #' @exportS3Method
 print.summary.cocoPit <- function(x, ...) {
-  cat("---- PIT Assessment Summary ----\n")
-  cat("Model Type:          ", x$model_type, "\n")
-  cat("Model Order:         ", x$model_order, "\n")
-  cat("Time Series Length:  ", x$ts_length, "\n")
-  cat("Significance Level:  ", x$significance_level, "\n\n")
-  
-  cat("Confidence Bands:    [", x$confidence_bands[1], ", ", x$confidence_bands[2], "]\n", sep = "")
-  cat("Number of bins:      ", x$n_bins, "\n\n")
-  
-  cat("PIT Values Summary:\n")
-  print(x$pit_values_summary)
-  cat("\nPIT p-value:         ", x$pit_pvalue, "\n")
-  
+  coco_head(paste("Summary of the cocoPit assessment:",
+                  coco_model_name(list(type = x$model_type, order = x$model_order))))
+  coco_kv("Observations" = as.character(x$ts_length),
+          "Number of bins" = as.character(x$n_bins),
+          "Significance level" = coco_fmt(x$significance_level),
+          "Confidence limits" = sprintf("[%s, %s]", coco_fmt(x$confidence_bands[1]), coco_fmt(x$confidence_bands[2])),
+          "Chi-square p-value" = coco_fmt_p(x$pit_pvalue))
+  cat("\nPIT histogram\n")
+  m <- cbind("Relative frequency" = coco_fmt(x$table$Frequency),
+             "Within limits" = ifelse(x$table$Within, "yes", "no"))
+  rownames(m) <- paste("bin", x$table$Bin)
+  coco_print_table(m)
   invisible(x)
 }
-

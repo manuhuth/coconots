@@ -24,12 +24,13 @@ Roxygen: list(markdown = TRUE)
 Depends:
     R (>= 4.0.2)
 Imports:
-    forecast,
+    cli,
     HMMpa,
     ggplot2,
     matrixStats,
     JuliaConnectoR,
     parallel,
+    patchwork,
     Rcpp,
     stats
 Suggests:

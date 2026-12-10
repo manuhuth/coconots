@@ -283,98 +283,63 @@ coco_use_generic <- function(coco) {
 
 #' @exportS3Method
 summary.coco <- function(object, ..., score = FALSE) {
-  # Attach score flag to the object and set the class to "summary.coco"
+  est <- as.numeric(object$par)
+  se <- if (length(object$se) == length(est)) as.numeric(object$se) else rep(NA_real_, length(est))
+  tab <- cbind("Estimate" = est, "Std. Error" = se, "t value" = est / se)
+  rownames(tab) <- get_coco_param_names(object)
+  object$coefficients <- tab
+  ic <- coco_ic(object)
+  object$aic <- ic$aic
+  object$bic <- ic$bic
   object$score <- score
+  if (isTRUE(score)) object$scores <- cocoScore(object, julia = !is.null(object$julia_reg))
   class(object) <- "summary.coco"
-  return(object)
+  object
 }
 
 #' @exportS3Method
 print.summary.coco <- function(x, ...) {
-  coco <- x
-  
-  # Create data vectors with rounded values
-  estimates <- round(coco$par, 4)
-  se_values <- round(coco$se, 4)
-  t_values <- round(coco$par / coco$se, 4)
-  
-  # Combine into a data frame for display
-  df <- data.frame("Estimate" = estimates,
-                   "Std. Error" = se_values,
-                   "t" = t_values)
-  
-  # Parameter names (model order and type; covariate names instead of lambda)
-  rownames(df) <- get_coco_param_names(coco)
-  
-  cat("Coefficients:\n")
-  print(df, print.gap = 3, quote = FALSE, na.print = "")
-  
-  # Check if Julia regression flag is set
-  julia <- !is.null(coco$julia_reg)
-  
-  # Build the output string with basic model statistics
-  output_lines <- paste0(
-    "\nType: ", coco$type,
-    "\nOrder: ", coco$order,
-    "\n\nLog-likelihood: ", round(coco$likelihood, 4)
-  )
-  
-  if (isTRUE(coco$score)) {
-    # When score flag is true, compute the additional scores
-    score_vals <- cocoScore(coco, julia = julia)
-    output_lines <- paste0(
-      output_lines,
-      "\nLogarithmic score: ", round(score_vals$log.score, 4),
-      "\nQuadratic score: ", round(score_vals$quad.score, 4),
-      "\nRanked probability score: ", round(score_vals$rps.score, 4),
-      "\nAIC: ", round(score_vals$aic, 4),
-      "\nBIC: ", round(score_vals$bic, 4)
-    )
-  } else {
-    # Calculate AIC and BIC using the default formulas
-    aic_value <- round(2 * length(coco$par) - 2 * coco$likelihood, 4)
-    bic_value <- round(length(coco$par) * log(length(coco$ts)) - 2 * coco$likelihood, 4)
-    output_lines <- paste0(
-      output_lines,
-      "\nAIC: ", aic_value,
-      "\nBIC: ", bic_value
-    )
+  coco_head(paste("Summary of the", coco_model_name(x), "fit"))
+  kv <- list(Model = coco_model_long(x), Observations = as.character(length(x$ts)),
+             Covariates = coco_covariates(x$cov))
+  if (!is.null(x$cov) && !is.null(x$link_function)) kv[["Link function"]] <- x$link_function
+  do.call(coco_kv, kv)
+  cat("\nCoefficients\n")
+  coco_print_table(cbind(coco_fmt_mat(x$coefficients[, 1:2, drop = FALSE]),
+                         "t value" = coco_fmt(x$coefficients[, 3], 3)))
+  if (!is.null(x$status) && !identical(x$status, "ok")) {
+    cat("\n")
+    coco_kv(Status = paste0(x$status, " (optimality check not certified)"))
   }
-  
-  cat(output_lines, "\n")
+  cat("\n")
+  kv <- list("Log-likelihood" = coco_fmt(x$likelihood, 6))
+  if (isTRUE(x$score)) {
+    kv[["Logarithmic score"]] <- coco_fmt(x$scores$log.score)
+    kv[["Quadratic score"]] <- coco_fmt(x$scores$quad.score)
+    kv[["Ranked probability score"]] <- coco_fmt(x$scores$rps.score)
+  }
+  kv$AIC <- coco_fmt(x$aic, 6)
+  kv$BIC <- coco_fmt(x$bic, 6)
+  do.call(coco_kv, kv)
+  invisible(x)
 }
 
 #' @exportS3Method
 print.coco <- function(x, ...) {
-  # Title and basic model information
-  cat("Fitted coco Model\n")
-  cat("====================================\n")
-  cat("Type: ", x$type, "\n", sep = "")
-  cat("Order: ", x$order, "\n", sep = "")
-  # the link function exists only with covariates (legacy fits store NULL without them)
-  if (!is.null(x$cov) && !is.null(x$link_function)) cat("Link Function: ", x$link_function, "\n", sep = "")
-  
-  # Coefficient information (with names assigned via coef.coco)
-  cat("\nCoefficients:\n")
-  print(coef(x))
-  
-  # Log-likelihood
-  cat("\nLog-likelihood: ", round(x$likelihood, 4), "\n", sep = "")
-  
-  # Duration of model estimation (if available)
-  if(!is.null(x$duration)) {
-    cat("Duration (seconds): ", as.numeric(x$duration), "\n", sep = "")
+  coco_head(paste("coco fit", coco_model_name(x)))
+  ic <- coco_ic(x)
+  kv <- list(Model = coco_model_long(x), Observations = as.character(length(x$ts)),
+             Parameters = as.character(length(x$par)))
+  if (!is.null(x$cov)) {
+    kv$Covariates <- coco_covariates(x$cov)
+    if (!is.null(x$link_function)) kv[["Link function"]] <- x$link_function
   }
-  
-  # Covariate information (if available)
-  if(!is.null(x$cov)) {
-    cov_names <- colnames(x$cov)
-    if(is.null(cov_names)) {
-      cov_names <- paste0("X", seq_len(ncol(x$cov)))
-    }
-    cat("Covariates: ", paste(cov_names, collapse = ", "), "\n")
-  }
-  
+  kv[["Log-likelihood"]] <- coco_fmt(x$likelihood, 6)
+  kv$AIC <- coco_fmt(ic$aic, 6)
+  kv$BIC <- coco_fmt(ic$bic, 6)
+  if (!is.null(x$duration)) kv$Duration <- coco_fmt_secs(x$duration)
+  do.call(coco_kv, kv)
+  coco_hint("Use summary() for the coefficient table and plot() for diagnostics.")
   invisible(x)
 }
 
@@ -480,85 +445,55 @@ get_coco_param_names <- function(object) {
 
 #' @exportS3Method
 autoplot.coco <- function(object, which = "fitted", ...) {
-  # Ensure ggplot2 namespace is loaded
-  if (!requireNamespace("ggplot2", quietly = TRUE)) {
-    stop("Package 'ggplot2' is required for this function to work")
+  if (!which %in% c("fitted", "residuals", "acf", "all")) {
+    stop("Invalid 'which' argument. Choose from 'fitted', 'residuals', 'acf' or 'all'.")
   }
-  
-  # Calculate fitted values and residuals using your internal function.
   resid_out <- cocoResid(object, ...)
-  ts_obs <- object$ts
-  # Generate a time index; note that fitted values and residuals are computed for observations
-  # starting at index (order + 1)
-  time_index <- seq_along(ts_obs)
-  valid_index <- time_index[(object$order + 1):length(ts_obs)]
-  
+  n <- length(object$ts)
+  tt <- (object$order + 1):n
+  cap <- coco_caption(object)
+
+  p_fit <- function(labs) {
+    df <- data.frame(Time = rep(tt, 2), Count = c(object$ts[tt], resid_out$fitted),
+                     Series = rep(c("Observed", "Fitted"), each = length(tt)))
+    ggplot2::ggplot(df, ggplot2::aes(x = .data$Time, y = .data$Count, colour = .data$Series,
+                                     linetype = .data$Series)) +
+      ggplot2::geom_line() +
+      ggplot2::scale_colour_manual(NULL, values = c(Observed = coco_cols[["dark"]], Fitted = coco_cols[["blue"]])) +
+      ggplot2::scale_linetype_manual(NULL, values = c(Observed = "solid", Fitted = "dashed")) +
+      labs + coco_theme() + ggplot2::theme(legend.position = "top")
+  }
+  p_res <- function(labs) {
+    df <- data.frame(Time = tt, Residual = resid_out$pe.resid)
+    ggplot2::ggplot(df, ggplot2::aes(x = .data$Time, y = .data$Residual)) +
+      ggplot2::geom_hline(yintercept = 0, colour = coco_cols[["grey"]]) +
+      ggplot2::geom_line(colour = coco_cols[["blue"]]) +
+      labs + coco_theme()
+  }
+  p_acf <- function(title) coco_acf_plot(resid_out$pe.resid, title)
+
   if (which == "fitted") {
-    # Create a data frame for plotting the observed and fitted values.
-    df <- data.frame(Time = valid_index,
-                     Observed = ts_obs[(object$order + 1):length(ts_obs)],
-                     Fitted = resid_out$fitted)
-    
-    p <- ggplot2::ggplot(df, ggplot2::aes(x = Time)) +
-      ggplot2::geom_line(ggplot2::aes(y = Observed), color = "black") +
-      ggplot2::geom_line(ggplot2::aes(y = Fitted), color = "steelblue", linetype = "dashed") +
-      ggplot2::labs(title = "Observed vs. Fitted Values",
-                    y = "Count") +
-      ggplot2::theme_bw()
-    
-    return(p)
-    
+    p_fit(ggplot2::labs(title = "Observed and fitted values", x = "Time", y = "Count", caption = cap))
   } else if (which == "residuals") {
-    # Plot the standardized (Pearson) residuals over time.
-    df <- data.frame(Time = valid_index,
-                     Residuals = resid_out$pe.resid)
-    
-    p <- ggplot2::ggplot(df, ggplot2::aes(x = Time, y = Residuals)) +
-      ggplot2::geom_line(color = "black") +
-      ggplot2::labs(title = "Pearson Residuals",
-                    y = "Pearson Residual") +
-      ggplot2::theme_bw()
-    
-    return(p)
-    
+    p_res(ggplot2::labs(title = "Pearson residuals", x = "Time", y = "Pearson residual", caption = cap))
   } else if (which == "acf") {
-    # Create an ACF plot of the standardized residuals.
-    acf_obj <- stats::acf(resid_out$pe.resid, plot = FALSE)
-    df <- data.frame(Lag = as.numeric(acf_obj$lag),
-                     ACF = acf_obj$acf)
-    
-    p <- ggplot2::ggplot(df, ggplot2::aes(x = Lag, y = ACF)) +
-      ggplot2::geom_hline(yintercept = 0, linetype = "dashed") +
-      ggplot2::geom_bar(stat = "identity", fill = "steelblue") +
-      ggplot2::labs(title = "ACF of Pearson Residuals") +
-      ggplot2::theme_bw()
-    
-    return(p)
-    
+    p_acf("Autocorrelation of the Pearson residuals") + ggplot2::labs(caption = cap)
   } else {
-    stop("Invalid 'which' argument. Choose from 'fitted', 'residuals', or 'acf'.")
+    patchwork::wrap_plots(
+      p_fit(ggplot2::labs(title = "Observed and fitted values", x = "Time", y = "Count")),
+      p_res(ggplot2::labs(title = "Pearson residuals", x = "Time", y = "Pearson residual")),
+      p_acf("ACF of the Pearson residuals"),
+      design = "AA\nBC") +
+      patchwork::plot_annotation(title = paste("Diagnostics of the", coco_model_name(object), "fit"),
+                                 caption = cap, theme = coco_theme())
   }
 }
 
 #' @exportS3Method
-plot.coco <- function(x, interactive = TRUE, ...) {
-  
-  if (interactive) {
-    # Display the standardized residuals plot first.
-    p_resid <- autoplot.coco(x, which = "residuals", ...)
-    print(p_resid)
-    
-    # Wait for user input before continuing.
-    readline(prompt = "Press Enter to view the ACF plot...")
-    
-    # Now display the ACF plot of the standardized residuals.
-    p_acf <- autoplot.coco(x, which = "acf", ...)
-    print(p_acf)
-    
-  } else {
-    # For non-interactive usage, default to a single plot.
-    # For example, the observed vs. fitted plot.
-    p <- autoplot.coco(x, which = "acf", ...)
-    print(p)
+plot.coco <- function(x, interactive = NULL, ...) {
+  if (isTRUE(interactive)) {
+    warning("'interactive' is deprecated and ignored: all panels are drawn in one figure.", call. = FALSE)
   }
+  print(autoplot.coco(x, which = "all", ...))
+  invisible(x)
 }

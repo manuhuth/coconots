@@ -16,7 +16,7 @@
 #' 
 #' @details Supports model selection by computing score over a range of models while maintaining a common sample and 
 #' a common specification. The Poisson model of order `o` is named `PAR<o>` and the Generalized Poisson model `GP<o>` (for example `PAR1`, `GP2`). The model of order `o` is fitted to `data[(max(order) + 1 - o):n]`, so that all models are scored on the same observations, namely those after the first `max(order)`.
-#' @return A list of class `"cocoSoc"` containing:
+#' @return A list of class `"cocoSoc"` (with `print`, `summary` and `plot` methods: lowest criteria, table of all criteria, criteria across the orders) containing:
 #' \describe{
 #'   \item{fits}{A list of fitted model objects.}
 #'   \item{scores_list}{A list of score objects for each model.}
@@ -90,15 +90,78 @@ cocoSoc <- function(data, models = "all", print.progress=TRUE,
 
   } # end function
 
+# table of the criteria of all fitted models
+coco_soc_table <- function(x) {
+  nm <- names(x$fits)
+  data.frame(Model = nm,
+             Type = vapply(x$fits, function(f) f$type, ""),
+             Order = vapply(x$fits, function(f) as.integer(f$order), 1L),
+             "Logarithmic score" = x$scores_df[["Logarithmic Score"]],
+             "Quadratic score" = x$scores_df[["Quadratic Score"]],
+             "Ranked probability score" = x$scores_df[["Ranked Probability Score"]],
+             AIC = vapply(x$scores_list, function(s) s$aic, 1),
+             BIC = vapply(x$scores_list, function(s) s$bic, 1),
+             check.names = FALSE, row.names = NULL)
+}
+
+coco_soc_criteria <- c("Logarithmic score", "Quadratic score", "Ranked probability score", "AIC", "BIC")
+
+#' @exportS3Method
+print.cocoSoc <- function(x, ...) {
+  tab <- coco_soc_table(x)
+  n <- x$scores_list[[1]]$obs.scores
+  coco_head("cocoSoc: model comparison")
+  coco_kv("Models" = paste(tab$Model, collapse = ", "),
+          "Scored observations" = if (is.null(n)) "NA" else as.character(nrow(n)))
+  best <- vapply(coco_soc_criteria, function(k) tab$Model[which.min(tab[[k]])], "")
+  cat("\nBest model (lowest value)\n")
+  do.call(coco_kv, as.list(best))
+  coco_hint("Use summary() for the table of all criteria and plot() to compare them.")
+  invisible(x)
+}
+
 #' @exportS3Method
 summary.cocoSoc <- function(object, ...) {
+  object$table <- coco_soc_table(object)
   class(object) <- "summary.cocoSoc"
   return(object)
 }
 
 #' @exportS3Method
 print.summary.cocoSoc <- function(x, ...) {
-  
-  print(x$scores_df, print.gap=3, quote=FALSE, na.print="")
-  
+  tab <- x$table
+  coco_head("Summary of the cocoSoc model comparison")
+  m <- as.matrix(tab[, coco_soc_criteria])
+  f <- coco_fmt_mat(m, 5)
+  best <- apply(m, 2, which.min)
+  for (j in seq_along(best)) f[best[j], j] <- paste0(f[best[j], j], "*")
+  rownames(f) <- tab$Model
+  coco_print_table(f)
+  coco_hint("* lowest value of the criterion")
+  invisible(x)
+}
+
+#' @exportS3Method
+autoplot.cocoSoc <- function(object, ...) {
+  tab <- coco_soc_table(object)
+  long <- data.frame(Order = rep(tab$Order, length(coco_soc_criteria)),
+                     Value = unlist(lapply(coco_soc_criteria, function(k) tab[[k]])),
+                     Criterion = factor(rep(coco_soc_criteria, each = nrow(tab)), levels = coco_soc_criteria),
+                     Distribution = rep(ifelse(tab$Type == "GP", "Generalized Poisson", "Poisson"), length(coco_soc_criteria)))
+  ggplot2::ggplot(long, ggplot2::aes(x = .data$Order, y = .data$Value, colour = .data$Distribution,
+                                     shape = .data$Distribution, group = .data$Distribution)) +
+    ggplot2::geom_line() +
+    ggplot2::geom_point(size = 2.5) +
+    ggplot2::facet_wrap(ggplot2::vars(.data$Criterion), scales = "free_y", ncol = 3) +
+    ggplot2::scale_x_continuous(breaks = sort(unique(tab$Order))) +
+    ggplot2::scale_colour_manual(NULL, values = c(Poisson = coco_cols[["blue"]], "Generalized Poisson" = coco_cols[["vermillion"]])) +
+    ggplot2::scale_shape_manual(NULL, values = c(Poisson = 16, "Generalized Poisson" = 17)) +
+    ggplot2::labs(title = "Model comparison by order", x = "Model order", y = "Value (lower is better)") +
+    coco_theme()
+}
+
+#' @exportS3Method
+plot.cocoSoc <- function(x, ...) {
+  print(autoplot(x, ...))
+  invisible(x)
 }

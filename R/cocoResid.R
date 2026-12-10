@@ -65,53 +65,39 @@ cocoResid <- function(coco, val.num = 1e-10, julia = FALSE) {
 
 
 #------------------S3 methods--------------------------------------------------
-#' @importFrom ggplot2 autoplot theme_bw ggtitle
+#' @importFrom ggplot2 autoplot
 #' @export
 ggplot2::autoplot
 #' @exportS3Method
 autoplot.cocoResid <- function(object, ...){
-  forecast::ggAcf(object$pe.resid) + theme_bw() + ggtitle("Pearson Residuals") + ggplot2::theme(text = ggplot2::element_text(size = 20)) 
+  coco_acf_plot(object$pe.resid, "Autocorrelation of the Pearson residuals") +
+    ggplot2::labs(caption = coco_caption(object))
 }
 
 #' @exportS3Method
 plot.cocoResid <- function(x, ...) {
-  p <- autoplot(
-    x,
-    ...
-  )
-  print(p)
-}
-
-#'@exportS3Method
-print.cocoResid <- function(x, ...) {
-  print(autoplot(x, ...,))
+  print(autoplot(x, ...))
   invisible(x)
 }
 
 #' @exportS3Method
 print.cocoResid <- function(x, ...) {
-  cat("cocoResid Object\n")
-  cat("Model Type: ", x$type, "\n")
-  cat("Model Order: ", x$order, "\n")
-  cat("Number of Fitted Values: ", length(x$fitted), "\n")
-  
-  # Display covariate information
-  if (is.null(x$xreg)) {
-    cat("Covariates: None\n")
-  } else {
-    n_cov <- if (is.data.frame(x$xreg) || is.matrix(x$xreg)) ncol(as.matrix(x$xreg)) else 1
-    cat("Covariates: Present (", n_cov, " variable(s))\n", sep = "")
-  }
-  
-  cat("Calculation Duration: ", as.numeric(x$duration, units = "secs"), " seconds\n", sep = "")
-  cat("\n")
-  
+  pe <- x$pe.resid
+  coco_head(paste("cocoResid:", coco_model_name(x)))
+  coco_kv("Model" = coco_model_long(x),
+          "Residuals" = as.character(length(x$residuals)),
+          "Covariates" = coco_covariates(x$xreg),
+          "Pearson mean" = coco_fmt(mean(pe)),
+          "Pearson variance" = coco_fmt(stats::var(pe)),
+          "Pearson ACF lag 1" = coco_fmt(coco_acf(pe, 1)$acf[2]),
+          "Duration" = coco_fmt_secs(x$duration))
+  coco_hint("Use summary() for the distribution of the residuals and plot() for their ACF.")
   invisible(x)
 }
 
 #' @exportS3Method
 summary.cocoResid <- function(object, ...) {
-  # Build a summary list extracting key information from the cocoResid object
+  nlag <- min(5L, length(object$pe.resid) - 1L)
   res <- list(
     model_type = object$type,
     model_order = object$order,
@@ -127,34 +113,34 @@ summary.cocoResid <- function(object, ...) {
     residuals_summary = summary(object$residuals),
     pearson_residuals_summary = summary(object$pe.resid),
     cond_var_summary = summary(object$cond.var),
+    table = coco_dist_table(list("Residuals" = object$residuals,
+                                 "Pearson residuals" = object$pe.resid,
+                                 "Conditional variance" = object$cond.var)),
+    acf = if (nlag >= 1) as.numeric(coco_acf(object$pe.resid, nlag)$acf)[-1] else numeric(0),
+    n_pearson = length(object$pe.resid),
     duration = as.numeric(object$duration, units = "secs")
   )
-  
-  # Assign a class to the summary object so that print.summary.cocoResid is dispatched.
   class(res) <- "summary.cocoResid"
   return(res)
 }
 
 #' @exportS3Method
 print.summary.cocoResid <- function(x, ...) {
-  cat("---- Residual Analysis Summary ----\n")
-  cat("Model Type: ", x$model_type, "\n")
-  cat("Model Order: ", x$model_order, "\n")
-  cat("Time Series Length: ", x$ts_length, "\n")
-  cat("Number of Fitted Values: ", x$n_fitted, "\n")
-  cat("Covariates: ", x$covariates, "\n\n")
-  
-  cat("--- Residuals ---\n")
-  print(x$residuals_summary)
-  
-  cat("\n--- Pearson Residuals ---\n")
-  print(x$pearson_residuals_summary)
-  
-  cat("\n--- Conditional Variance ---\n")
-  print(x$cond_var_summary)
-  
-  cat("\nCalculation Duration: ", x$duration, " seconds\n", sep = "")
-  cat("\n")
+  coco_head(paste("Summary of the cocoResid assessment:",
+                  coco_model_name(list(type = x$model_type, order = x$model_order))))
+  coco_kv("Observations" = as.character(x$ts_length),
+          "Residuals" = as.character(x$n_fitted),
+          "Covariates" = tolower(x$covariates),
+          "Duration" = coco_fmt_secs(x$duration))
+  cat("\nDistribution\n")
+  coco_print_table(coco_fmt_mat(x$table))
+  if (length(x$acf) > 0) {
+    cat("\nAutocorrelation of the Pearson residuals\n")
+    m <- rbind(ACF = coco_fmt(x$acf, 3))
+    colnames(m) <- paste("lag", seq_along(x$acf))
+    coco_print_table(m)
+    coco_hint(sprintf("Approximate 95 percent limits: +/- %s", coco_fmt(stats::qnorm(0.975) / sqrt(x$n_pearson), 3)))
+  }
   invisible(x)
 }
 
