@@ -16,7 +16,7 @@ which is extended until the predictive pmf carries a mass of at least 1 - 1e-10 
 \item{julia}{if TRUE, the scores are computed with \proglang{julia} (default: FALSE). All orders are available; \code{max_x} is the lower limit of the growing summation range as on the RCPP backend. It takes effect only if the fit contains the \proglang{julia} handle (fitted with \code{julia = TRUE} or \code{julia_installed = TRUE}); otherwise the \proglang{R}/C++ code is used.}
 }
 \value{
-an unclassed list with the elements \code{log.score}, \code{quad.score}, \code{rps.score} (the three scores, averaged over the in-sample predictions), \code{aic} and \code{bic}.
+an object of class \code{cocoScore}, a list with the elements \code{log.score}, \code{quad.score}, \code{rps.score} (the three scores, averaged over the in-sample predictions), \code{aic}, \code{bic} and \code{obs.scores}, a data frame with the three scores of every scored observation (columns \code{t}, \code{log}, \code{quad}, \code{rps}; \code{NULL} if the scores are computed with \proglang{julia}). \code{print} gives a short summary, \code{summary} the distribution of the per-observation scores and \code{plot} the scores over time.
 }
 \description{
 The function computes log, quadratic and ranked probability scores for assessing relative performance of a fitted model.

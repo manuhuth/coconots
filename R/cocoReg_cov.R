@@ -1,4 +1,3 @@
-#' @importFrom forecast Acf
 #' @importFrom stats glm lm constrOptim optim var na.omit
 #' @importFrom JuliaConnectoR juliaCall
 cocoReg_cov <- function(type, order, data, xreg, seasonality = c(1, 2), mu = 1e-4,
@@ -104,7 +103,7 @@ cocoReg_cov <- function(type, order, data, xreg, seasonality = c(1, 2), mu = 1e-
 
       ## starting values
       if (length(start) == 0) {
-        acf <- forecast::Acf(data, plot = FALSE, lag.max = lag.max)
+        acf <- coco_acf(data, lag.max = lag.max)
         alpha_s <- acf$acf[seasonality[1] + 1]
         if (start.val.adjust == TRUE) {
           if (alpha_s < 0) {
@@ -262,7 +261,7 @@ cocoReg_cov <- function(type, order, data, xreg, seasonality = c(1, 2), mu = 1e-
 
       ## starting values
       if (length(start) == 0) {
-        acf <- forecast::Acf(data, plot = FALSE, lag.max = lag.max)
+        acf <- coco_acf(data, lag.max = lag.max)
         alpha_s <- acf$acf[seasonality[1] + 1]
         if (start.val.adjust == TRUE) {
           if (alpha_s < 0) {
@@ -434,7 +433,7 @@ cocoReg_cov <- function(type, order, data, xreg, seasonality = c(1, 2), mu = 1e-
 
       ## starting values
       if (length(start) == 0) {
-        acf <- forecast::Acf(data, plot = FALSE, lag.max = lag.max)
+        acf <- coco_acf(data, lag.max = lag.max)
         p1 <- acf$acf[seasonality[1] + 1]
         p2 <- acf$acf[seasonality[2] + 1]
 
@@ -644,7 +643,7 @@ cocoReg_cov <- function(type, order, data, xreg, seasonality = c(1, 2), mu = 1e-
 
       ## starting values
       if (length(start) == 0) {
-        acf <- forecast::Acf(data, plot = FALSE, lag.max = lag.max)
+        acf <- coco_acf(data, lag.max = lag.max)
         p1 <- acf$acf[[seasonality[1] + 1]]
         p2 <- acf$acf[[seasonality[2] + 1]]
 

@@ -765,7 +765,7 @@ test_that("cocoPit confidence bands use conf.alpha, not the model alpha", {
 # reparameterized alpha scale).
 default_start_reference <- function(type, order, data) {
   rv <- 1e-5
-  acf <- forecast::Acf(data, plot = FALSE, lag.max = 3)$acf
+  acf <- stats::acf(data, plot = FALSE, lag.max = 3)$acf
   m <- mean(data)
   eta <- 0
   if (type == "GP") {

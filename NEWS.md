@@ -1,5 +1,11 @@
 # coconots (development version)
 
+## S3 methods of the result classes
+
+* The result classes `coco`, `cocoBoot`, `cocoPit`, `cocoResid`, `cocoScore`, `cocoSoc`, `cocoForecast` and `cocoForecastCollection` have distinct `print`, `summary` and `plot` methods (see `?"coconots-methods"`). `print` writes a few lines of text and returns its argument invisibly (`print` of `cocoPit`, `cocoResid` and `cocoForecastCollection` no longer draws), `summary` returns an object of class `summary.<class>` with the full tables (new elements `coefficients`, `aic`, `bic` of `summary.coco` and `table` of the others), `plot` draws and `autoplot` returns the `ggplot` object. New methods: `print`, `summary`, `plot` and `autoplot` of `cocoScore` and `cocoSoc`, `print` of `cocoForecast`. The duplicated definitions of `print.cocoPit` and `print.cocoResid` are removed.
+* `cocoScore` returns an object of class `cocoScore` with the additional element `obs.scores` (data frame of the logarithmic, quadratic and ranked probability score of each scored observation; `NULL` for `julia = TRUE`). The other elements are unchanged.
+* The text output uses the `cli` package (plain text where colour is not supported); all plots share one theme and a colour-blind-safe palette. `plot.coco` draws the fitted values, the Pearson residuals and their autocorrelation in one figure (`patchwork`) and no longer waits for input; its argument `interactive` is deprecated and ignored. `autoplot.coco` accepts `which = "all"`.
+* The deprecated `ggplot2::aes_string` is no longer used, and the package computes autocorrelations with `stats::acf` instead of `forecast::Acf`/`forecast::ggAcf` (same values); `forecast` is removed from the imports, `cli` and `patchwork` are added.
 ## Julia backend for orders 1 to 4
 
 * `julia = TRUE` is available for all orders (Coconots.jl 0.3.0 or higher): `cocoReg`, `cocoSim`, `cocoScore`, `cocoPit`, `cocoResid` (new argument `julia`), `cocoBoot`, `predict` and `cocoSoc`. The generic Julia implementation runs the same algorithm as the default RCPP implementation (box-constrained L-BFGS-B, active-set Newton method with certificate, unit-root continuation, standard errors on the active face with `NA`, extra runs) and agrees with it to numerical precision (cross-backend tests in `test-julia-parity.R`).

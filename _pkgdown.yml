@@ -25,6 +25,7 @@ reference:
   - cocoResid
   - cocoScore
   - cocoSoc
+  - coconots-methods
 - title: Julia backend
   desc: Optional Julia backend (automatic differentiation; faster on complex models).
   contents:

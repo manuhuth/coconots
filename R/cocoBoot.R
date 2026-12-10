@@ -12,7 +12,6 @@
 #' @details For orders 3 and 4 the replicates are simulated with the multi-path simulator of \code{\link{cocoSim}}, whose memory behaviour applies: tables and caches stay within 2 GB, and one window table of a rare history of large counts may need more (up to 8 GB, with a warning that names its size and history). Beyond that the call stops with an error naming the history.
 #' Bootstrap-generated acceptance envelopes for the autocorrelation function provides an overall evaluation by comparing it with the sample autocorrelation function in a joint plot. 
 #' On the RCPP backend, the replicates of a fit with \code{legacy = FALSE} (the default of \code{\link{cocoReg}}; all orders) are simulated by the generic simulator in one multi-path call: without covariates each replicate starts from the exact stationary law of the window and no burn-in is used, with covariates each replicate starts from the first \code{order} observations. A fit with \code{legacy = TRUE} (orders 1 and 2) uses the dedicated simulators of earlier versions (burn-in of 200 observations without covariates).
-#' @importFrom forecast Acf
 #' @importFrom matrixStats rowQuantiles
 #' @importFrom ggplot2 autoplot
 #' @references 
@@ -90,7 +89,7 @@ cocoBoot <- function(coco, numb.lags = 21, rep.Bootstrap = 1000,
     # call (bootAcfBase / bootAcfCov). Each replicate is the series the former
     # per-replicate cocoSim() call returned (same model, burn-in, covariate
     # alignment and draw order of the random numbers) and its ACF is the
-    # stats::acf estimate forecast::Acf returned, so the procedure is
+    # stats::acf estimate, so the procedure is
     # unchanged; the thinning distributions are memoized across replicates.
     use_generic <- coco_use_generic(coco)
     if (use_generic) {
@@ -144,7 +143,7 @@ cocoBoot <- function(coco, numb.lags = 21, rep.Bootstrap = 1000,
 
 
   } #end julia
-  acfdata <- forecast::Acf(data, plot = FALSE, lag.max = numb.lags)$acf[2:(numb.lags + 1)]
+  acfdata <- as.numeric(coco_acf(data, lag.max = numb.lags)$acf)[2:(numb.lags + 1)]
   confidence_bands <- data.frame(matrixStats::rowQuantiles(ac, probs = c((1-confidence)/2, 1-(1-confidence)/2), drop = FALSE))
   df_plot <- cbind(acfdata, 1:numb.lags, confidence_bands)
   colnames(df_plot) <- c("y", "x", "lower", "upper")
@@ -162,13 +161,15 @@ cocoBoot <- function(coco, numb.lags = 21, rep.Bootstrap = 1000,
 
 #' @exportS3Method
 print.cocoBoot <- function(x, ...) {
-  cat("cocoBoot Object")
-  cat("\nModel Type: ", x$type, sep = "")
-  cat("\nModel Order: ", x$order, sep = "")
-  cat("\nBootstrap Draws: ", as.numeric(x$rep.Bootstrap), sep = "")
-  cat("\nBootstrapping Duration: ", as.numeric(x$duration, units = "secs"), " seconds\n", sep = "")
-  cat("\n")
-  
+  d <- x$df_plot
+  out <- sum(d$y < d$lower | d$y > d$upper)
+  coco_head(paste("cocoBoot:", coco_model_name(x)))
+  coco_kv("Model" = coco_model_long(x),
+          "Bootstrap draws" = as.character(as.numeric(x$rep.Bootstrap)),
+          "Lags" = as.character(nrow(d)),
+          "Outside envelope" = sprintf("%d of %d autocorrelations", out, nrow(d)),
+          "Duration" = coco_fmt_secs(x$duration))
+  coco_hint("Use summary() for the table and plot() for the envelope plot.")
   invisible(x)
 }
 
@@ -177,30 +178,36 @@ print.cocoBoot <- function(x, ...) {
 ggplot2::autoplot
 #' @exportS3Method
 autoplot.cocoBoot <- function(object, ...){
-  
-  pl <- ggplot2::ggplot(object$df_plot, ggplot2::aes_string("x", "y")) +
-    ggplot2::geom_point()+
-    ggplot2::geom_line()+
-    ggplot2::geom_ribbon(data=object$df_plot,ggplot2::aes_string(ymin="lower",ymax="upper"),
-                         fill="steelblue", alpha=0.3) +
-    ggplot2::theme_bw() + ggplot2::xlab("Lags") + ggplot2::ylab("Autocorrelation") +
-    ggplot2::ggtitle("Parametric Bootstrap") +
-    ggplot2::theme(text = ggplot2::element_text(size = 20))
-  pl
-  
+  df <- object$df_plot
+  df$outside <- factor(df$y < df$lower | df$y > df$upper, levels = c(FALSE, TRUE),
+                       labels = c("Inside envelope", "Outside envelope"))
+  ggplot2::ggplot(df, ggplot2::aes(x = .data$x)) +
+    ggplot2::geom_ribbon(ggplot2::aes(ymin = .data$lower, ymax = .data$upper),
+                         fill = coco_cols[["blue"]], alpha = 0.2) +
+    ggplot2::geom_hline(yintercept = 0, colour = coco_cols[["grey"]]) +
+    ggplot2::geom_line(ggplot2::aes(y = .data$y), colour = coco_cols[["dark"]]) +
+    ggplot2::geom_point(ggplot2::aes(y = .data$y, colour = .data$outside), size = 2) +
+    coco_scale_lag() +
+    ggplot2::scale_y_continuous(limits = coco_sym_limits(df$y, df$lower, df$upper)) +
+    ggplot2::scale_colour_manual(NULL, values = c("Inside envelope" = coco_cols[["dark"]],
+                                                  "Outside envelope" = coco_cols[["vermillion"]])) +
+    ggplot2::labs(title = "Sample autocorrelation and bootstrap envelope", x = "Lag",
+                  y = "Autocorrelation", caption = sprintf("%s, %s bootstrap draws", coco_caption(object),
+                                                           as.numeric(object$rep.Bootstrap))) +
+    coco_theme()
 }
 
 #' @exportS3Method
 plot.cocoBoot <- function(x, ...) {
-  p <- autoplot(
-    x,
-    ...
-  )
-  print(p)
+  print(autoplot(x, ...))
+  invisible(x)
 }
 
 #' @exportS3Method
 summary.cocoBoot <- function(object, ...) {
+  d <- object$df_plot
+  tab <- data.frame(Lag = d$x, Autocorrelation = d$y, Lower = d$lower, Upper = d$upper,
+                    Outside = d$y < d$lower | d$y > d$upper)
   sum_obj <- list(
     model_type    = object$type,
     model_order   = object$order,
@@ -214,28 +221,30 @@ summary.cocoBoot <- function(object, ...) {
         "Present (1 variable)"
       }
     },
-    out_of_region = sum(object$df_plot$y < object$df_plot$lower | object$df_plot$y > object$df_plot$upper),
-    total_rows    = nrow(object$df_plot),
+    out_of_region = sum(tab$Outside),
+    total_rows    = nrow(d),
     bootstrap_draws = as.numeric(object$rep.Bootstrap),
-    boot_duration = as.numeric(object$duration, units = "secs")
+    boot_duration = as.numeric(object$duration, units = "secs"),
+    table         = tab
   )
-  
+
   class(sum_obj) <- "summary.cocoBoot"
   return(sum_obj)
 }
 
 #' @exportS3Method
 print.summary.cocoBoot <- function(x, ...) {
-  cat("---- Bootstrap Assessment Summary ----\n")
-  cat("Model Type:         ", x$model_type, "\n")
-  cat("Model Order:        ", x$model_order, "\n")
-  cat("Time Series Length: ", x$ts_length, "\n")
-  cat("Covariates:         ", x$covariates, "\n")
-  cat("Bootstrap Draws:    ", x$bootstrap_draws, "\n")
-  cat("Bootstrapping Duration: ", x$boot_duration, " seconds\n", sep = "")
-  cat("ACF values outside bootstrapped confidence region: ", 
-      x$out_of_region, " out of ", x$total_rows, "\n")
-  cat("\n")
+  coco_head(paste("Summary of the cocoBoot assessment:", coco_model_name(list(type = x$model_type, order = x$model_order))))
+  coco_kv("Observations" = as.character(x$ts_length),
+          "Covariates" = tolower(x$covariates),
+          "Bootstrap draws" = as.character(x$bootstrap_draws),
+          "Duration" = coco_fmt_secs(x$boot_duration),
+          "Outside envelope" = sprintf("%d of %d autocorrelations", x$out_of_region, x$total_rows))
+  cat("\nSample autocorrelations and envelope\n")
+  m <- cbind(coco_fmt_mat(as.matrix(x$table[, c("Autocorrelation", "Lower", "Upper")])),
+             Outside = ifelse(x$table$Outside, "yes", "no"))
+  rownames(m) <- paste("lag", x$table$Lag)
+  coco_print_table(m)
   invisible(x)
 }
 

@@ -142,7 +142,7 @@ test_that("assessment and forecasts run for order 3 without and with covariates"
                                   xreg = if (cov) X))
     fit <- suppressWarnings(cocoReg(if (gp) "GP" else "Poisson", 3, x, xreg = if (cov) X, cores = 1))
     s <- cocoScore(fit)
-    expect_named(s, c("log.score", "quad.score", "rps.score", "bic", "aic"), ignore.order = TRUE)
+    expect_named(s, c("log.score", "quad.score", "rps.score", "bic", "aic", "obs.scores"), ignore.order = TRUE)
     expect_true(all(is.finite(unlist(s))))
     pit <- cocoPit(fit, J = 5)
     expect_s3_class(pit, "cocoPit")
@@ -356,7 +356,7 @@ test_that("cocoPit stores the number of bins plus one for every order", {
   expect_equal(p3$J, 6)
   expect_equal(summary(p3)$n_bins, summary(p1)$n_bins)
   expect_equal(summary(p3)$n_bins, 5)
-  expect_output(print(p3), "Number of bins: 5")
+  expect_output(print(p3), "Number of bins: +5")
 })
 
 test_that("cocoSoc checks the argument order", {

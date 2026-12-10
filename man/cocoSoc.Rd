@@ -34,7 +34,7 @@ of the score (default: \code{50})}
 \item{...}{Additional arguments to be passed to the \code{cocoReg} function (for example \code{xreg}, \code{link_function}, \code{cores}).}
 }
 \value{
-A list of class \code{"cocoSoc"} containing:
+A list of class \code{"cocoSoc"} (with \code{print}, \code{summary} and \code{plot} methods: lowest criteria, table of all criteria, criteria across the orders) containing:
 \describe{
 \item{fits}{A list of fitted model objects.}
 \item{scores_list}{A list of score objects for each model.}

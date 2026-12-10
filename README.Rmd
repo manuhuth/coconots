@@ -10,132 +10,124 @@ knitr::opts_chunk$set(
   comment = "#>",
   fig.path = "man/figures/README-",
   fig.width = 7,
-  fig.height = 4,
-  dpi = 96,
-  out.width = "70%"
+  fig.height = 3.6,
+  dpi = 170,
+  out.width = "80%",
+  fig.align = "center",
+  dev = "png",
+  dev.args = list(bg = "white")
 )
 ```
 
 # coconots
 
-  <!-- badges: start -->
-  [![R-CMD-check](https://github.com/manuhuth/coconots/actions/workflows/R-CMD-check.yaml/badge.svg)](https://github.com/manuhuth/coconots/actions/workflows/R-CMD-check.yaml)
-  [![julia-tests](https://github.com/manuhuth/coconots/actions/workflows/julia-tests.yaml/badge.svg)](https://github.com/manuhuth/coconots/actions/workflows/julia-tests.yaml)
-  [![pkgdown](https://github.com/manuhuth/coconots/actions/workflows/pkgdown.yaml/badge.svg)](https://github.com/manuhuth/coconots/actions/workflows/pkgdown.yaml)
-  [![CRAN status](https://www.r-pkg.org/badges/version/coconots)](https://CRAN.R-project.org/package=coconots)
-  [![Codecov test coverage](https://codecov.io/gh/manuhuth/coconots/branch/main/graph/badge.svg)](https://app.codecov.io/gh/manuhuth/coconots?branch=main)
-  <!-- badges: end -->
+<!-- badges: start -->
+[![R-CMD-check](https://github.com/manuhuth/coconots/actions/workflows/R-CMD-check.yaml/badge.svg)](https://github.com/manuhuth/coconots/actions/workflows/R-CMD-check.yaml)
+[![julia-tests](https://github.com/manuhuth/coconots/actions/workflows/julia-tests.yaml/badge.svg)](https://github.com/manuhuth/coconots/actions/workflows/julia-tests.yaml)
+[![pkgdown](https://github.com/manuhuth/coconots/actions/workflows/pkgdown.yaml/badge.svg)](https://github.com/manuhuth/coconots/actions/workflows/pkgdown.yaml)
+[![CRAN status](https://www.r-pkg.org/badges/version/coconots)](https://CRAN.R-project.org/package=coconots)
+[![Codecov test coverage](https://codecov.io/gh/manuhuth/coconots/branch/main/graph/badge.svg)](https://app.codecov.io/gh/manuhuth/coconots?branch=main)
+<!-- badges: end -->
 
-  📖 **Documentation:** <https://manuhuth.github.io/coconots/>
+Simulation, estimation, validation and forecasting of convolution-closed models for time series of low counts.
 
-  Functions to analyse time series consisting of low counts are provided. The
-  focus in the current version is on practical models that can  capture first 
-  and higher-order dependence based on the work of Joe (1996). Both equidispersed 
-  and overdispersed marginal distributions of data can be modelled. Regression 
-  effects can be included. Fast and efficient procedures for likelihood based 
-  inference and probabilistic forecasting are provided as well as useful tools 
-  for model validation and diagnostics. 
+Documentation: <https://manuhuth.github.io/coconots/>
 
-<img src="man/figures/functionality.png" alt="Overview of the functionality of coconots" width="70%" />
+## Overview
 
+coconots implements integer-valued autoregressive models with Poisson and generalized Poisson marginals of orders 1 to 4 (Joe, 1996; Jung and Tremayne, 2011). Both equidispersed and overdispersed counts can be modelled, and covariates enter through a link function. The package provides likelihood inference, tools for model assessment (probability integral transform, scoring rules, bootstrap autocorrelation, residuals) and probabilistic forecasts. Computations run on a C++ backend via Rcpp or, optionally, on a Julia backend (Coconots.jl). The two backends agree to numerical precision.
 
-## Details
-
-`cocoSim()` simulates convolution-closed count time series models and `cocoReg()` fits them. The S3 method `predict()` computes k-step ahead forecasting distributions for a fitted model. `cocoBoot()`, `cocoPit()`, `cocoScore()`, `cocoSoc()` and `cocoResid()` provide routines for model assessment. The main usage of the package is illustrated in the help page of `cocoReg()`. Further examples are given in the help pages of the other functions.
-
-By default, the functions use a C++ implementation via Rcpp. Users with a Julia installation can instead run them in Julia by setting the argument `julia = TRUE`. This is most useful for `cocoReg()`, where the likelihood is evaluated numerically: the Julia backend uses automatic differentiation to obtain exact gradients, which can improve numerical stability and speed of convergence for complex models.
-
-`cocoReg()` and `cocoSim()` support models of order 1 to 4; orders 3 and 4 are available on both backends. By default, `cocoReg()` fits all orders by the same generic implementation: box-constrained L-BFGS-B followed by an active-set Newton method with the exact Hessian. With `legacy = TRUE`, models of order 1 and 2 are fitted by the dedicated code of earlier versions. `dGP()` and `pGP()` evaluate the one-step transition probabilities and distribution function of the models of order 1 to 4.
-
-Both backends implement the same model and algorithm and agree to numerical precision in estimates, standard errors, scoring rules, PIT and forecasts; simulation based tools agree in distribution. Rcpp is the default, so that the package works without Julia. The Julia session uses `JULIA_NUM_THREADS` threads, by default the same number as the Rcpp backend (if the variable is not set when the session starts).
+<img src="man/figures/functionality.svg" alt="Overview of the functions of coconots" width="100%" />
 
 ## Model
 
-<img src="man/figures/dgp.png" alt="Definition of the model" width="70%" />
+Let $\mathcal{F}_{t-1}$ denote the history of the series up to time $t-1$. A model of order $p$ decomposes each count into a part carried over from the past $p$ observations and an innovation,
+
+$$X_t = R(\mathcal{F}_{t-1}) + I_t,$$
+
+where $I_t$ is independent of $\mathcal{F}_{t-1}$ and follows a Poisson distribution with mean $\lambda$ or a generalized Poisson distribution with parameters $\lambda$ and $\eta$. The case $\eta = 0$ is the Poisson model. Consecutive counts share independent Poisson or generalized Poisson components; the carried-over part $R(\mathcal{F}_{t-1})$ is the sum of the components that $X_t$ shares with the previous $p$ counts. Its conditional distribution given the last $p$ counts depends on the autoregressive parameters $\alpha$, one for each nonempty set of lags.
+
+<img src="man/figures/dgp.svg" alt="Data generating process: each count is the sum of a carried-over part and an innovation" width="100%" />
 
 ## Installation
 
-The stable version of coconots is available from [CRAN](https://cran.r-project.org/package=coconots):
+The stable version is available from [CRAN](https://cran.r-project.org/package=coconots):
 
-``` r
+```r
 install.packages("coconots")
 ```
 
 The development version can be installed from GitHub:
 
-``` r
-devtools::install_github("manuhuth/coconots")
+```r
+pak::pak("manuhuth/coconots")
+# or: remotes::install_github("manuhuth/coconots")
 ```
 
-## Example using the Rcpp implementation
+## Example
 
-The Rcpp implementation is the default. The regression results can be summarized using the `summary()` function.
+A generalized Poisson model of order 2 is simulated, fitted and used for forecasting. The parameter vector is `(lambda, alpha1, alpha2, alpha3, eta)`.
 
-```{r example, echo=TRUE}
+```{r fit}
 library(coconots)
-length <- 500
-
-pars <- c(1, 0.4, 0.2)
 set.seed(12345)
-data <- cocoSim(order = 1, type = "GP", par = pars,
-                length = length)
-coco <- cocoReg(order = 1, type = "GP", data = data)
-summary(coco)
+data <- cocoSim(order = 2, type = "GP", par = c(1, 0.25, 0.15, 0.2, 0.2), length = 500)
+fit <- cocoReg(order = 2, type = "GP", data = data)
+fit
+summary(fit)
 ```
 
-## Example using the Julia implementation
+`plot()` shows the fitted values, the Pearson residuals and their autocorrelation.
 
-The Julia functions require a working Julia installation. `installJuliaPackages()` installs the Julia package Coconots.jl (version 0.3.0 or higher) and updates an older installed version. It needs to be run once.
-
-```{r example_julia_installation, echo=TRUE}
-coconots::installJuliaPackages()
+```{r fit_plot, fig.width = 8, fig.height = 5.6, out.width = "90%"}
+plot(fit)
 ```
 
-The Julia implementation is used by setting the argument `julia = TRUE`. The seed of the Julia random number generator is set via `julia_seed`, since `set.seed()` does not affect Julia.
+`predict()` returns the forecast distributions for the next `k` observations.
 
-```{r example_julia_, echo=TRUE}
-library(coconots)
-length <- 500
+```{r forecast}
+fc <- predict(fit, k = 3)
+summary(fc)
+```
 
-pars <- c(1, 0.3, 0.01, 0.2)
-data <- cocoSim(order = 2, type = "Poisson", par = pars, length = length,
-                julia = TRUE, julia_seed = 123)
-coco <- cocoReg(order = 2, type = "Poisson", data = data, julia = TRUE)
+```{r forecast_plot, fig.width = 8, fig.height = 3.4}
+plot(fc)
 ```
 
 ## Model assessment
-The package provides several tools for model assessment. A model fitted with the Rcpp implementation can also be assessed with the Julia implementation. For this, the fit must be created with `julia_installed = TRUE`, which stores a Julia-compatible copy of the fit. This is not necessary if the model was fitted with `julia = TRUE`.
-```{r example_assessment, echo=TRUE}
-library(coconots)
-length <- 500
 
-pars <- c(1, 0.4)
-set.seed(12345)
-data <- cocoSim(order = 1, type = "Poisson", par = pars, length = length)
-coco <- cocoReg(order = 1, type = "Poisson", data = data,
-                julia_installed=TRUE)
-(scores <- cocoScore(coco, julia = TRUE))
-pit <- cocoPit(coco, julia = TRUE)
+The probability integral transform, the scoring rules and a parametric bootstrap envelope for the sample autocorrelation of the data check a fitted model against the data.
+
+```{r assessment, fig.width = 8, fig.height = 3.4}
+pit <- cocoPit(fit)
+boot <- cocoBoot(fit)
+cocoScore(fit)
 plot(pit)
-boot <- cocoBoot(coco, julia = TRUE)
 plot(boot)
-forecast <- predict(coco, k=3, julia = TRUE)
-plot(forecast) #plot all k forecasts
-plot(forecast[[1]]) #plot density of one-step ahead forecast
-resid <- cocoResid(coco)
-plot(resid)
 ```
 
-## Compare models
-`cocoSoc()` fits the Poisson and generalized Poisson models of the orders given in `order` (default 1 and 2, up to 4) to the same data and tabulates the scoring rules for model selection.
-```{r compare_models, echo=TRUE}
-library(coconots)
-length <- 500
+## Model comparison
 
-pars <- c(1.3, 0.25, 0.03, 0.2, 0.3)
-set.seed(12345)
-data <- cocoSim(order = 2, type = "GP", par = pars, length = length)
-soc <- cocoSoc(data, julia = TRUE)
+`cocoSoc()` fits Poisson and generalized Poisson models of the given orders to the same data and tabulates information criteria and scoring rules. Warnings about estimates on the boundary of the parameter space, which occur for the higher orders, are suppressed here.
+
+```{r comparison, warning = FALSE}
+soc <- cocoSoc(data, order = 1:3, print.progress = FALSE)
 summary(soc)
 ```
 
+## Julia backend
+
+The Julia backend requires a Julia installation. `installJuliaPackages()` installs Coconots.jl and needs to be run once. The backend is selected with `julia = TRUE`. The random number generator of Julia is seeded with `julia_seed`, since `set.seed()` does not affect it.
+
+```{r julia, eval = FALSE}
+installJuliaPackages()
+data <- cocoSim(order = 2, type = "GP", par = c(1, 0.25, 0.15, 0.2, 0.2),
+                length = 500, julia = TRUE, julia_seed = 123)
+fit <- cocoReg(order = 2, type = "GP", data = data, julia = TRUE)
+```
+
+## References
+
+Joe, H. (1996). Time series models with univariate margins in the convolution-closed infinitely divisible class. *Journal of Applied Probability*, 33(3), 664-677.
+
+Jung, R. C. and Tremayne, A. R. (2011). Useful models for time series of counts or simply wrong ones? *AStA Advances in Statistical Analysis*, 95, 59-91.

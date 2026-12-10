@@ -5,7 +5,7 @@
 #'  of the score (default: `50`). For orders 3 and 4 it is the smallest upper limit of the summation range,
 #'  which is extended until the predictive pmf carries a mass of at least 1 - 1e-10 (at most 170).
 #' @param julia if TRUE, the scores are computed with \proglang{julia} (default: FALSE). All orders are available; \code{max_x} is the lower limit of the growing summation range as on the RCPP backend. It takes effect only if the fit contains the \proglang{julia} handle (fitted with \code{julia = TRUE} or \code{julia_installed = TRUE}); otherwise the \proglang{R}/C++ code is used.
-#' @return an unclassed list with the elements \code{log.score}, \code{quad.score}, \code{rps.score} (the three scores, averaged over the in-sample predictions), \code{aic} and \code{bic}.
+#' @return an object of class \code{cocoScore}, a list with the elements \code{log.score}, \code{quad.score}, \code{rps.score} (the three scores, averaged over the in-sample predictions), \code{aic}, \code{bic} and \code{obs.scores}, a data frame with the three scores of every scored observation (columns \code{t}, \code{log}, \code{quad}, \code{rps}; \code{NULL} if the scores are computed with \proglang{julia}). \code{print} gives a short summary, \code{summary} the distribution of the per-observation scores and \code{plot} the scores over time.
 #' @details Scoring rules assign a numerical score based on the predictive
 #'  distribution and the observed data  to measure the quality of probabilistic predictions.
 #' They are provided here as a model selection tool and are computed as
@@ -48,6 +48,7 @@ cocoScore <- function(coco, max_x = 50, julia=FALSE) {
   # largest supported count; at least one transition must be scored
   coco_check_support_limit(max_x, "max_x")
   coco_check_count_limit(coco$ts)
+  obs <- NULL
   coco_check_length(length(coco$ts), coco$order + 1, "cocoScore",
                     sprintf("an order-%d model scores the observations after the first %d",
                             coco$order, coco$order))
@@ -59,17 +60,19 @@ cocoScore <- function(coco, max_x = 50, julia=FALSE) {
     coco_score <- as.numeric(JuliaConnectoR::juliaLet(
       'd = compute_scores(fit; max_x = max_x); Float64[d["logarithmic_score"], d["quadratic_score"], d["ranked_probability_score"]]',
       fit = coco$julia_reg, max_x = as.integer(max_x)))
-    return(list("log.score" = coco_score[1],
+    return(coco_new_score(list("log.score" = coco_score[1],
                 "quad.score" = coco_score[2],
                 "rps.score" = coco_score[3],
                 "aic" = 2*length(coco$par) - 2 * coco$likelihood,
-                "bic" = length(coco$par) * log(length(coco$ts)) - 2 * coco$likelihood
-                ))
+                "bic" = length(coco$par) * log(length(coco$ts)) - 2 * coco$likelihood,
+                "obs.scores" = NULL), coco))
   } else if (coco_use_generic(coco)) {
     res <- coco_ho_assess(coco, lower = max_x)
-    list_out <- list("log.score" = mean(-log(res[, 1])),
-                     "quad.score" = mean(-2 * res[, 1] + res[, 2]),
-                     "rps.score" = mean(res[, 3]))
+    obs <- data.frame(t = (coco$order + 1):length(coco$ts), log = -log(res[, 1]),
+                      quad = -2 * res[, 1] + res[, 2], rps = res[, 3])
+    list_out <- list("log.score" = mean(obs$log),
+                     "quad.score" = mean(obs$quad),
+                     "rps.score" = mean(obs$rps))
   } else {
   T <- length(coco$ts)
   par <- coco$par
@@ -109,6 +112,7 @@ cocoScore <- function(coco, max_x = 50, julia=FALSE) {
       function(xmax, i) dGP1h_vec(xmax, y_t[i], par[1], par[2], par[3]),
       max_x
     )
+    obs <- data.frame(t = tt, log = scores$log, quad = scores$quad, rps = scores$rps)
     log.score <- mean(scores$log)
     quad.score <- mean(scores$quad)
     rps.score <- mean(scores$rps)
@@ -125,6 +129,7 @@ cocoScore <- function(coco, max_x = 50, julia=FALSE) {
                                   par[1], par[2], par[3], par[4], par[5]),
       max_x
     )
+    obs <- data.frame(t = tt, log = scores$log, quad = scores$quad, rps = scores$rps)
     log.score <- mean(scores$log)
     quad.score <- mean(scores$quad)
     rps.score <- mean(scores$rps)
@@ -158,6 +163,7 @@ cocoScore <- function(coco, max_x = 50, julia=FALSE) {
 
     # Use sapply for the outer loop
     scores <- sapply((seas[1] + 1):T, calculate_scores)
+    obs <- data.frame(t = (seas[1] + 1):T, log = scores[1, ], quad = scores[2, ], rps = scores[3, ])
 
     # Summarize scores
     log.score <- mean(scores[1, ])
@@ -194,6 +200,7 @@ cocoScore <- function(coco, max_x = 50, julia=FALSE) {
 
     # Use sapply for the outer loop
     scores <- sapply((seas[2] + 1):T, calculate_scores)
+    obs <- data.frame(t = (seas[2] + 1):T, log = scores[1, ], quad = scores[2, ], rps = scores[3, ])
 
     # Summarize scores
     log.score <- mean(scores[1, ])
@@ -207,9 +214,92 @@ cocoScore <- function(coco, max_x = 50, julia=FALSE) {
   
   list_out["bic"] <- length(coco$par) * log(length(coco$ts)) - 2 * coco$likelihood
   list_out["aic"] <- 2*length(coco$par) - 2 * coco$likelihood
-  return(list_out)
+  list_out["obs.scores"] <- list(obs)
+  coco_new_score(list_out, coco)
 
 }# end function
+
+# class "cocoScore"; the model is kept as an attribute (for the plot caption), so that the elements
+# of the list stay those of earlier versions
+coco_new_score <- function(x, coco) {
+  attr(x, "model") <- list(type = coco$type, order = coco$order, n = length(coco$ts))
+  class(x) <- "cocoScore"
+  x
+}
+
+#' @exportS3Method
+print.cocoScore <- function(x, ...) {
+  m <- attr(x, "model")
+  coco_head(paste("cocoScore:", coco_model_name(m)))
+  kv <- list(Model = coco_model_long(m))
+  if (!is.null(x$obs.scores)) kv$"Scored observations" <- as.character(nrow(x$obs.scores))
+  kv[["Logarithmic score"]] <- coco_fmt(x$log.score)
+  kv[["Quadratic score"]] <- coco_fmt(x$quad.score)
+  kv[["Ranked probability score"]] <- coco_fmt(x$rps.score)
+  kv$AIC <- coco_fmt(x$aic, 2)
+  kv$BIC <- coco_fmt(x$bic, 2)
+  do.call(coco_kv, kv)
+  coco_hint("Use summary() for the distribution of the scores and plot() for the scores over time.")
+  invisible(x)
+}
+
+#' @exportS3Method
+summary.cocoScore <- function(object, ...) {
+  o <- object$obs.scores
+  out <- list(model = attr(object, "model"),
+              means = unlist(object[c("log.score", "quad.score", "rps.score")]),
+              aic = object$aic, bic = object$bic,
+              table = if (is.null(o)) NULL else
+                coco_dist_table(list("Logarithmic score" = o$log, "Quadratic score" = o$quad,
+                                     "Ranked probability score" = o$rps)))
+  class(out) <- "summary.cocoScore"
+  out
+}
+
+#' @exportS3Method
+print.summary.cocoScore <- function(x, ...) {
+  coco_head(paste("Summary of the cocoScore assessment:", coco_model_name(x$model)))
+  coco_kv(Model = coco_model_long(x$model), Observations = as.character(x$model$n),
+          AIC = coco_fmt(x$aic, 2), BIC = coco_fmt(x$bic, 2))
+  if (is.null(x$table)) {
+    cat("
+")
+    coco_kv("Logarithmic score" = coco_fmt(x$means[1]), "Quadratic score" = coco_fmt(x$means[2]),
+            "Ranked probability score" = coco_fmt(x$means[3]))
+    coco_hint("Scores of the single observations are not available for scores computed with julia.")
+  } else {
+    cat("\nDistribution of the scores over the scored observations\n")
+    coco_print_table(coco_fmt_mat(x$table))
+  }
+  invisible(x)
+}
+
+#' @exportS3Method
+autoplot.cocoScore <- function(object, ...) {
+  o <- object$obs.scores
+  if (is.null(o)) stop("The scores of the single observations are not available (scores computed with julia).")
+  lev <- c("Logarithmic score", "Quadratic score", "Ranked probability score")
+  long <- data.frame(t = rep(o$t, 3), value = c(o$log, o$quad, o$rps),
+                     score = factor(rep(lev, each = nrow(o)), levels = lev))
+  means <- data.frame(score = factor(lev, levels = lev),
+                      value = c(object$log.score, object$quad.score, object$rps.score))
+  ggplot2::ggplot(long, ggplot2::aes(x = .data$t, y = .data$value)) +
+    ggplot2::geom_line(colour = coco_cols[["blue"]]) +
+    ggplot2::geom_hline(data = means, ggplot2::aes(yintercept = .data$value), linetype = "dashed",
+                        colour = coco_cols[["vermillion"]]) +
+    ggplot2::facet_wrap(ggplot2::vars(.data$score), ncol = 1, scales = "free_y") +
+    coco_scale_time() +
+    ggplot2::labs(title = "Scores of the single observations", x = "Time", y = "Score",
+                  caption = paste0(coco_caption(attr(object, "model"), attr(object, "model")$n),
+                                   "; dashed line: mean")) +
+    coco_theme()
+}
+
+#' @exportS3Method
+plot.cocoScore <- function(x, ...) {
+  print(autoplot(x, ...))
+  invisible(x)
+}
 
 #' Scores of the no-covariate models, one density vector per history
 #'
