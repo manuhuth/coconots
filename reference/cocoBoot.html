@@ -70,7 +70,7 @@
 
 
 <dt id="arg-julia">julia<a class="anchor" aria-label="anchor" href="#arg-julia"></a></dt>
-<dd><p>if TRUE, the bootstrap is run with julia (default: FALSE). Not available for orders 3 and 4 (error). It takes effect only if the fit contains the julia handle (fitted with <code>julia = TRUE</code> or <code>julia_installed = TRUE</code>); otherwise the R/C++ code is used.</p></dd>
+<dd><p>if TRUE, the bootstrap is run with julia (default: FALSE). All orders are available; the replicates are simulated by Coconots.jl (generic fits: stationary start, for covariates the first <code>order</code> observations as start values). It takes effect only if the fit contains the julia handle (fitted with <code>julia = TRUE</code> or <code>julia_installed = TRUE</code>); otherwise the R/C++ code is used.</p></dd>
 
 
 <dt id="arg-julia-seed">julia_seed<a class="anchor" aria-label="anchor" href="#arg-julia-seed"></a></dt>

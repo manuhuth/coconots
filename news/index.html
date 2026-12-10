@@ -33,6 +33,23 @@
     </div>
 
     <div class="section level2">
+<h2 class="pkg-version" data-toc-text="development version" id="coconots-development-version">coconots (development version)<a class="anchor" aria-label="anchor" href="#coconots-development-version"></a></h2>
+<div class="section level3">
+<h3 id="julia-backend-for-orders-to-development-version">Julia backend for orders 1 to 4<a class="anchor" aria-label="anchor" href="#julia-backend-for-orders-to-development-version"></a></h3>
+<ul><li>
+<code>julia = TRUE</code> is available for all orders (Coconots.jl 0.3.0 or higher): <code>cocoReg</code>, <code>cocoSim</code>, <code>cocoScore</code>, <code>cocoPit</code>, <code>cocoResid</code> (new argument <code>julia</code>), <code>cocoBoot</code>, <code>predict</code> and <code>cocoSoc</code>. The generic Julia implementation runs the same algorithm as the default RCPP implementation (box-constrained L-BFGS-B, active-set Newton method with certificate, unit-root continuation, standard errors on the active face with <code>NA</code>, extra runs) and agrees with it to numerical precision (cross-backend tests in <code>test-julia-parity.R</code>).</li>
+<li>
+<code>cocoReg(julia = TRUE, legacy = )</code> passes <code>legacy</code> to Coconots.jl (<code>legacy = TRUE</code>: the frozen order 1 and 2 code); <code>$legacy</code> of the fit reflects it. A Julia fit now stores <code>$status</code> (terminal state of the optimality check), also stored by RCPP fits, and raises the warnings of the Julia fit as R warnings with the same texts as the RCPP path.</li>
+<li>The parameter layout is <code>lambda</code> first on both backends; the rotation of the parameter vector between R and Julia is removed (<code>cocoSim(julia = TRUE)</code>, the Julia fit, <code>julia_installed = TRUE</code>). <code>julia_installed = TRUE</code> builds the Julia handle for fits of any order.</li>
+<li>
+<code>cocoScore</code>, <code>cocoPit</code>, <code>cocoBoot</code> and <code>predict</code> take the defaults of the RCPP backend on Julia too (<code>max_x</code> is the lower limit of a growing summation range, <code>J</code> bins, 1000 bootstrap replicates, the exact one-step distribution as step 1 of the k-step forecast unless <code>simulate_one_step_ahead = TRUE</code>). <code>cocoBoot</code> reads the replicates <code>acfs</code> of Coconots.jl; the envelope is computed in R on both backends.</li>
+<li>
+<code><a href="../reference/installJuliaPackages.html">installJuliaPackages()</a></code> installs Coconots.jl 0.3 (minimum version 0.3.0). <code>JULIA_NUM_THREADS</code> is set to <code>coco_default_cores()</code> (physical cores minus one, bounded by the allocated CPUs) when the Julia session starts, if the variable is not set.</li>
+<li>The workflow <code>julia-tests.yaml</code> installs the registered Coconots.jl; the repository variable <code>COCONOTS_JL_REF</code> or the input of a manual run selects a branch or tag of the GitHub repository instead.</li>
+<li>Generic fit of order 2: the extra run from the start with 0.3 on the lag set {1, 2} when the fitted <code>alpha3</code> is at most 1e-8 is made for the Poisson model too (before: Generalized Poisson only), as in Coconots.jl.</li>
+</ul></div>
+</div>
+    <div class="section level2">
 <h2 class="pkg-version" data-toc-text="2.0.6" id="coconots-206">coconots 2.0.6<a class="anchor" aria-label="anchor" href="#coconots-206"></a></h2>
 <div class="section level3">
 <h3 id="fit-of-orders-and-degenerate-series-and-memory-2-0-6">Fit of orders 3 and 4 (degenerate series and memory, <a href="https://github.com/manuhuth/coconots/issues/25" class="external-link">#25</a>)<a class="anchor" aria-label="anchor" href="#fit-of-orders-and-degenerate-series-and-memory-2-0-6"></a></h3>

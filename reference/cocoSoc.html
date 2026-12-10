@@ -73,16 +73,15 @@ of the score (default: <code>50</code>)</p></dd>
 
 
 <dt id="arg-julia">julia<a class="anchor" aria-label="anchor" href="#arg-julia"></a></dt>
-<dd><p>if TRUE, <code>cocoSoc</code> is run with julia (default: FALSE); not available for orders 3 and 4.</p></dd>
+<dd><p>if TRUE, <code>cocoSoc</code> is run with julia (default: FALSE).</p></dd>
 
 
 <dt id="arg-order">order<a class="anchor" aria-label="anchor" href="#arg-order"></a></dt>
-<dd><p>The model orders to fit, a subset of 1 to 4 (default: <code>1:2</code>). Orders 3 and 4 are
-available on the RCPP backend only.</p></dd>
+<dd><p>The model orders to fit, a subset of 1 to 4 (default: <code>1:2</code>).</p></dd>
 
 
 <dt id="arg-legacy">legacy<a class="anchor" aria-label="anchor" href="#arg-legacy"></a></dt>
-<dd><p>logical, passed to <code>cocoReg</code>: if TRUE, the orders 1 and 2 are fitted by the dedicated implementation (default: FALSE; not available for orders 3 and 4).</p></dd>
+<dd><p>logical, passed to <code>cocoReg</code>: if TRUE, the orders 1 and 2 are fitted by the dedicated implementation (default: FALSE; an error for orders 3 and 4).</p></dd>
 
 
 <dt id="arg--">...<a class="anchor" aria-label="anchor" href="#arg--"></a></dt>

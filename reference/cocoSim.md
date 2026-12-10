@@ -32,21 +32,21 @@ cocoSim(
 
   integer, 1, 2, 3 or 4 indicating the order of the model. Orders 3 and
   4 are the general model with one coefficient per nonempty lag set (see
-  [`cocoReg`](https://manuhuth.github.io/coconots/reference/cocoReg.md))
-  and are only available on the RCPP backend. Without covariates and
-  without `init` the first `order` values are drawn from the exact
-  stationary law of the window, so no burn-in is used. With `init`,
-  which must contain at least `order` values, the last `order` values of
-  `init` start the series. With covariates and without `init`, no
-  burn-in is used and a warning is issued, as for orders 1 and 2. With
-  the generic simulator (all orders, `legacy = FALSE`) the parameters
-  must lie in the admissible set of
+  [`cocoReg`](https://manuhuth.github.io/coconots/reference/cocoReg.md)).
+  Without covariates and without `init` the first `order` values are
+  drawn from the exact stationary law of the window, so no burn-in is
+  used. With `init`, which must contain at least `order` values, the
+  last `order` values of `init` start the series. With covariates and
+  without `init`, no burn-in is used and a warning is issued, as for
+  orders 1 and 2. With the generic simulator (all orders,
+  `legacy = FALSE`) the parameters must lie in the admissible set of
   [`cocoReg`](https://manuhuth.github.io/coconots/reference/cocoReg.md),
   which is the one checked by every generic function (simulation,
   `cocoBoot`, `predict`, `cocoScore`, `cocoPit`, `cocoResid`, `dGP`,
   `pGP`) with the same messages: `lambda` (or `lambda_t`) positive, 0
   \<= alpha \<= 1, sum(alpha) \<= 1, nonnegative component rates (up to
-  rounding, 1e-12) and 0 \<= eta \<= 1. On the bou
+  rounding, 1e-12) and 0 \<= eta \<= 1. On the boundary sum(alpha) = 1
+  or eta = 1 the limit f
 
 - par:
 
@@ -82,9 +82,11 @@ cocoSim(
 
 - julia:
 
-  If TRUE, the julia implementation is used. In this case, init is
-  ignored but it might be faster (default: FALSE). Not available for
-  orders 3 and 4 (error).
+  If TRUE, the julia implementation is used. All orders are available
+  (Coconots.jl, same parameter layout and model as the RCPP backend).
+  The generic Julia simulator takes `init` like the RCPP one; with
+  `legacy = TRUE` (orders 1 and 2) the old Julia simulator is used,
+  which ignores `init` (default: FALSE).
 
 - julia_seed:
 
@@ -102,18 +104,19 @@ cocoSim(
 
 - legacy:
 
-  logical, only for orders 1 and 2 on the RCPP backend (ignored if
-  `julia = TRUE`; orders 3 and 4 always use the generic simulator). If
-  FALSE (default), the series is simulated by the generic simulator that
-  is used for all orders: the carried-over part of the past is drawn by
-  inverse transform with one uniform per observation, the innovation is
-  added; without covariates and without `init` the first `order` values
-  are an exact draw from the stationary law and no burn-in is used. If
-  TRUE, the dedicated simulator of versions up to 2.0.5 is used, which
-  draws the start values from the innovation distribution and, without
-  covariates and without `init`, discards a burn-in of 200 observations.
-  The two give series with the same distribution but different draws for
-  the same seed.
+  logical, only for orders 1 and 2 on the RCPP backend (with
+  `julia = TRUE` it selects the old Julia simulator; orders 3 and 4
+  always use a generic simulator). If FALSE (default), the series is
+  simulated by the generic simulator that is used for all orders: the
+  carried-over part of the past is drawn by inverse transform with one
+  uniform per observation, the innovation is added; without covariates
+  and without `init` the first `order` values are an exact draw from the
+  stationary law and no burn-in is used. If TRUE, the dedicated
+  simulator of versions up to 2.0.5 is used, which draws the start
+  values from the innovation distribution and, without covariates and
+  without `init`, discards a burn-in of 200 observations. The two give
+  series with the same distribution but different draws for the same
+  seed.
 
 ## Value
 

@@ -72,8 +72,8 @@ predict(
 
 - julia:
 
-  if TRUE, the estimate is predicted with julia (Default: FALSE). Not
-  available for orders 3 and 4 (error). For `k = 1` with
+  if TRUE, the estimate is predicted with julia (Default: FALSE). All
+  orders are available. For `k = 1` with
   `simulate_one_step_ahead = FALSE`, julia is used only if the fit
   contains the julia handle (fitted with `julia = TRUE` or
   `julia_installed = TRUE`), otherwise the R/C++ code is used. Whenever
@@ -113,9 +113,10 @@ distributions are estimated using a parametric bootstrap. See Jung and
 Tremayne (2006). Out-of-sample values for covariates can be provided, if
 necessary. The paths of the bootstrap are simulated by the generic
 simulator for a fit with `legacy = FALSE` and by the dedicated
-simulators for a fit with `legacy = TRUE` (orders 1 and 2). Models of
-order 3 and 4 are forecast with the RCPP backend only (`julia = TRUE` is
-not available for them).
+simulators for a fit with `legacy = TRUE` (orders 1 and 2). With
+`julia = TRUE` the k-step paths are simulated by Coconots.jl, which also
+returns the exact one-step distribution as step 1 of a generic fit
+(unless `simulate_one_step_ahead = TRUE`).
 
 ## References
 

@@ -58,8 +58,8 @@
 </h2>
 <p><code><a href="reference/cocoSim.html">cocoSim()</a></code> simulates convolution-closed count time series models and <code><a href="reference/cocoReg.html">cocoReg()</a></code> fits them. The S3 method <code><a href="https://rdrr.io/r/stats/predict.html" class="external-link">predict()</a></code> computes k-step ahead forecasting distributions for a fitted model. <code><a href="reference/cocoBoot.html">cocoBoot()</a></code>, <code><a href="reference/cocoPit.html">cocoPit()</a></code>, <code><a href="reference/cocoScore.html">cocoScore()</a></code>, <code><a href="reference/cocoSoc.html">cocoSoc()</a></code> and <code><a href="reference/cocoResid.html">cocoResid()</a></code> provide routines for model assessment. The main usage of the package is illustrated in the help page of <code><a href="reference/cocoReg.html">cocoReg()</a></code>. Further examples are given in the help pages of the other functions.</p>
 <p>By default, the functions use a C++ implementation via Rcpp. Users with a Julia installation can instead run them in Julia by setting the argument <code>julia = TRUE</code>. This is most useful for <code><a href="reference/cocoReg.html">cocoReg()</a></code>, where the likelihood is evaluated numerically: the Julia backend uses automatic differentiation to obtain exact gradients, which can improve numerical stability and speed of convergence for complex models.</p>
-<p><code><a href="reference/cocoReg.html">cocoReg()</a></code> and <code><a href="reference/cocoSim.html">cocoSim()</a></code> support models of order 1 to 4; orders 3 and 4 are available on the Rcpp backend only. By default, <code><a href="reference/cocoReg.html">cocoReg()</a></code> fits all orders by the same generic implementation: box-constrained L-BFGS-B followed by an active-set Newton method with the exact Hessian. With <code>legacy = TRUE</code>, models of order 1 and 2 are fitted by the dedicated code of earlier versions. <code><a href="reference/dGP.html">dGP()</a></code> and <code><a href="reference/dGP.html">pGP()</a></code> evaluate the one-step transition probabilities and distribution function of the models of order 1 to 4.</p>
-<p>Both backends gave qualitatively similar results in our tests. Rcpp is therefore the default, so that the package works without Julia.</p>
+<p><code><a href="reference/cocoReg.html">cocoReg()</a></code> and <code><a href="reference/cocoSim.html">cocoSim()</a></code> support models of order 1 to 4; orders 3 and 4 are available on both backends. By default, <code><a href="reference/cocoReg.html">cocoReg()</a></code> fits all orders by the same generic implementation: box-constrained L-BFGS-B followed by an active-set Newton method with the exact Hessian. With <code>legacy = TRUE</code>, models of order 1 and 2 are fitted by the dedicated code of earlier versions. <code><a href="reference/dGP.html">dGP()</a></code> and <code><a href="reference/dGP.html">pGP()</a></code> evaluate the one-step transition probabilities and distribution function of the models of order 1 to 4.</p>
+<p>Both backends implement the same model and algorithm and agree to numerical precision in estimates, standard errors, scoring rules, PIT and forecasts; simulation based tools agree in distribution. Rcpp is the default, so that the package works without Julia. The Julia session uses <code>JULIA_NUM_THREADS</code> threads, by default the same number as the Rcpp backend (if the variable is not set when the session starts).</p>
 </div>
 <div class="section level2">
 <h2 id="model">Model<a class="anchor" aria-label="anchor" href="#model"></a>
@@ -92,21 +92,21 @@
 <span><span class="fu"><a href="https://rdrr.io/r/base/summary.html" class="external-link">summary</a></span><span class="op">(</span><span class="va">coco</span><span class="op">)</span></span>
 <span><span class="co">#&gt; Coefficients:</span></span>
 <span><span class="co">#&gt;          Estimate   Std..Error         t</span></span>
-<span><span class="co">#&gt; lambda     1.0546       0.0930   11.3368</span></span>
-<span><span class="co">#&gt; alpha      0.4202       0.0373   11.2541</span></span>
-<span><span class="co">#&gt; eta        0.1609       0.0329    4.8961</span></span>
+<span><span class="co">#&gt; lambda     1.1622       0.1060   10.9670</span></span>
+<span><span class="co">#&gt; alpha      0.3578       0.0426    8.3913</span></span>
+<span><span class="co">#&gt; eta        0.1849       0.0335    5.5115</span></span>
 <span><span class="co">#&gt; </span></span>
 <span><span class="co">#&gt; Type: GP</span></span>
 <span><span class="co">#&gt; Order: 1</span></span>
 <span><span class="co">#&gt; </span></span>
-<span><span class="co">#&gt; Log-likelihood: -885.012</span></span>
-<span><span class="co">#&gt; AIC: 1776.024</span></span>
-<span><span class="co">#&gt; BIC: 1788.6679</span></span></code></pre></div>
+<span><span class="co">#&gt; Log-likelihood: -909.8025</span></span>
+<span><span class="co">#&gt; AIC: 1825.6051</span></span>
+<span><span class="co">#&gt; BIC: 1838.2489</span></span></code></pre></div>
 </div>
 <div class="section level2">
 <h2 id="example-using-the-julia-implementation">Example using the Julia implementation<a class="anchor" aria-label="anchor" href="#example-using-the-julia-implementation"></a>
 </h2>
-<p>The Julia functions require a working Julia installation. <code><a href="reference/installJuliaPackages.html">installJuliaPackages()</a></code> installs the Julia package Coconots.jl (version 0.2.0 or higher) and updates an older installed version. It needs to be run once.</p>
+<p>The Julia functions require a working Julia installation. <code><a href="reference/installJuliaPackages.html">installJuliaPackages()</a></code> installs the Julia package Coconots.jl (version 0.3.0 or higher) and updates an older installed version. It needs to be run once.</p>
 <div class="sourceCode" id="cb4"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu">coconots</span><span class="fu">::</span><span class="fu"><a href="reference/installJuliaPackages.html">installJuliaPackages</a></span><span class="op">(</span><span class="op">)</span></span>
 <span><span class="co">#&gt; Starting Julia ...</span></span></code></pre></div>
@@ -118,7 +118,10 @@
 <span><span class="va">pars</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="fl">1</span>, <span class="fl">0.3</span>, <span class="fl">0.01</span>, <span class="fl">0.2</span><span class="op">)</span></span>
 <span><span class="va">data</span> <span class="op">&lt;-</span> <span class="fu"><a href="reference/cocoSim.html">cocoSim</a></span><span class="op">(</span>order <span class="op">=</span> <span class="fl">2</span>, type <span class="op">=</span> <span class="st">"Poisson"</span>, par <span class="op">=</span> <span class="va">pars</span>, length <span class="op">=</span> <span class="va">length</span>,</span>
 <span>                julia <span class="op">=</span> <span class="cn">TRUE</span>, julia_seed <span class="op">=</span> <span class="fl">123</span><span class="op">)</span></span>
-<span><span class="va">coco</span> <span class="op">&lt;-</span> <span class="fu"><a href="reference/cocoReg.html">cocoReg</a></span><span class="op">(</span>order <span class="op">=</span> <span class="fl">2</span>, type <span class="op">=</span> <span class="st">"Poisson"</span>, data <span class="op">=</span> <span class="va">data</span>, julia <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span></span></code></pre></div>
+<span><span class="va">coco</span> <span class="op">&lt;-</span> <span class="fu"><a href="reference/cocoReg.html">cocoReg</a></span><span class="op">(</span>order <span class="op">=</span> <span class="fl">2</span>, type <span class="op">=</span> <span class="st">"Poisson"</span>, data <span class="op">=</span> <span class="va">data</span>, julia <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span></span>
+<span><span class="co">#&gt; Warning: The estimate of alpha2 is close to the boundary. Standard errors are</span></span>
+<span><span class="co">#&gt; those of the model restricted to the active boundary face (boundary</span></span>
+<span><span class="co">#&gt; coefficients fixed) and are conditional on it.</span></span></code></pre></div>
 </div>
 <div class="section level2">
 <h2 id="model-assessment">Model assessment<a class="anchor" aria-label="anchor" href="#model-assessment"></a>
@@ -135,19 +138,19 @@
 <span>                julia_installed<span class="op">=</span><span class="cn">TRUE</span><span class="op">)</span></span>
 <span><span class="op">(</span><span class="va">scores</span> <span class="op">&lt;-</span> <span class="fu"><a href="reference/cocoScore.html">cocoScore</a></span><span class="op">(</span><span class="va">coco</span>, julia <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span><span class="op">)</span></span>
 <span><span class="co">#&gt; $log.score</span></span>
-<span><span class="co">#&gt; [1] 1.501935</span></span>
+<span><span class="co">#&gt; [1] 1.562459</span></span>
 <span><span class="co">#&gt; </span></span>
 <span><span class="co">#&gt; $quad.score</span></span>
-<span><span class="co">#&gt; [1] -0.2532048</span></span>
+<span><span class="co">#&gt; [1] -0.2410164</span></span>
 <span><span class="co">#&gt; </span></span>
 <span><span class="co">#&gt; $rps.score</span></span>
-<span><span class="co">#&gt; [1] 0.6197608</span></span>
+<span><span class="co">#&gt; [1] 0.6633317</span></span>
 <span><span class="co">#&gt; </span></span>
 <span><span class="co">#&gt; $aic</span></span>
-<span><span class="co">#&gt; [1] 1502.931</span></span>
+<span><span class="co">#&gt; [1] 1563.334</span></span>
 <span><span class="co">#&gt; </span></span>
 <span><span class="co">#&gt; $bic</span></span>
-<span><span class="co">#&gt; [1] 1511.36</span></span>
+<span><span class="co">#&gt; [1] 1571.764</span></span>
 <span><span class="va">pit</span> <span class="op">&lt;-</span> <span class="fu"><a href="reference/cocoPit.html">cocoPit</a></span><span class="op">(</span><span class="va">coco</span>, julia <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span></span>
 <span><span class="fu"><a href="https://rdrr.io/r/graphics/plot.default.html" class="external-link">plot</a></span><span class="op">(</span><span class="va">pit</span><span class="op">)</span></span>
 <span><span class="co">#&gt; Warning: `aes_string()` was deprecated in ggplot2 3.0.0.</span></span>
@@ -189,14 +192,17 @@
 <span><span class="va">soc</span> <span class="op">&lt;-</span> <span class="fu"><a href="reference/cocoSoc.html">cocoSoc</a></span><span class="op">(</span><span class="va">data</span>, julia <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span></span>
 <span><span class="co">#&gt; [1] "Computing PAR1 model."</span></span>
 <span><span class="co">#&gt; [1] "Computing PAR2 model."</span></span>
+<span><span class="co">#&gt; Warning: The estimate of alpha3 is close to the boundary. Standard errors are</span></span>
+<span><span class="co">#&gt; those of the model restricted to the active boundary face (boundary</span></span>
+<span><span class="co">#&gt; coefficients fixed) and are conditional on it.</span></span>
 <span><span class="co">#&gt; [1] "Computing GP1 model."</span></span>
 <span><span class="co">#&gt; [1] "Computing GP2 model."</span></span>
 <span><span class="fu"><a href="https://rdrr.io/r/base/summary.html" class="external-link">summary</a></span><span class="op">(</span><span class="va">soc</span><span class="op">)</span></span>
 <span><span class="co">#&gt;            Logarithmic Score   Quadratic Score   Ranked Probability Score</span></span>
-<span><span class="co">#&gt; 1   PAR1            2.265970        -0.1221436                   1.302572</span></span>
-<span><span class="co">#&gt; 2   PAR2            2.264753        -0.1223451                   1.301770</span></span>
-<span><span class="co">#&gt; 3    GP1            2.164318        -0.1363304                   1.263041</span></span>
-<span><span class="co">#&gt; 4    GP2            2.161843        -0.1364925                   1.261362</span></span></code></pre></div>
+<span><span class="co">#&gt; 1   PAR1            2.290670        -0.1232885                   1.330869</span></span>
+<span><span class="co">#&gt; 2   PAR2            2.281239        -0.1255161                   1.319817</span></span>
+<span><span class="co">#&gt; 3    GP1            2.198660        -0.1324198                   1.304024</span></span>
+<span><span class="co">#&gt; 4    GP2            2.191422        -0.1340326                   1.293754</span></span></code></pre></div>
 </div>
 </div>
   </main><aside class="col-md-3"><div class="links">

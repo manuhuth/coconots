@@ -69,7 +69,7 @@ and parameter values.</p>
 
 <dt id="arg-order">order<a class="anchor" aria-label="anchor" href="#arg-order"></a></dt>
 <dd><p>integer, 1, 2, 3 or 4 indicating the order of the model. Orders 3 and 4 are the general
-model with one coefficient per nonempty lag set (see <code><a href="cocoReg.html">cocoReg</a></code>) and are only available on the RCPP backend. Without covariates and without <code>init</code> the first <code>order</code> values are drawn from the exact stationary law of the window, so no burn-in is used. With <code>init</code>, which must contain at least <code>order</code> values, the last <code>order</code> values of <code>init</code> start the series. With covariates and without <code>init</code>, no burn-in is used and a warning is issued, as for orders 1 and 2. With the generic simulator (all orders, <code>legacy = FALSE</code>) the parameters must lie in the admissible set of <code><a href="cocoReg.html">cocoReg</a></code>, which is the one checked by every generic function (simulation, <code>cocoBoot</code>, <code>predict</code>, <code>cocoScore</code>, <code>cocoPit</code>, <code>cocoResid</code>, <code>dGP</code>, <code>pGP</code>) with the same messages: <code>lambda</code> (or <code>lambda_t</code>) positive, 0 &lt;= alpha &lt;= 1, sum(alpha) &lt;= 1, nonnegative component rates (up to rounding, 1e-12) and 0 &lt;= eta &lt;= 1. On the bou</p></dd>
+model with one coefficient per nonempty lag set (see <code><a href="cocoReg.html">cocoReg</a></code>). Without covariates and without <code>init</code> the first <code>order</code> values are drawn from the exact stationary law of the window, so no burn-in is used. With <code>init</code>, which must contain at least <code>order</code> values, the last <code>order</code> values of <code>init</code> start the series. With covariates and without <code>init</code>, no burn-in is used and a warning is issued, as for orders 1 and 2. With the generic simulator (all orders, <code>legacy = FALSE</code>) the parameters must lie in the admissible set of <code><a href="cocoReg.html">cocoReg</a></code>, which is the one checked by every generic function (simulation, <code>cocoBoot</code>, <code>predict</code>, <code>cocoScore</code>, <code>cocoPit</code>, <code>cocoResid</code>, <code>dGP</code>, <code>pGP</code>) with the same messages: <code>lambda</code> (or <code>lambda_t</code>) positive, 0 &lt;= alpha &lt;= 1, sum(alpha) &lt;= 1, nonnegative component rates (up to rounding, 1e-12) and 0 &lt;= eta &lt;= 1. On the boundary sum(alpha) = 1 or eta = 1 the limit f</p></dd>
 
 
 <dt id="arg-par">par<a class="anchor" aria-label="anchor" href="#arg-par"></a></dt>
@@ -94,7 +94,7 @@ for more information on the usage.</p></dd>
 
 
 <dt id="arg-julia">julia<a class="anchor" aria-label="anchor" href="#arg-julia"></a></dt>
-<dd><p>If TRUE, the julia implementation is used. In this case, init is ignored but it might be faster (default: FALSE). Not available for orders 3 and 4 (error).</p></dd>
+<dd><p>If TRUE, the julia implementation is used. All orders are available (Coconots.jl, same parameter layout and model as the RCPP backend). The generic Julia simulator takes <code>init</code> like the RCPP one; with <code>legacy = TRUE</code> (orders 1 and 2) the old Julia simulator is used, which ignores <code>init</code> (default: FALSE).</p></dd>
 
 
 <dt id="arg-julia-seed">julia_seed<a class="anchor" aria-label="anchor" href="#arg-julia-seed"></a></dt>
@@ -106,7 +106,7 @@ for more information on the usage.</p></dd>
 
 
 <dt id="arg-legacy">legacy<a class="anchor" aria-label="anchor" href="#arg-legacy"></a></dt>
-<dd><p>logical, only for orders 1 and 2 on the RCPP backend (ignored if <code>julia = TRUE</code>; orders 3 and 4 always use the generic simulator). If FALSE (default), the series is simulated by the generic simulator that is used for all orders: the carried-over part of the past is drawn by inverse transform with one uniform per observation, the innovation is added; without covariates and without <code>init</code> the first <code>order</code> values are an exact draw from the stationary law and no burn-in is used. If TRUE, the dedicated simulator of versions up to 2.0.5 is used, which draws the start values from the innovation distribution and, without covariates and without <code>init</code>, discards a burn-in of 200 observations. The two give series with the same distribution but different draws for the same seed.</p></dd>
+<dd><p>logical, only for orders 1 and 2 on the RCPP backend (with <code>julia = TRUE</code> it selects the old Julia simulator; orders 3 and 4 always use a generic simulator). If FALSE (default), the series is simulated by the generic simulator that is used for all orders: the carried-over part of the past is drawn by inverse transform with one uniform per observation, the innovation is added; without covariates and without <code>init</code> the first <code>order</code> values are an exact draw from the stationary law and no burn-in is used. If TRUE, the dedicated simulator of versions up to 2.0.5 is used, which draws the start values from the innovation distribution and, without covariates and without <code>init</code>, discards a burn-in of 200 observations. The two give series with the same distribution but different draws for the same seed.</p></dd>
 
 </dl></div>
     <div class="section level2">

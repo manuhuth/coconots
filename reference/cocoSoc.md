@@ -42,19 +42,17 @@ cocoSoc(
 
 - julia:
 
-  if TRUE, `cocoSoc` is run with julia (default: FALSE); not available
-  for orders 3 and 4.
+  if TRUE, `cocoSoc` is run with julia (default: FALSE).
 
 - order:
 
-  The model orders to fit, a subset of 1 to 4 (default: `1:2`). Orders 3
-  and 4 are available on the RCPP backend only.
+  The model orders to fit, a subset of 1 to 4 (default: `1:2`).
 
 - legacy:
 
   logical, passed to `cocoReg`: if TRUE, the orders 1 and 2 are fitted
-  by the dedicated implementation (default: FALSE; not available for
-  orders 3 and 4).
+  by the dedicated implementation (default: FALSE; an error for orders 3
+  and 4).
 
 - ...:
 

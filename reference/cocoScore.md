@@ -24,9 +24,10 @@ cocoScore(coco, max_x = 50, julia = FALSE)
 
 - julia:
 
-  if TRUE, the scores are computed with julia (default: FALSE). Not
-  available for orders 3 and 4 (error). It takes effect only if the fit
-  contains the julia handle (fitted with `julia = TRUE` or
+  if TRUE, the scores are computed with julia (default: FALSE). All
+  orders are available; `max_x` is the lower limit of the growing
+  summation range as on the RCPP backend. It takes effect only if the
+  fit contains the julia handle (fitted with `julia = TRUE` or
   `julia_installed = TRUE`); otherwise the R/C++ code is used.
 
 ## Value

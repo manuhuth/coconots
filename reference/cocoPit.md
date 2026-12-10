@@ -26,10 +26,11 @@ cocoPit(coco, J = 10, conf.alpha = 0.05, julia = FALSE)
 
 - julia:
 
-  if TRUE, the PIT is computed with julia (default: FALSE). Not
-  available for orders 3 and 4 (error). It takes effect only if the fit
-  contains the julia handle (fitted with `julia = TRUE` or
-  `julia_installed = TRUE`); otherwise the R/C++ code is used.
+  if TRUE, the PIT is computed with julia (default: FALSE). All orders
+  are available; `J` is the number of bins as on the RCPP backend. It
+  takes effect only if the fit contains the julia handle (fitted with
+  `julia = TRUE` or `julia_installed = TRUE`); otherwise the R/C++ code
+  is used.
 
 ## Value
 

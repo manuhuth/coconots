@@ -38,10 +38,12 @@ cocoBoot(
 
 - julia:
 
-  if TRUE, the bootstrap is run with julia (default: FALSE). Not
-  available for orders 3 and 4 (error). It takes effect only if the fit
-  contains the julia handle (fitted with `julia = TRUE` or
-  `julia_installed = TRUE`); otherwise the R/C++ code is used.
+  if TRUE, the bootstrap is run with julia (default: FALSE). All orders
+  are available; the replicates are simulated by Coconots.jl (generic
+  fits: stationary start, for covariates the first `order` observations
+  as start values). It takes effect only if the fit contains the julia
+  handle (fitted with `julia = TRUE` or `julia_installed = TRUE`);
+  otherwise the R/C++ code is used.
 
 - julia_seed:
 

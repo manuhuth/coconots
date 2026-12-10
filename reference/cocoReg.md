@@ -61,28 +61,27 @@ cocoReg(
   components for every nonempty subset of the window of `order + 1`
   consecutive observations, with one coefficient `alpha_L` per nonempty
   lag set (7 coefficients for order 3 and 15 for order 4, named by their
-  lags, e.g. `alpha_13`). They are estimated by the RCPP backend only.
-  The likelihood is first maximised by box-constrained L-BFGS-B over the
-  fractions of the component rates, lambda, and eta, with the exact
-  gradient of the recursion. An active-set Newton method in the natural
-  parameters (the coefficients, lambda, eta and beta), with the exact
-  Hessian, then finishes the fit and checks optimality (multipliers of
-  the active constraints, positive definite reduced Hessian, Newton
-  decrement); if this check fails, a warning is issued. The Newton
-  method ends without a certificate, with the reason in the warning, if
-  it reaches a stationary point whose reduced Hessian is singular (the
-  likelihood is flat in some direction, e.g. for a series with too
-  little variation; the standard errors are `NA`), if the gradient grows
-  to more than 1e6 times its value at the start of the run (the
-  likelihood has no maximum in the interior of the parameter set, as for
-  a nearly deterministic series), or after 40 iterations (15 in the
-  natural parameters if the coordinates with the stationary mean are
-  available); a fit never takes more than five runs of the optimiser,
-  and a run takes at most 1000 L-BFGS-B iterations, each costing at
-  least one gradient evaluation (a message announces fits expected to
-  take minutes). The Newton method continues next to the unit root
-  (`sum(alpha)` close to 1), where the natural parameters are singular,
-  in the coordinates with the stationary mean
+  lags, e.g. `alpha_13`). The likelihood is first maximised by
+  box-constrained L-BFGS-B over the fractions of the component rates,
+  lambda, and eta, with the exact gradient of the recursion. An
+  active-set Newton method in the natural parameters (the coefficients,
+  lambda, eta and beta), with the exact Hessian, then finishes the fit
+  and checks optimality (multipliers of the active constraints, positive
+  definite reduced Hessian, Newton decrement); if this check fails, a
+  warning is issued. The Newton method ends without a certificate, with
+  the reason in the warning, if it reaches a stationary point whose
+  reduced Hessian is singular (the likelihood is flat in some direction,
+  e.g. for a series with too little variation; the standard errors are
+  `NA`), if the gradient grows to more than 1e6 times its value at the
+  start of the run (the likelihood has no maximum in the interior of the
+  parameter set, as for a nearly deterministic series), or after 40
+  iterations (15 in the natural parameters if the coordinates with the
+  stationary mean are available); a fit never takes more than five runs
+  of the optimiser, and a run takes at most 1000 L-BFGS-B iterations,
+  each costing at least one gradient evaluation (a message announces
+  fits expected to take minutes). The Newton method continues next to
+  the unit root (`sum(alpha)` close to 1), where the natural parameters
+  are singular, in the coordinates with the stationary mean
   `lambda / (1 - sum(alpha))` in place of `lambda`; with the identity
   and relu link the rows `X %*% beta >= 1e-9` (all rows of the covariate
   matrix) are constraints, and the fit is repeated from a start with
@@ -94,12 +93,12 @@ cocoReg(
   and a warning is issued. With covariates, `b.beta` is used only for
   the starting values of the covariate coefficients; the coefficients
   are not bounded. The arguments `constrained.optim`, `method_optim`,
-  `start.val.adjust`, `replace.start.val`, `iteration.start.val`,
-  `method.hessian` and `julia_installed` are ignored for orders 3 and 4,
-  and `julia = TRUE` is not yet available. The assessment functions
-  (`predict`, `cocoPit`, `cocoScore`, `cocoResid`, `cocoBoot`,
-  `cocoSoc`) work for orders 3 and 4 on the RCPP backend; `julia = TRUE`
-  is not available for them.
+  `start.val.adjust`, `replace.start.val`, `iteration.start.val` and
+  `method.hessian` are ignored for orders 3 and 4, and `julia = TRUE`
+  uses the same algorithm in Coconots.jl (version 0.3 or higher, all
+  orders). The assessment functions (`predict`, `cocoPit`, `cocoScore`,
+  `cocoResid`, `cocoBoot`, `cocoSoc`) work for orders 3 and 4 on both
+  backends.
 
 - data:
 
@@ -189,9 +188,14 @@ cocoReg(
 
   if TRUE, the model is estimated with julia. This can improve
   computational speed significantly since julia makes use of derivatives
-  using autodiff. In this case, only `type`, `order`, `data`, `xreg`,
-  `start`, `link_function` and `b.beta` (lower bound of the covariate
-  coefficients) are used as other inputs (default: FALSE).
+  using autodiff. All orders are available (Coconots.jl 0.3 or higher,
+  the same model, parameter layout, algorithm and results as the RCPP
+  backend up to numerical precision, standard errors and warnings as
+  there; the status of the optimality check is stored in `$status`).
+  Only `type`, `order`, `data`, `xreg`, `start`, `link_function`,
+  `b.beta` and `legacy` are used as other inputs (default: FALSE). The
+  Julia session uses `JULIA_NUM_THREADS` threads; if the variable is not
+  set when the session starts it is set to the default of `cores`.
 
 - julia_installed:
 
@@ -222,14 +226,15 @@ cocoReg(
   implementation of earlier versions (Nelder-Mead or BFGS via
   `constrOptim`/`optim`, controlled by `method_optim`,
   `constrained.optim`, `start.val.adjust`, `replace.start.val` and
-  `iteration.start.val`). `legacy = TRUE` is an error for orders 3 and 4
-  and is ignored if `julia = TRUE`. The fitted object stores the value
-  in `$legacy`; `cocoScore`, `cocoPit` and `predict` use the dedicated
-  density code for a legacy fit and the generic code otherwise (a fit
-  without this field is treated as a legacy fit at orders 1 and 2). The
-  simulations of `cocoBoot` and of the k-step forecasts use the generic
-  simulator for a non-legacy fit and the dedicated simulators (orders 1
-  and 2) for a legacy fit; `cocoSim` has its own argument `legacy`.
+  `iteration.start.val`). `legacy = TRUE` is an error for orders 3
+  and 4. With `julia = TRUE` it selects the frozen order 1 and 2 code of
+  Coconots.jl. The fitted object stores the value in `$legacy`;
+  `cocoScore`, `cocoPit` and `predict` use the dedicated density code
+  for a legacy fit and the generic code otherwise (a fit without this
+  field is treated as a legacy fit at orders 1 and 2). The simulations
+  of `cocoBoot` and of the k-step forecasts use the generic simulator
+  for a non-legacy fit and the dedicated simulators (orders 1 and 2) for
+  a legacy fit; `cocoSim` has its own argument `legacy`.
 
 ## Value
 
@@ -310,13 +315,15 @@ running julia installation is required on the system. The RCPP
 implementation uses by default box-constrained L-BFGS-B followed by an
 active-set Newton method (exact derivatives); with `legacy = TRUE`
 (orders 1 and 2) it uses the derivative-free Nelder-Mead optimizer to
-obtain parameter estimates. The julia implementation makes use of
-julia's automatic differentiation in order to obtain gradients such that
-it can use the LBFGS algorithm for optimization. This enhances the
-numeric stability of the optimization and yields an internal validation
-if both methods yield qualitatively same parameter estimates.
-Furthermore, the julia implementation can increase the computational
-speed significantly, especially for large models.
+obtain parameter estimates. The julia implementation (default,
+`legacy = FALSE`) runs the same algorithm as the generic RCPP
+implementation; with `legacy = TRUE` it uses julia's automatic
+differentiation in order to obtain gradients such that it can use the
+LBFGS algorithm for optimization. This enhances the numeric stability of
+the optimization and yields an internal validation if both methods yield
+qualitatively same parameter estimates. Furthermore, the julia
+implementation can increase the computational speed significantly,
+especially for large models.
 
 The model assessment tools
 [`cocoBoot`](https://manuhuth.github.io/coconots/reference/cocoBoot.md),

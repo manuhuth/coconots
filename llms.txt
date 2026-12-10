@@ -44,8 +44,8 @@ numerical stability and speed of convergence for complex models.
 [`cocoReg()`](https://manuhuth.github.io/coconots/reference/cocoReg.md)
 and
 [`cocoSim()`](https://manuhuth.github.io/coconots/reference/cocoSim.md)
-support models of order 1 to 4; orders 3 and 4 are available on the Rcpp
-backend only. By default,
+support models of order 1 to 4; orders 3 and 4 are available on both
+backends. By default,
 [`cocoReg()`](https://manuhuth.github.io/coconots/reference/cocoReg.md)
 fits all orders by the same generic implementation: box-constrained
 L-BFGS-B followed by an active-set Newton method with the exact Hessian.
@@ -56,8 +56,12 @@ dedicated code of earlier versions.
 the one-step transition probabilities and distribution function of the
 models of order 1 to 4.
 
-Both backends gave qualitatively similar results in our tests. Rcpp is
-therefore the default, so that the package works without Julia.
+Both backends implement the same model and algorithm and agree to
+numerical precision in estimates, standard errors, scoring rules, PIT
+and forecasts; simulation based tools agree in distribution. Rcpp is the
+default, so that the package works without Julia. The Julia session uses
+`JULIA_NUM_THREADS` threads, by default the same number as the Rcpp
+backend (if the variable is not set when the session starts).
 
 ## Model
 
@@ -99,23 +103,23 @@ coco <- cocoReg(order = 1, type = "GP", data = data)
 summary(coco)
 #> Coefficients:
 #>          Estimate   Std..Error         t
-#> lambda     1.0546       0.0930   11.3368
-#> alpha      0.4202       0.0373   11.2541
-#> eta        0.1609       0.0329    4.8961
+#> lambda     1.1622       0.1060   10.9670
+#> alpha      0.3578       0.0426    8.3913
+#> eta        0.1849       0.0335    5.5115
 #> 
 #> Type: GP
 #> Order: 1
 #> 
-#> Log-likelihood: -885.012
-#> AIC: 1776.024
-#> BIC: 1788.6679
+#> Log-likelihood: -909.8025
+#> AIC: 1825.6051
+#> BIC: 1838.2489
 ```
 
 ## Example using the Julia implementation
 
 The Julia functions require a working Julia installation.
 [`installJuliaPackages()`](https://manuhuth.github.io/coconots/reference/installJuliaPackages.md)
-installs the Julia package Coconots.jl (version 0.2.0 or higher) and
+installs the Julia package Coconots.jl (version 0.3.0 or higher) and
 updates an older installed version. It needs to be run once.
 
 ``` r
@@ -138,6 +142,9 @@ pars <- c(1, 0.3, 0.01, 0.2)
 data <- cocoSim(order = 2, type = "Poisson", par = pars, length = length,
                 julia = TRUE, julia_seed = 123)
 coco <- cocoReg(order = 2, type = "Poisson", data = data, julia = TRUE)
+#> Warning: The estimate of alpha2 is close to the boundary. Standard errors are
+#> those of the model restricted to the active boundary face (boundary
+#> coefficients fixed) and are conditional on it.
 ```
 
 ## Model assessment
@@ -160,19 +167,19 @@ coco <- cocoReg(order = 1, type = "Poisson", data = data,
                 julia_installed=TRUE)
 (scores <- cocoScore(coco, julia = TRUE))
 #> $log.score
-#> [1] 1.501935
+#> [1] 1.562459
 #> 
 #> $quad.score
-#> [1] -0.2532048
+#> [1] -0.2410164
 #> 
 #> $rps.score
-#> [1] 0.6197608
+#> [1] 0.6633317
 #> 
 #> $aic
-#> [1] 1502.931
+#> [1] 1563.334
 #> 
 #> $bic
-#> [1] 1511.36
+#> [1] 1571.764
 pit <- cocoPit(coco, julia = TRUE)
 plot(pit)
 #> Warning: `aes_string()` was deprecated in ggplot2 3.0.0.
@@ -236,14 +243,17 @@ data <- cocoSim(order = 2, type = "GP", par = pars, length = length)
 soc <- cocoSoc(data, julia = TRUE)
 #> [1] "Computing PAR1 model."
 #> [1] "Computing PAR2 model."
+#> Warning: The estimate of alpha3 is close to the boundary. Standard errors are
+#> those of the model restricted to the active boundary face (boundary
+#> coefficients fixed) and are conditional on it.
 #> [1] "Computing GP1 model."
 #> [1] "Computing GP2 model."
 summary(soc)
 #>            Logarithmic Score   Quadratic Score   Ranked Probability Score
-#> 1   PAR1            2.265970        -0.1221436                   1.302572
-#> 2   PAR2            2.264753        -0.1223451                   1.301770
-#> 3    GP1            2.164318        -0.1363304                   1.263041
-#> 4    GP2            2.161843        -0.1364925                   1.261362
+#> 1   PAR1            2.290670        -0.1232885                   1.330869
+#> 2   PAR2            2.281239        -0.1255161                   1.319817
+#> 3    GP1            2.198660        -0.1324198                   1.304024
+#> 4    GP2            2.191422        -0.1340326                   1.293754
 ```
 
 # Package index

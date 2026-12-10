@@ -39,7 +39,7 @@
 
     <div class="section level2">
     <h2 id="ref-usage">Usage<a class="anchor" aria-label="anchor" href="#ref-usage"></a></h2>
-    <div class="sourceCode"><pre class="sourceCode r"><code><span><span class="fu">cocoResid</span><span class="op">(</span><span class="va">coco</span>, val.num <span class="op">=</span> <span class="fl">1e-10</span><span class="op">)</span></span></code></pre></div>
+    <div class="sourceCode"><pre class="sourceCode r"><code><span><span class="fu">cocoResid</span><span class="op">(</span><span class="va">coco</span>, val.num <span class="op">=</span> <span class="fl">1e-10</span>, julia <span class="op">=</span> <span class="cn">FALSE</span><span class="op">)</span></span></code></pre></div>
     </div>
 
     <div class="section level2">
@@ -53,6 +53,10 @@
 <dt id="arg-val-num">val.num<a class="anchor" aria-label="anchor" href="#arg-val-num"></a></dt>
 <dd><p>Not used any more and kept for compatibility. The conditional moments are exact (summed over the whole finite support of the part shared with the past).</p></dd>
 
+
+<dt id="arg-julia">julia<a class="anchor" aria-label="anchor" href="#arg-julia"></a></dt>
+<dd><p>if TRUE and the fit contains the julia handle, the conditional moments are computed in julia (default: FALSE).</p></dd>
+
 </dl></div>
     <div class="section level2">
     <h2 id="value">Value<a class="anchor" aria-label="anchor" href="#value"></a></h2>
@@ -65,7 +69,7 @@ deviation of the observed count from its conditional expectation given the relev
 past history, including covariates, if applicable. If a fitted model is correctly specified,
 the Pearson residuals should exhibit mean zero, variance one, and no significant serial correlation.
 The conditional mean and variance are those of the one-step predictive distribution (all orders, one code path). In versions up to and including 2.0.5 the order-1 conditional variance of Generalized-Poisson models was \(\alpha(1-\alpha)y+\lambda/(1-\eta)^3\), which is too small for \(\eta&gt;0\).
-There is no julia implementation; the function uses the R/C++ code for all fits.</p>
+With <code>julia = TRUE</code> and a fit that contains the julia handle (see <code><a href="cocoReg.html">cocoReg</a></code>) the conditional moments are computed by Coconots.jl; otherwise by the R/C++ code.</p>
     </div>
     <div class="section level2">
     <h2 id="author">Author<a class="anchor" aria-label="anchor" href="#author"></a></h2>
