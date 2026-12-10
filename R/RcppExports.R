@@ -165,3 +165,7 @@ ho_eval <- function(prob, q, nat, gp, xreg = NULL, link_function = "log", grad =
     .Call(`_coconots_ho_eval`, prob, q, nat, gp, xreg, link_function, grad, cores, box, mean)
 }
 
+ho_acf_rows <- function(y, nlags) {
+    .Call(`_coconots_ho_acf_rows`, y, nlags)
+}
+

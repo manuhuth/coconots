@@ -5,7 +5,7 @@
 #' @param coco An object of class coco
 #' @param J Number of bins for the histogram (default: 10)
 #' @param conf.alpha Significance level for the confidence intervals (default: 0.05)
-#' @param julia  if TRUE, the PIT is computed with \proglang{julia} (default: FALSE)
+#' @param julia  if TRUE, the PIT is computed with \proglang{julia} (default: FALSE). Not available for orders 3 and 4 (error). It takes effect only if the fit contains the \proglang{julia} handle (fitted with \code{julia = TRUE} or \code{julia_installed = TRUE}); otherwise the \proglang{R}/C++ code is used.
 #' @return an object of class cocoPit. It contains the probability integral
 #' transform values,  p-value of the chi-square goodness of fit test and information on the model specifications.
 #' @details The adequacy of a distributional assumption for a model is assessed by

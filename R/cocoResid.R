@@ -1,17 +1,22 @@
 #' @title Residual Based Model Assessment Procedure
 #' @description Calculates the (Pearson) residuals of a fitted model for model evaluation purposes.
-#' @param coco An object of class "coco
+#' @param coco An object of class "coco".
 #' @param val.num Not used any more and kept for compatibility. The conditional moments are exact (summed over the whole finite support of the part shared with the past).
 #' @author Manuel Huth
 #' @importFrom stats var fitted residuals
 #' @importFrom ggplot2 autoplot
-#' @return a list that includes the (Pearson) residuals, conditional expectations, conditional variances,
-#' and information on the model specifications.
+#' @return an object of class \code{cocoResid}, a list with the elements \code{fitted} (conditional expectations), \code{residuals}, \code{pe.resid} (Pearson residuals), \code{cond.var} (conditional variances), \code{type}, \code{order}, \code{ts}, \code{par}, \code{duration} and \code{xreg} (the covariates of the fit).
 #'@details The Pearson residuals are computed as the scaled
 #'deviation of the observed count from its conditional expectation given the relevant 
 #'past history, including covariates, if applicable. If a fitted model is correctly specified,
 #'the Pearson residuals should exhibit mean zero, variance one, and no significant serial correlation.
 #'The conditional mean and variance are those of the one-step predictive distribution (all orders, one code path). In versions up to and including 2.0.5 the order-1 conditional variance of Generalized-Poisson models was \eqn{\alpha(1-\alpha)y+\lambda/(1-\eta)^3}, which is too small for \eqn{\eta>0}.
+#' There is no \proglang{julia} implementation; the function uses the \proglang{R}/C++ code for all fits.
+#' @examples
+#' set.seed(12345)
+#' data <- cocoSim(order = 1, type = "Poisson", par = c(1, 0.4), length = 100)
+#' fit <- cocoReg(order = 1, type = "Poisson", data = data)
+#' resid <- cocoResid(fit)
 #'@export
 cocoResid <- function(coco, val.num = 1e-10) {
   start.time <- Sys.time()

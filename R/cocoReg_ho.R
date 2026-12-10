@@ -23,6 +23,10 @@
 # up to the unit root (ho_eval(..., mean = TRUE)); the constraint rows are the same,
 # with 1 - sum(alpha) >= 1e-8 and mu >= 1e-8, and standard errors are mapped back by the
 # delta method. With the identity and relu link the rows x_t' beta >= 1e-9 are constraints.
+#
+# Further runs from other starts (shrunk alphas after a failed certificate, a persistent start with
+# sum(alpha) close to 1, and for Generalized Poisson order 2 a start with mass on the lag set {1, 2})
+# are made by run_start(), which calls fit_from(); the lowest value is kept.
 
 # L-BFGS-B memory (optim's default is 5): the likelihood is flat towards the
 # boundary of the admissible set (coefficients near zero); a longer memory needs
@@ -226,7 +230,15 @@ coco_ho_face_step <- function(Mz, gz, delta = 1e-6) {
 #' decreases. Certified ("ok") when the reduced Hessian Z'HZ is
 #' positive definite, the multipliers are nonnegative and the Newton decrement
 #' on the face is at most `tol_dec`. Returns list(par, derivs (fgh at par, NULL if the last
-#' exact evaluation is at another point), status ("ok", "not_pd", "no_decrease", "maxit"), active (row indices)).
+#' exact evaluation is at another point), status ("ok", "not_pd", "no_decrease", "maxit", "singular", "diverged"), active (row indices)).
+#'
+#' Terminal states without a certificate: `singular`, the first-order conditions hold (decrement and multipliers) and
+#' the reduced Hessian has no eigenvalue below -1e-6 but is not positive definite (a flat direction: parameters not
+#' identified, e.g. series with too little variation); `diverged`, the largest component of the gradient exceeds
+#' 1e6 times its value (at least 1) at the start of the run, which the iterates of a certified fit never come near
+#' (at most about 5 in the tests): the iterates run along a ray to the boundary at infinity (for a nearly
+#' deterministic series the likelihood has no interior maximum) and further iterations only double the gradient;
+#' `maxit`, 40 iterations (15 in the natural parameters if the xi coordinates are available) without any of these.
 #'
 #' The multiplier of a row at the point of the quadratic model includes the term H s of the move s onto the
 #' face, which is of order 1e13 next to the unit root in the natural parameters and in xi; after a step of
@@ -269,6 +281,7 @@ coco_ho_newton <- function(fgh, f, x, A, b, tol_act = 1e-7, tol_lam = 1e-6,
   xd <- NULL
   fresh <- TRUE   # g, H exact at x
   stalled <- FALSE   # the last step had length zero
+  g_ref <- NULL
   for (it in seq_len(maxit)) {
     if (fresh) {
       d <- fgh(x)
@@ -277,8 +290,13 @@ coco_ho_newton <- function(fgh, f, x, A, b, tol_act = 1e-7, tol_lam = 1e-6,
       g <- as.numeric(d$gradient)
       H <- as.matrix(d$hessian)
       moved <- 0
+      if (is.null(g_ref)) g_ref <- max(1, max(abs(g)))
       if (!is.finite(fx) || any(!is.finite(g)) || any(!is.finite(H))) {
         status <- "no_decrease"
+        break
+      }
+      if (max(abs(g)) > 1e6 * g_ref) {   # see `diverged` in the documentation
+        status <- "diverged"
         break
       }
     }
@@ -355,8 +373,8 @@ coco_ho_newton <- function(fgh, f, x, A, b, tol_act = 1e-7, tol_lam = 1e-6,
       }
       # stationary (to the tolerance) on a face with an indefinite or singular reduced
       # Hessian: leave along the direction of most negative curvature, downhill
-      if (is.null(vneg)) {
-        status <- "not_pd"
+      if (is.null(vneg)) {   # stationary, no direction of negative curvature: the Hessian is singular on the face
+        status <- "singular"
         break
       }
       s <- drop(Z %*% vneg)
@@ -455,6 +473,11 @@ cocoReg_ho <- function(type, order, data, xreg = NULL, start = NULL, b.beta = -1
   k <- if (cov) ncol(X) else 0L
   n_par <- (if (cov) 0L else 1L) + nU + gp + k
 
+  # The tables of one evaluation (the Hessian pass with dual numbers has twice the size of the gradient's) are
+  # allowed up to 8 GB or 40 percent of the physical memory, as in the simulators (the default limit is 2 GB);
+  # above it the fit stops with the memory error, at once (see the check below).
+  old_limit <- ho_mem_limit(8e9)
+  on.exit(ho_mem_limit(old_limit), add = TRUE)
   prob <- ho_new(as.integer(y), p)
   # The last evaluations are kept by coordinates and point (memo): a request at a point already evaluated with at
   # least the derivatives asked for is answered from it (the same ho_eval result), e.g. the value at the start
@@ -684,6 +707,10 @@ cocoReg_ho <- function(type, order, data, xreg = NULL, start = NULL, b.beta = -1
                   sprintf("(%s); the estimate may not be a local maximum of the likelihood.",
                           switch(nt$status, maxit = "iteration limit of the Newton method reached",
                                  not_pd = "reduced Hessian not positive definite",
+                                 singular = paste("stationary point with a singular reduced Hessian: the likelihood is flat in",
+                                                  "some direction, the parameters are not identified by the series"),
+                                 diverged = paste("the gradient grows without bound along the iterates: the likelihood has no",
+                                                  "maximum in the interior of the parameter set for this series"),
                                  no_decrease = "no decrease of the likelihood along the step", nt$status))))
   }
   # exactly admissible estimate: project onto the face of the active rows and of the rows
@@ -725,6 +752,8 @@ cocoReg_ho <- function(type, order, data, xreg = NULL, start = NULL, b.beta = -1
       }
     }
   }
+  pars[ia] <- pmin(pmax(pars[ia], 0), 1)   # (the Newton point kept above can have a coefficient at -1e-15)
+  if (sum(pars[ia]) > 1) pars[ia] <- pars[ia] / sum(pars[ia])
   names(pars) <- if (p <= 2L) coco_ho_par_names_12(p, gp, k) else coco_ho_par_names(p, gp, k)
   # the estimate lies in the admissible set that every consumer checks
   oo <- if (cov) 0L else 1L

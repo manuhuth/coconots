@@ -73,9 +73,9 @@ test_that("the estimate of a fit whose certificate fails has the Hessian of the 
   expect_lte(calls, 4L)
 })
 
-test_that("a fit whose Hessian tables are above the memory cap stops before the L-BFGS-B stage", {
+test_that("a fit whose tables are above the memory limit (8 GB or 40 percent of the RAM) stops before the L-BFGS-B stage", {
   skip_on_cran()
-  y <- as.integer(90 + (1:100 %% 40))   # order 3, counts around 100: the gradient fits under the cap, the Hessian does not
+  y <- as.integer(70 + (1:100 %% 20))   # order 4, counts around 80: the tables need about 10 GB
   adj <- 0L
   orig <- coconots:::ho_eval
   testthat::local_mocked_bindings(
@@ -85,6 +85,6 @@ test_that("a fit whose Hessian tables are above the memory cap stops before the 
       orig(prob, q, nat, gp, xreg, link_function, grad, cores, box, mean)
     },
     .package = "coconots")
-  expect_error(cocoReg("GP", 3, y, cores = 1), "above the cap")
+  expect_error(cocoReg("GP", 4, y, cores = 1), "above the cap")
   expect_equal(adj, 0L)
 })

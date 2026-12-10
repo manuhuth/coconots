@@ -1,6 +1,6 @@
 #' Time Series of Gold Particle Counts in a Well-Defined Colloidal Solution
 #'
-#' A sample of 370 counts of gold particles in a well-defined colloidal
+#' A sample of 380 counts of gold particles in a well-defined colloidal
 #' solution at equidistant points in time. The data were originally 
 #' published in Westgren (1916) and later used in Jung and Tremayne (2006).
 #'
@@ -12,7 +12,7 @@
 #'   Teilchenkonzentration in kolloidalen Systemen (Erste Mitteilung). 
 #'   \emph{Arkiv foer Matematik, Astronomi och Fysik}, \bold{11}, 1--24.
 #'
-#' @format A time series (`ts`) object containing 370 observations at equidistant time points.
+#' @format A time series (`ts`) object containing 380 observations at equidistant time points.
 #' @keywords datasets
 #' @examples
 #' plot(goldparticle)

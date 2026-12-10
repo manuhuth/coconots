@@ -2,7 +2,7 @@
 % Please edit documentation in R/cocoReg.R
 \name{cocoReg}
 \alias{cocoReg}
-\title{Fitting First- and Second Order (G)PAR Models}
+\title{Fitting (G)PAR Models of Order 1 to 4}
 \usage{
 cocoReg(
   type,
@@ -35,10 +35,17 @@ RCPP backend only. The likelihood is first maximised by box-constrained L-BFGS-B
 component rates, lambda, and eta, with the exact gradient of the recursion. An active-set Newton method in the
 natural parameters (the coefficients, lambda, eta and beta), with the exact Hessian, then finishes the fit and
 checks optimality (multipliers of the active constraints, positive definite reduced Hessian, Newton decrement);
-if this check fails, a warning is issued. The Newton method continues next to the unit root
+if this check fails, a warning is issued. The Newton method ends without a certificate, with the reason in the
+warning, if it reaches a stationary point whose reduced Hessian is singular (the likelihood is flat in some
+direction, e.g. for a series with too little variation; the standard errors are \code{NA}), if the gradient grows to
+more than 1e6 times its value at the start of the run (the likelihood has no maximum in the interior of the parameter
+set, as for a nearly deterministic series), or after 40 iterations (15 in the natural parameters if the
+coordinates with the stationary mean are available); a fit never takes more than five runs of the optimiser, and
+a run takes at most 1000 L-BFGS-B iterations, each costing at least one gradient evaluation (a message announces fits expected to
+take minutes). The Newton method continues next to the unit root
 (\code{sum(alpha)} close to 1), where the natural parameters are singular, in the coordinates with the stationary
 mean \code{lambda / (1 - sum(alpha))} in place of \code{lambda}; with the identity and relu link the rows
-\code{X \%*\% beta >= 0} (all rows of the covariate matrix) are constraints, and the fit is repeated from a start with \code{sum(alpha)} close to 1 if
+\code{X \%*\% beta >= 1e-9} (all rows of the covariate matrix) are constraints, and the fit is repeated from a start with \code{sum(alpha)} close to 1 if
 the fit has \code{sum(alpha) >= 0.75} (the likelihood can have a second local maximum there), keeping the better
 result. If constraints of the admissible set are active at the estimate, the
 standard errors are those of the model restricted to the active face; coefficients fixed by the face get
@@ -52,7 +59,7 @@ backend; \code{julia = TRUE} is not available for them.}
 
 \item{data}{time series data to be used in the analysis: a numeric vector (or one-column matrix or data frame) of finite, non-negative integer counts, with at least \code{order + 2} observations. Counts above 170 are not supported. A constant series (in particular an all-zero one) is rejected with an error: the likelihood of such data is largest at an innovation rate of zero with the autoregressive coefficients summing to one, so the model is not identified.}
 
-\item{xreg}{optional matrix (or data frame, or numeric vector for one covariate) of finite explanatory variables (without constant term) for use in a regression model, with one row per observation}
+\item{xreg}{optional matrix (or data frame, or numeric vector for one covariate) of finite explanatory variables for use in a regression model, with one row per observation. No constant term is added: the model has one coefficient per column of \code{xreg}, and a column of ones must be included for an intercept}
 
 \item{constrained.optim}{logical indicating whether optimization should be constrained, used only with \code{legacy = TRUE} (orders 1 and 2)}
 
@@ -70,13 +77,13 @@ backend; \code{julia = TRUE} is not available for them.}
 
 \item{method.hessian}{deprecated and ignored. On both backends the gradient and the Hessian of the log-likelihood are computed by forward-mode automatic differentiation (dual numbers in the \proglang{R}/C++ version, ForwardDiff in the \proglang{julia} version).}
 
-\item{cores}{numeric indicating the number of threads used to evaluate the likelihood of order-2, order-3 and order-4 models on the RCPP backend. Defaults to the number of physical cores minus one, at most the CPUs allocated to the process (\code{SLURM_CPUS_PER_TASK}, \code{NSLOTS}, affinity mask on Linux) (capped at 2 while \code{_R_CHECK_LIMIT_CORES_} is set, e.g. during CRAN checks). Has no effect on order-1 models or the Julia backend. Results are identical for any number of threads.}
+\item{cores}{numeric indicating the number of threads used to evaluate the likelihood of order-2, order-3 and order-4 models on the RCPP backend. Defaults to the number of physical cores minus one, at most the CPUs allocated to the process (\code{SLURM_CPUS_PER_TASK}, \code{NSLOTS}, affinity mask on Linux) (capped at 2 while \code{_R_CHECK_LIMIT_CORES_} is set, e.g. during CRAN checks). On the generic implementation (default) the value is passed to the likelihood evaluations of all orders, but threads are used only for tables of sufficient size, which in practice occur at orders 2 to 4. With \code{legacy = TRUE} only the order-2 kernels use it, and it has no effect on order-1 models. It has no effect on the Julia backend. Results are identical for any number of threads.}
 
-\item{julia}{if TRUE, the model is estimated with \proglang{julia}. This can improve computational speed significantly since \proglang{julia} makes use of derivatives using autodiff. In this case, only \code{type}, \code{order}, \code{data}, \code{xreg}, and \code{start} are used as other inputs (default: FALSE).}
+\item{julia}{if TRUE, the model is estimated with \proglang{julia}. This can improve computational speed significantly since \proglang{julia} makes use of derivatives using autodiff. In this case, only \code{type}, \code{order}, \code{data}, \code{xreg}, \code{start}, \code{link_function} and \code{b.beta} (lower bound of the covariate coefficients) are used as other inputs (default: FALSE).}
 
 \item{julia_installed}{if TRUE, the model \proglang{R} output will contain a \proglang{julia} compatible output element.}
 
-\item{link_function}{Specifies the link function for the conditional mean of the innovation (\eqn{\lambda}). The default is \code{log}, but other available options include \code{identity}, \code{relu}, and \code{softplus}. This parameter is applicable only when covariates are used. Note that using the \code{identity} link function may result in \eqn{\lambda} becoming negative. To prevent this, ensure all covariates are positive and restrict the parameter \eqn{\beta} to positive values by setting \code{b.beta} to a small positive value.}
+\item{link_function}{Specifies the link function for the conditional mean of the innovation (\eqn{\lambda}). The default is \code{log}, but other available options include \code{identity}, \code{relu}, and \code{softplus}. This parameter is applicable only when covariates are used. Note that using the \code{identity} link function may result in \eqn{\lambda} becoming negative. With the default implementation (\code{legacy = FALSE}) the rows \eqn{x_t'\beta \ge 10^{-9}} are constraints of the fit for the identity and the relu link, and \code{b.beta} only enters the starting values. With \code{legacy = TRUE} or \code{julia = TRUE}, the positivity of \eqn{\lambda} can be supported by ensuring that all covariates are positive and by setting \code{b.beta} to a small positive value, which restricts \eqn{\beta} to positive values.}
 
 \item{legacy}{logical. If FALSE (default), models of all orders are fitted by the generic implementation: box-constrained L-BFGS-B with the exact gradient, followed by an active-set Newton method with the exact Hessian. If TRUE, models of order 1 and 2 are fitted by the dedicated implementation of earlier versions (Nelder-Mead or BFGS via \code{constrOptim}/\code{optim}, controlled by \code{method_optim}, \code{constrained.optim}, \code{start.val.adjust}, \code{replace.start.val} and \code{iteration.start.val}). \code{legacy = TRUE} is an error for orders 3 and 4 and is ignored if \code{julia = TRUE}. The fitted object stores the value in \code{$legacy}; \code{cocoScore}, \code{cocoPit} and \code{predict} use the dedicated density code for a legacy fit and the generic code otherwise (a fit without this field is treated as a legacy fit at orders 1 and 2). The simulations of \code{cocoBoot} and of the k-step forecasts use the generic simulator for a non-legacy fit and the dedicated simulators (orders 1 and 2) for a legacy fit; \code{cocoSim} has its own argument \code{legacy}.}
 }
@@ -87,15 +94,15 @@ parameter is set to TRUE, the results contain an additional Julia element that i
 assessment tools if they are run with the \proglang{julia} implementation.
 }
 \description{
-The function fits first- and second-order (Generalized) Poisson
-integer autoregressive \code{(G)PAR} time series models for count data as discussed in Jung and Tremayne (2011). Autoregressive dependence on past counts is modeled using a special random operator that preserves integer values and, through closure under convolution, ensures that the marginal distribution remains within the same family as the innovations.
+The function fits (Generalized) Poisson
+integer autoregressive \code{(G)PAR} time series models of order 1 to 4 for count data as discussed in Jung and Tremayne (2011). Autoregressive dependence on past counts is modeled using a special random operator that preserves integer values and, through closure under convolution, ensures that the marginal distribution remains within the same family as the innovations.
 
-These models can be viewed as stationary finite-order Markov chains, where the innovation distribution can be either Poisson or Generalized Poisson, the latter accounting for overdispersion. Estimation is performed via maximum likelihood, with an option to impose linear constraints. Without constraints, parameters may fall outside the theoretically feasible space, but optimization may be faster.
+These models can be viewed as stationary finite-order Markov chains, where the innovation distribution can be either Poisson or Generalized Poisson, the latter accounting for overdispersion. Estimation is performed via maximum likelihood on the admissible parameter set. The choice between constrained and unconstrained optimization (\code{constrained.optim}) exists only with \code{legacy = TRUE} (orders 1 and 2); without constraints the parameters may then fall outside the theoretically feasible space, but optimization may be faster.
 
-Method of moments estimators are used to initialize numerical optimization, though custom starting values can be provided. If \proglang{julia} is installed, users can opt to run the optimization in \proglang{julia} for potentially faster computation and improved numerical stability via automatic differentiation. See below for details on the \proglang{julia} implementation.
+Starting values for the numerical optimization are computed from the data (method of moments, for covariates a Poisson regression), and custom starting values can be provided. If \proglang{julia} is installed, users can opt to run the optimization in \proglang{julia} for potentially faster computation and improved numerical stability via automatic differentiation. See below for details on the \proglang{julia} implementation.
 }
 \details{
-Memory at orders 3 and 4: the likelihood evaluations of the fit are limited to 2 GB for all tables together and use fewer threads when the tables of several threads would exceed it; a window that needs more stops with an error giving the size. The assessment functions use the same 2 GB limit; simulation (also in \code{\link{cocoBoot}}) may exceed it for one table, see \code{\link{cocoSim}}.
+Memory at orders 3 and 4: the likelihood evaluations of the fit are limited to 8 GB or 40 percent of the physical memory, whichever is smaller (the Hessian pass has dual numbers and needs twice the table size of the gradient), for all tables together, and use fewer threads when the tables of several threads would exceed it; a window that needs more stops with an error giving the size, checked for the Hessian pass before the optimisation starts. The assessment functions keep the limit of 2 GB; simulation (also in \code{\link{cocoBoot}}) may exceed it for one table, see \code{\link{cocoSim}}.
 
 A warning is issued if the fitted autoregressive coefficients sum to one (1 - sum(alpha) <= 1e-7, the slack with which the generic fit treats a constraint as active): the implied stationary mean is then not finite and \code{\link{cocoSim}}, \code{\link{cocoBoot}} and \code{predict} with \code{k > 1} stop with an error for the fit.
 Let a time series of counts be \eqn{\{X_t\}} and be \eqn{R(\cdot)} a random operator that differs between model specifications.
@@ -109,11 +116,11 @@ Poisson (\eqn{W_t \sim GP(\lambda_t, \eta)}) innovations. Through closure under 
 the marginal distributions of \eqn{\{X_t\}} are therefore Poisson or Generalized Poisson distributions, respectively.
 
 If no covariates are used \eqn{\lambda_t = \lambda} and if covariates are used
-\deqn{g(\lambda_t) = \left(\beta_0 + \sum_{j = 1}^k \beta_j \cdot z_{t,j} \right),}
-whereby \eqn{z_{t,j}} is the \eqn{j}-th covariate at time \eqn{t} and \eqn{g} is a link function.
+\deqn{g(\lambda_t) = \sum_{j = 1}^k \beta_j \cdot z_{t,j},}
+whereby \eqn{z_{t,j}} is the \eqn{j}-th covariate at time \eqn{t} and \eqn{g} is a link function. No intercept is added; a constant term requires a column of ones in \code{xreg}.
 Currently supported link functions are: the identity \eqn{g(x) = x}, the logarithmic link
 \eqn{g(x) = \ln x}, relu \eqn{g(x) = \max(x, \epsilon)} for small \eqn{\epsilon > 0}, and softplus
-\eqn{g(x) = \log(\exp(x) - 1)}. To ensure positivity of \eqn{\lambda} if the identity function is used, \eqn{\beta_j, z_{t,j} > 0} must be enforced.
+\eqn{g(x) = \log(\exp(x) - 1)}. To ensure positivity of \eqn{\lambda} if the identity function is used, the default implementation constrains \eqn{\sum_j \beta_j z_{t,j} \ge 10^{-9}} for all \eqn{t}; with \code{legacy = TRUE} or \code{julia = TRUE}, \eqn{\beta_j, z_{t,j} > 0} can be enforced via \code{b.beta}.
 Alternatively, computational values of \eqn{\lambda \leq 0} can be set to a small positive value.
 This option is named 'relu', due to its similarity to a ReLU function commonly used in machine learning.
 The softplus link uses a numerically stable implementation of its inverse \eqn{\log(1 + \exp(x))}, ensuring \eqn{\lambda > 0} and smooth gradients everywhere.
@@ -134,7 +141,7 @@ Furthermore, the \proglang{julia} implementation can increase the computational 
 significantly, especially for large models.
 
 The model assessment tools \code{\link{cocoBoot}}, \code{\link{cocoPit}}, and \code{\link{cocoScore}}
-will use a \proglang{julia} implementation as well, if the \code{\link{cocoReg}} was run with \proglang{julia}.
+will use a \proglang{julia} implementation as well if they are called with \code{julia = TRUE} and the fit contains the \proglang{julia} handle, i.e. if \code{\link{cocoReg}} was run with \proglang{julia} or with \code{julia_installed = TRUE}. Otherwise the \proglang{R}/C++ code is used.
 Additionally, one can make the RCPP output of \code{\link{cocoReg}} compatible with the \proglang{julia}
 model assessments by setting \code{julia_installed} to true. In this case, the user can choose
 between the \pkg{RCPP} and the \proglang{julia} implementation for model assessment.
@@ -153,7 +160,8 @@ sin <- sin(2*pi/period*(1:length))
 cos <- cos(2*pi/period*(1:length))
 cov <- cbind(sin, cos)
 par <- c(0.2, 0.2, -0.2)
-data <- cocoSim(order = 1, type = "Poisson", par = par, xreg = cov, length = length)
+data <- cocoSim(order = 1, type = "Poisson", par = par, xreg = cov, length = length,
+                init = 1)
 fit <- cocoReg(order = 1, type = "Poisson", data = data, xreg = cov)
 }
 \references{

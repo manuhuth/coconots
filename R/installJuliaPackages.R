@@ -1,5 +1,6 @@
 #' @title installJuliaPackages
 #' @description checks for needed \proglang{julia} packages and installs them if not installed.
+#' @details A \proglang{julia} installation is required. If the \proglang{julia} package Coconots.jl is absent from the active \proglang{julia} project or older than version 0.2.0, the latest 0.2.x release is installed from the \proglang{julia} General registry into the active project. The function then loads \code{Coconots} and \code{Random} in the \proglang{julia} session. It is needed only for \code{julia = TRUE} and \code{julia_installed = TRUE}.
 #' @importFrom JuliaConnectoR juliaEval
 #' @return no return value, called to install \proglang{julia} packages in \proglang{julia}.
 #' @export

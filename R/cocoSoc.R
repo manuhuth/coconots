@@ -1,22 +1,22 @@
 #' @title Computes Scores for Various Models Maintaining a Common Sample 
 #'
-#' @description This function computes log, quadrtic and ranked probability scores for Poisson and Generalized Poisson models.
+#' @description This function computes log, quadratic and ranked probability scores for Poisson and Generalized Poisson models.
 #'
-#' @param data A numeric vector containing the data to be used for modeling
-#' @param models A character string specifying which models to use. Default is `"all"`, which uses both Poisson and GP models.
+#' @param data A numeric vector containing the data to be used for modeling, with at least `max(order) + 2` observations.
+#' @param models A character string specifying which innovation distributions to use: `"all"` (default; Poisson and GP models), `"Poisson"` or `"GP"`.
 #' @param print.progress A logical value indicating whether to print progress messages (Default: `TRUE`).
 #' @param max_x_score An integer which is used as the maximum count for the computation
-#'  of the score (defaul: `50`)
+#'  of the score (default: `50`)
 #' @param order The model orders to fit, a subset of 1 to 4 (default: `1:2`). Orders 3 and 4 are
 #' available on the RCPP backend only.
-#' @param julia if TRUE, \code{cocoSoc} is run with \proglang{julia} (default: FALSE)
+#' @param julia if TRUE, \code{cocoSoc} is run with \proglang{julia} (default: FALSE); not available for orders 3 and 4.
 #' @param legacy logical, passed to `cocoReg`: if TRUE, the orders 1 and 2 are fitted by the dedicated implementation (default: FALSE; not available for orders 3 and 4).
-#' @param ... Additional arguments to be passed to the `cocoReg` function.
+#' @param ... Additional arguments to be passed to the `cocoReg` function (for example `xreg`, `link_function`, `cores`).
 #' 
 #' @author Manuel Huth
 #' 
 #' @details Supports model selection by computing score over a range of models while maintaining a common sample and 
-#' a common specification.
+#' a common specification. The Poisson model of order `o` is named `PAR<o>` and the Generalized Poisson model `GP<o>` (for example `PAR1`, `GP2`). The model of order `o` is fitted to `data[(max(order) + 1 - o):n]`, so that all models are scored on the same observations, namely those after the first `max(order)`.
 #' @return A list of class `"cocoSoc"` containing:
 #' \describe{
 #'   \item{fits}{A list of fitted model objects.}

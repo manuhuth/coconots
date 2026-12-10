@@ -24,19 +24,19 @@ cocoSim(
 model with one coefficient per nonempty lag set (see \code{\link{cocoReg}}) and are only available on the RCPP backend. Without covariates and without \code{init} the first \code{order} values are drawn from the exact stationary law of the window, so no burn-in is used. With \code{init}, which must contain at least \code{order} values, the last \code{order} values of \code{init} start the series. With covariates and without \code{init}, no burn-in is used and a warning is issued, as for orders 1 and 2. With the generic simulator (all orders, \code{legacy = FALSE}) the parameters must lie in the admissible set of \code{\link{cocoReg}}, which is the one checked by every generic function (simulation, \code{cocoBoot}, \code{predict}, \code{cocoScore}, \code{cocoPit}, \code{cocoResid}, \code{dGP}, \code{pGP}) with the same messages: \code{lambda} (or \code{lambda_t}) positive, 0 <= alpha <= 1, sum(alpha) <= 1, nonnegative component rates (up to rounding, 1e-12) and 0 <= eta <= 1. On the bou}
 
 \item{par}{numeric vector, the parameters of the model, the number of elements
-in the vector depends on the type and order specified. For orders 3 and 4: \code{lambda}, the coefficients
+in the vector depends on the type and order specified. Without covariates the layout is \code{lambda, alpha[, eta]} (order 1) and \code{lambda, alpha1, alpha2, alpha3[, eta]} (order 2), with \code{eta} for type "GP" only. With covariates there is no \code{lambda}: the layout is \code{alpha[, eta], beta_1, ..., beta_k} (order 1) and \code{alpha1, alpha2, alpha3[, eta], beta_1, ..., beta_k} (order 2), with one coefficient per column of \code{xreg}. For orders 3 and 4: \code{lambda}, the coefficients
 \code{alpha_1, alpha_2, alpha_3, alpha_12, alpha_13, alpha_23, alpha_123, ...} (7 for order 3, 15 for order 4; ordered by the size of
 the lag set, then lexicographically), and \code{eta} for type "GP"
 (with covariates: the coefficients, \code{eta}, and the regression coefficients, without \code{lambda}).}
 
 \item{length}{integer, the number of observations in the generated time series}
 
-\item{xreg}{matrix or data frame of control variables, or a numeric vector for one covariate (default: NULL)}
+\item{xreg}{matrix or data frame of control variables, or a numeric vector for one covariate (default: NULL). No constant term is added; a column of ones must be included for an intercept.}
 
 \item{init}{numeric vector, initial data to use (default: NULL). See details
 for more information on the usage.}
 
-\item{julia}{If TRUE, the \proglang{julia} implementation is used. In this case, init is ignored but it might be faster (default: FALSE).}
+\item{julia}{If TRUE, the \proglang{julia} implementation is used. In this case, init is ignored but it might be faster (default: FALSE). Not available for orders 3 and 4 (error).}
 
 \item{julia_seed}{Seed for the \proglang{julia} implementation. Only used if \proglang{julia} equals TRUE.}
 
@@ -89,9 +89,9 @@ alpha_1 <- 0.3
 alpha_2 <- 0.1
 alpha_3 <- 0.2
 eta <- 0.2
-data_j <- cocoSim(order = 2, type = "GP",
-                  par = c(lambda, alpha_1, alpha_2,alpha_3,eta),
-                  length = 100)
+data_gp2 <- cocoSim(order = 2, type = "GP",
+                    par = c(lambda, alpha_1, alpha_2,alpha_3,eta),
+                    length = 100)
 }
 \author{
 Manuel Huth

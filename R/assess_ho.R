@@ -1,5 +1,5 @@
-# Assessment of the order-3 and order-4 models (RCPP backend): one C++ pass
-# (ho_assess) over the one-step predictive pmfs of a fitted model.
+# Assessment of the fits of the generic implementation (RCPP backend; every fit with legacy = FALSE,
+# orders 1 to 4): one C++ pass (ho_assess) over the one-step predictive pmfs of a fitted model.
 
 #' Columns of `ho_assess()` for the observations t = order + 1, ..., T of a fit:
 #' p(x_t), sum_x p(x)^2, ranked probability score, F(x_t - 1), F(x_t),
@@ -53,20 +53,6 @@ coco_ho_boot_acf <- function(coco, nlags, nB) {
 }
 
 #' Sample ACF (lags 1..nlags, as stats::acf) of every row of `y`, as a nlags x nrow(y)
-#' matrix; rows are processed in blocks to bound the memory of the centred copy.
+#' matrix (C++, rows processed in blocks).
 #' @noRd
-coco_acf_rows <- function(y, nlags) {
-  nB <- nrow(y)
-  T <- ncol(y)
-  out <- matrix(NA_real_, nlags, nB)
-  step <- max(1L, as.integer(floor(5e6 / T)))
-  for (from in seq(1L, nB, by = step)) {
-    idx <- from:min(nB, from + step - 1L)
-    yc <- y[idx, , drop = FALSE] - rowMeans(y[idx, , drop = FALSE])
-    den <- rowSums(yc^2)
-    for (k in seq_len(nlags)) {
-      out[k, idx] <- rowSums(yc[, seq_len(T - k), drop = FALSE] * yc[, (k + 1L):T, drop = FALSE]) / den
-    }
-  }
-  out
-}
+coco_acf_rows <- function(y, nlags) ho_acf_rows(y, as.integer(nlags))

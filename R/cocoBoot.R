@@ -4,7 +4,7 @@
 #' @param numb.lags Number of lags for which to compute sample autocorrelations (default: 21).
 #' @param rep.Bootstrap Number of bootstrap replicates to use (default: 1000)
 #' @param conf.alpha \eqn{100(1-\code{conf.alpha})\%} probability interval for the acceptance envelopes (default: 0.05)
-#' @param julia  if TRUE, the bootstrap is run with \proglang{julia} (default: FALSE)
+#' @param julia  if TRUE, the bootstrap is run with \proglang{julia} (default: FALSE). Not available for orders 3 and 4 (error). It takes effect only if the fit contains the \proglang{julia} handle (fitted with \code{julia = TRUE} or \code{julia_installed = TRUE}); otherwise the \proglang{R}/C++ code is used.
 #' @param julia_seed Seed for the \proglang{julia} implementation. Only used if \proglang{julia} equals TRUE
 #' @return an object of class cocoBoot. It contains the bootstrapped confidence intervals
 #' of the autocorrelations and information on the model specifications.

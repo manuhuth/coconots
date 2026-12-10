@@ -4,8 +4,8 @@
 #' @param max_x An integer which is used as the maximum count for the computation
 #'  of the score (default: `50`). For orders 3 and 4 it is the smallest upper limit of the summation range,
 #'  which is extended until the predictive pmf carries a mass of at least 1 - 1e-10 (at most 170).
-#' @param julia if TRUE, the scores are computed with \proglang{julia} (default: FALSE); not available for orders 3 and 4.
-#' @return a list containing the log score, quadratic score and ranked probability score.
+#' @param julia if TRUE, the scores are computed with \proglang{julia} (default: FALSE). Not available for orders 3 and 4 (error). It takes effect only if the fit contains the \proglang{julia} handle (fitted with \code{julia = TRUE} or \code{julia_installed = TRUE}); otherwise the \proglang{R}/C++ code is used.
+#' @return an unclassed list with the elements \code{log.score}, \code{quad.score}, \code{rps.score} (the three scores, averaged over the in-sample predictions), \code{aic} and \code{bic}.
 #' @details Scoring rules assign a numerical score based on the predictive
 #'  distribution and the observed data  to measure the quality of probabilistic predictions.
 #' They are provided here as a model selection tool and are computed as

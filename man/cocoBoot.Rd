@@ -22,7 +22,7 @@ cocoBoot(
 
 \item{conf.alpha}{\eqn{100(1-\code{conf.alpha})\%} probability interval for the acceptance envelopes (default: 0.05)}
 
-\item{julia}{if TRUE, the bootstrap is run with \proglang{julia} (default: FALSE)}
+\item{julia}{if TRUE, the bootstrap is run with \proglang{julia} (default: FALSE). Not available for orders 3 and 4 (error). It takes effect only if the fit contains the \proglang{julia} handle (fitted with \code{julia = TRUE} or \code{julia_installed = TRUE}); otherwise the \proglang{R}/C++ code is used.}
 
 \item{julia_seed}{Seed for the \proglang{julia} implementation. Only used if \proglang{julia} equals TRUE}
 }

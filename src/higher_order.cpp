@@ -53,6 +53,7 @@ const double HO_MEM_CAP = 2e9;     // bytes allowed for everything one evaluatio
 const int HO_MAX_D = 5;            // window length p + 1 <= 5
 const double HO_CHUNK_WORK = 2e4;  // inner-loop terms per work item of a wavefront level (see ho_run_work)
 const double HO_LEVEL_CHUNKS = 128; // chunks per level at most (about)
+const double HO_COV_THREAD_CELLS = 1e4;  // covariate path: cells of the windows per thread at least (about 0.3 ms of work)
 const double HO_THREAD_WORK = 2e6; // terms of a pass per thread at least (smaller passes use fewer threads)
 // Simulators (simHOmulti, simHOcovmulti): the box, the per-history cache and the workspace of the tables
 // together stay within HO_SIM_BUDGET (default HO_MEM_CAP, settable for tests with ho_sim_budget). One window
@@ -552,13 +553,14 @@ struct WinSet {
   std::vector<uint8_t> len;
   std::vector<std::size_t> off;
   int maxcells = 0, maxnpref = 0;
+  double totcells = 0.0;                 // cells of all windows together
   double bytes() const { return 5.0 * po.size() + 8.0 * off.size(); }
 
   void build(int d, const int* win, int nw, int K) {
     const int pd = d - 1;
     po.clear(); len.clear();
     off.assign(1, 0);
-    maxcells = 0; maxnpref = 0;
+    maxcells = 0; maxnpref = 0; totcells = 0.0;
     for (int i = 0; i < nw; ++i) {
       double np = 1.0;
       for (int j = 0; j < pd; ++j) np *= win[i * d + j] + 1.0;
@@ -586,6 +588,7 @@ struct WinSet {
         }
       if (cells * 8.0 > HO_MEM_LIMIT) ho_error("the table of one window exceeds the memory cap");
       maxcells = std::max(maxcells, static_cast<int>(cells));
+      totcells += cells;
       if (static_cast<double>(po.size()) * 5.0 > HO_MEM_LIMIT) ho_error("the index structure of the windows exceeds the memory cap");
       off.push_back(po.size());
     }
@@ -1366,8 +1369,11 @@ S ho_negloglik(HOProblem& pr, const HOSpec& sp, const std::vector<S>& q, std::ve
     const double fixed = sz * static_cast<double>(nterms) * (nth + 6) + pr.W1.bytes() + pr.W0.bytes() + 1e6,
       per_thread = sz * (pr.W1.maxcells + pr.W0.maxcells + 4.0 * (Ke + 1) * nth) +
                    5.0 * (pr.W1.maxnpref + pr.W0.maxnpref);
-    const int nthreads = std::max(1, std::min(resolve_threads(nterms, sp.cores),
-                                              static_cast<int>((HO_MEM_CAP - fixed) / per_thread)));
+    // threads: one per HO_COV_THREAD_CELLS cells of the windows at least (about 30 ns per cell, a thread start about 25 us)
+    const double wcells = one ? static_cast<double>(nterms) * (Ke + 1) : pr.W1.totcells + pr.W0.totcells;
+    const int nwork = static_cast<int>(std::min<double>(nterms, std::max(1.0, wcells / HO_COV_THREAD_CELLS)));
+    const int nthreads = std::max(1, std::min(resolve_threads(nwork, sp.cores),
+                                              static_cast<int>((HO_MEM_LIMIT - fixed) / per_thread)));
     ho_check_mem(fixed + nthreads * per_thread, p);
     if (sp.check_only) return S(0.0);
     std::vector<std::vector<S> >& b = bufs.get(pr, 2 * nthreads);
@@ -2952,10 +2958,10 @@ List ho_eval(SEXP prob, NumericVector q, bool nat, bool gp, SEXP xreg = R_NilVal
   if (grad == "adjoint")
     return List::create(_["value"] = val, _["gradient"] = NumericVector(g.begin(), g.end()));
   if (grad != "hessian") stop("grad must be \"adjoint\", \"hessian\" or \"none\"");
-  // column b of the Hessian: tangent e_b through the adjoint (values of the
-  // double evaluation are released first, the tangent tables are larger). Without
-  // covariates the columns run in parallel while their tables fit in HO_HESS_MEM
-  // (each column on its own tables; the threads left over work inside a column),
+  // columns of the Hessian: the tangents e_b through the adjoint, NT = 1, 4 or 8 per pass
+  // (ho_hessian_cols<NT>; values of the double evaluation are released first, the tangent
+  // tables are larger). Without covariates the passes run in parallel while their tables fit
+  // in HO_HESS_MEM (each on its own tables; the threads left over work inside a pass),
   // so small problems, whose levels are too small to share, use the threads too.
   pr->dbuf.clear();
   pr->dbuf.shrink_to_fit();
@@ -2986,4 +2992,41 @@ List ho_eval(SEXP prob, NumericVector q, bool nat, bool gp, SEXP xreg = R_NilVal
     for (int j = 0; j < i; ++j) { const double s = 0.5 * (H(i, j) + H(j, i)); H(i, j) = H(j, i) = s; }
   return List::create(_["value"] = val, _["gradient"] = NumericVector(g.begin(), g.end()),
                       _["hessian"] = H);
+}
+
+// Sample autocorrelations (lags 1..nlags, as stats::acf) of every row of y, as a nlags x nrow(y) matrix.
+// Same arithmetic as the R version (rowMeans, products rounded to double, sums in long double), without the
+// copies of the shifted submatrices; the rows are processed in blocks that stay in the cache.
+// [[Rcpp::export]]
+NumericMatrix ho_acf_rows(NumericMatrix y, int nlags) {
+  const int nB = y.nrow(), T = y.ncol();
+  if (nlags < 1 || nlags >= T) Rcpp::stop("nlags must be between 1 and ncol(y) - 1");
+  NumericMatrix out(nlags, nB);
+  const int bs = std::max(1, std::min(nB, 32768 / std::max(1, nlags + 1)));
+  std::vector<double> yc(static_cast<std::size_t>(bs) * T);
+  std::vector<long double> acc(static_cast<std::size_t>(bs) * (nlags + 1));
+  for (int r0 = 0; r0 < nB; r0 += bs) {
+    const int nb = std::min(bs, nB - r0);
+    std::fill(acc.begin(), acc.begin() + static_cast<std::size_t>(nb) * (nlags + 1), 0.0L);
+    std::vector<long double> mean(nb, 0.0L);
+    for (int t = 0; t < T; ++t) for (int r = 0; r < nb; ++r) mean[r] += y(r0 + r, t);
+    std::vector<double> mu(nb);
+    for (int r = 0; r < nb; ++r) mu[r] = static_cast<double>(mean[r] / T);
+    for (int t = 0; t < T; ++t)
+      for (int r = 0; r < nb; ++r) yc[static_cast<std::size_t>(t) * nb + r] = y(r0 + r, t) - mu[r];
+    for (int t = 0; t < T; ++t) {
+      const double* a = &yc[static_cast<std::size_t>(t) * nb];
+      for (int r = 0; r < nb; ++r) { const double s = a[r] * a[r]; acc[r] += s; }
+      for (int k = 1; k <= nlags && t + k < T; ++k) {
+        const double* b = &yc[static_cast<std::size_t>(t + k) * nb];
+        long double* ak = &acc[static_cast<std::size_t>(k) * nb];
+        for (int r = 0; r < nb; ++r) { const double s = a[r] * b[r]; ak[r] += s; }
+      }
+    }
+    for (int r = 0; r < nb; ++r) {
+      const double den = static_cast<double>(acc[r]);
+      for (int k = 1; k <= nlags; ++k) out(k - 1, r0 + r) = static_cast<double>(acc[static_cast<std::size_t>(k) * nb + r]) / den;
+    }
+  }
+  return out;
 }
