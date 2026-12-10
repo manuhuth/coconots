@@ -1,4 +1,4 @@
-# coconots (development version)
+# coconots 2.0.6
 
 ## Fit of orders 3 and 4 (degenerate series and memory, #25)
 
@@ -10,7 +10,7 @@
 
 * The generic fit no longer repeats an evaluation at a point it has evaluated with at least the derivatives asked for (the value at the start was computed three times, the value at the end of the Newton method once more, and L-BFGS-B returns to the same boundary point in a line search), and the Newton method returns the derivatives of the point it ends at also without a certificate, so that the estimate needs no second Hessian when that point is the estimate. The results are bit-identical to those of the previous version (300 simulated series, orders 1 to 4, with and without covariates, boundary and near-unit-root series included: likelihood and parameters equal to 1e-17). In the five slow fits of a robustness study (orders 3 and 4 with large or trending counts) the gradient evaluations fall by 0 to 16 percent and the Hessians by 0 to 2 of 2 to 4; time at 14 threads by 6 to 20 percent.
 * For series with a table cost `mean(prod(window + 1))` above 5000 the active-set Newton method starts on the face of the constraints that are active at the L-BFGS-B point (the move that its first step makes in any case); the derivatives of its last point are then those of the estimate, and the Hessian that was evaluated once more after the final projection is saved.
-* A fit whose Hessian tables are above the memory limit (twice the size of those of the gradient) now ends at once with the error that the Hessian gave after the L-BFGS-B stage (an order-3 fit with counts around 100: the error came after 25 minutes, now after one evaluation); see the next section for the limit.
+* A fit whose Hessian tables are above the memory limit (twice the size of those of the gradient) now ends at once with the error that the Hessian gave after the L-BFGS-B stage (an order-3 fit with counts around 100: the error came after 25 minutes, now after one evaluation); see the first section for the limit.
 * Documented and not changed: an earlier hand-over to the Newton method (after 60 L-BFGS-B iterations), a looser `factr`, the memory of L-BFGS-B, a scaling of the box coordinates from the Hessian at the start and L-BFGS-B in the coordinates of the stationary mean needed as many or more evaluations (the Newton method then needs 34 to 42 Hessians to find the active set).
 
 ## Window tables of orders 3 and 4 (simulators)
@@ -104,7 +104,7 @@
   of all orders now come from the one-step predictive distribution (the same exact
   computation as for orders 3 and 4); the order-2 moments are summed over the whole finite
   support instead of up to a mass of `1 - val.num`. `val.num` is no longer used. Poisson order 1 is unchanged.
-* `cocoSim()`, `cocoBoot()` and `predict()` (k > 1) at orders 3 and 4 no longer stop with "above the cap of 2 GB" when a rare history of large counts needs a larger table for one draw: the simulators allow up to 8 GB or 40 percent of the physical memory (whichever is smaller) for one evaluation. The draws are the same as with an unlimited cap. Assessment and likelihood keep the cap of 2 GB.
+* `cocoSim()`, `cocoBoot()` and `predict()` (k > 1) at orders 3 and 4 no longer stop with "above the cap of 2 GB" when a rare history of large counts needs a larger table for one draw: the simulators allow up to 8 GB or 40 percent of the physical memory (whichever is smaller) for one evaluation. The draws are the same as with an unlimited cap. The likelihood evaluations of a fit have the same limit (see the first section); the assessment functions (`ho_assess`) keep the cap of 2 GB.
 * The simulators for orders 1 and 2 accept `alpha = 0` and `eta = 0` without covariates
   (previously the check required values strictly above zero), so that `cocoBoot()` and `predict()`
   work for fits on the boundary.
