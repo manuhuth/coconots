@@ -11,7 +11,7 @@ models of order 1 to 4, given the last order observations."></head><body>
 
     <a class="navbar-brand me-2" href="../index.html">coconots</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">2.0.5</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">2.0.6</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -60,11 +60,11 @@ models of order 1 to 4, given the last <code>order</code> observations.</p>
 
 <dt id="arg-past">past<a class="anchor" aria-label="anchor" href="#arg-past"></a></dt>
 <dd><p>The last <code>order</code> observations, oldest first. The order of the model is
-<code>length(past)</code> (1 to 4).</p></dd>
+<code>length(past)</code> (1 to 4). Covariates are not supported.</p></dd>
 
 
 <dt id="arg-par">par<a class="anchor" aria-label="anchor" href="#arg-par"></a></dt>
-<dd><p>Parameters in the layout of <code><a href="https://rdrr.io/r/stats/coef.html" class="external-link">coef()</a></code> of a fit without covariates:
+<dd><p>Parameters in the layout of <code><a href="https://rdrr.io/r/stats/coef.html" class="external-link">coef()</a></code> of a fit without covariates (models with covariates are not supported):
 <code>lambda</code>, the <code>alpha</code> coefficients, <code>eta</code>. For order 1 these are <code>lambda, alpha, eta</code>;
 for order 2 <code>lambda, alpha1, alpha2, alpha3, eta</code>; for orders 3 and 4 the coefficients
 of the lag sets by size, then lexicographically, as in <code><a href="cocoReg.html">cocoReg()</a></code>. <code>eta = 0</code> is the
@@ -75,7 +75,7 @@ can be passed directly.</p></dd>
     <div class="section level2">
     <h2 id="value">Value<a class="anchor" aria-label="anchor" href="#value"></a></h2>
     <p><code>dGP()</code> returns the probabilities <code>P(X_t = x | past)</code>, <code>pGP()</code> the probabilities
-<code>P(X_t &lt;= q | past)</code>.</p>
+<code>P(X_t &lt;= q | past)</code>. <code>x</code> must be integer; non-integer <code>q</code> is rounded down. Negative <code>x</code> and <code>q</code> give probability 0.</p>
     </div>
 
     <div class="section level2">

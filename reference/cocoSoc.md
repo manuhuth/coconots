@@ -1,6 +1,6 @@
 # Computes Scores for Various Models Maintaining a Common Sample
 
-This function computes log, quadrtic and ranked probability scores for
+This function computes log, quadratic and ranked probability scores for
 Poisson and Generalized Poisson models.
 
 ## Usage
@@ -22,12 +22,13 @@ cocoSoc(
 
 - data:
 
-  A numeric vector containing the data to be used for modeling
+  A numeric vector containing the data to be used for modeling, with at
+  least `max(order) + 2` observations.
 
 - models:
 
-  A character string specifying which models to use. Default is `"all"`,
-  which uses both Poisson and GP models.
+  A character string specifying which innovation distributions to use:
+  `"all"` (default; Poisson and GP models), `"Poisson"` or `"GP"`.
 
 - print.progress:
 
@@ -37,11 +38,12 @@ cocoSoc(
 - max_x_score:
 
   An integer which is used as the maximum count for the computation of
-  the score (defaul: `50`)
+  the score (default: `50`)
 
 - julia:
 
-  if TRUE, `cocoSoc` is run with julia (default: FALSE)
+  if TRUE, `cocoSoc` is run with julia (default: FALSE); not available
+  for orders 3 and 4.
 
 - order:
 
@@ -56,7 +58,8 @@ cocoSoc(
 
 - ...:
 
-  Additional arguments to be passed to the `cocoReg` function.
+  Additional arguments to be passed to the `cocoReg` function (for
+  example `xreg`, `link_function`, `cores`).
 
 ## Value
 
@@ -78,7 +81,11 @@ A list of class `"cocoSoc"` containing:
 ## Details
 
 Supports model selection by computing score over a range of models while
-maintaining a common sample and a common specification.
+maintaining a common sample and a common specification. The Poisson
+model of order `o` is named `PAR<o>` and the Generalized Poisson model
+`GP<o>` (for example `PAR1`, `GP2`). The model of order `o` is fitted to
+`data[(max(order) + 1 - o):n]`, so that all models are scored on the
+same observations, namely those after the first `max(order)`.
 
 ## Author
 

@@ -12,7 +12,7 @@ Simulate convolution-closed count time series.
 Fit (Generalized) Poisson integer autoregressive models.
 
 - [`cocoReg()`](https://manuhuth.github.io/coconots/reference/cocoReg.md)
-  : Fitting First- and Second Order (G)PAR Models
+  : Fitting (G)PAR Models of Order 1 to 4
 
 ## Forecast
 

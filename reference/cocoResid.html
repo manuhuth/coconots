@@ -7,7 +7,7 @@
 
     <a class="navbar-brand me-2" href="../index.html">coconots</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">2.0.5</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">2.0.6</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -47,7 +47,7 @@
 
 
 <dl><dt id="arg-coco">coco<a class="anchor" aria-label="anchor" href="#arg-coco"></a></dt>
-<dd><p>An object of class "coco</p></dd>
+<dd><p>An object of class "coco".</p></dd>
 
 
 <dt id="arg-val-num">val.num<a class="anchor" aria-label="anchor" href="#arg-val-num"></a></dt>
@@ -56,8 +56,7 @@
 </dl></div>
     <div class="section level2">
     <h2 id="value">Value<a class="anchor" aria-label="anchor" href="#value"></a></h2>
-    <p>a list that includes the (Pearson) residuals, conditional expectations, conditional variances,
-and information on the model specifications.</p>
+    <p>an object of class <code>cocoResid</code>, a list with the elements <code>fitted</code> (conditional expectations), <code>residuals</code>, <code>pe.resid</code> (Pearson residuals), <code>cond.var</code> (conditional variances), <code>type</code>, <code>order</code>, <code>ts</code>, <code>par</code>, <code>duration</code> and <code>xreg</code> (the covariates of the fit).</p>
     </div>
     <div class="section level2">
     <h2 id="details">Details<a class="anchor" aria-label="anchor" href="#details"></a></h2>
@@ -65,13 +64,22 @@ and information on the model specifications.</p>
 deviation of the observed count from its conditional expectation given the relevant
 past history, including covariates, if applicable. If a fitted model is correctly specified,
 the Pearson residuals should exhibit mean zero, variance one, and no significant serial correlation.
-The conditional mean and variance are those of the one-step predictive distribution (all orders, one code path). In versions up to and including 2.0.5 the order-1 conditional variance of Generalized-Poisson models was \(\alpha(1-\alpha)y+\lambda/(1-\eta)^3\), which is too small for \(\eta&gt;0\).</p>
+The conditional mean and variance are those of the one-step predictive distribution (all orders, one code path). In versions up to and including 2.0.5 the order-1 conditional variance of Generalized-Poisson models was \(\alpha(1-\alpha)y+\lambda/(1-\eta)^3\), which is too small for \(\eta&gt;0\).
+There is no julia implementation; the function uses the R/C++ code for all fits.</p>
     </div>
     <div class="section level2">
     <h2 id="author">Author<a class="anchor" aria-label="anchor" href="#author"></a></h2>
     <p>Manuel Huth</p>
     </div>
 
+    <div class="section level2">
+    <h2 id="ref-examples">Examples<a class="anchor" aria-label="anchor" href="#ref-examples"></a></h2>
+    <div class="sourceCode"><pre class="sourceCode r"><code><span class="r-in"><span><span class="fu"><a href="https://rdrr.io/r/base/Random.html" class="external-link">set.seed</a></span><span class="op">(</span><span class="fl">12345</span><span class="op">)</span></span></span>
+<span class="r-in"><span><span class="va">data</span> <span class="op">&lt;-</span> <span class="fu"><a href="cocoSim.html">cocoSim</a></span><span class="op">(</span>order <span class="op">=</span> <span class="fl">1</span>, type <span class="op">=</span> <span class="st">"Poisson"</span>, par <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="fl">1</span>, <span class="fl">0.4</span><span class="op">)</span>, length <span class="op">=</span> <span class="fl">100</span><span class="op">)</span></span></span>
+<span class="r-in"><span><span class="va">fit</span> <span class="op">&lt;-</span> <span class="fu"><a href="cocoReg.html">cocoReg</a></span><span class="op">(</span>order <span class="op">=</span> <span class="fl">1</span>, type <span class="op">=</span> <span class="st">"Poisson"</span>, data <span class="op">=</span> <span class="va">data</span><span class="op">)</span></span></span>
+<span class="r-in"><span><span class="va">resid</span> <span class="op">&lt;-</span> <span class="fu">cocoResid</span><span class="op">(</span><span class="va">fit</span><span class="op">)</span></span></span>
+</code></pre></div>
+    </div>
   </main><aside class="col-md-3"><nav id="toc" aria-label="Table of contents"><h2>On this page</h2>
     </nav></aside></div>
 

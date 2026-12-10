@@ -1,6 +1,43 @@
 # Changelog
 
-## coconots (development version)
+## coconots 2.0.6
+
+### Fit of orders 3 and 4 (degenerate series and memory, [\#25](https://github.com/manuhuth/coconots/issues/25))
+
+- The tables of one likelihood evaluation of a fit (the Hessian pass has
+  dual numbers and twice the size of the gradient’s) are now allowed up
+  to 8 GB or 40 percent of the physical memory, as in the simulators
+  (`ho_mem_limit()` is raised for the call and restored); before they
+  were limited to 2 GB, so that an order-3 Generalized Poisson fit with
+  counts around 120 stopped with “needs about 2.3 GB for one evaluation,
+  above the cap of 2 GB”. The check of the Hessian pass still runs once
+  at the start, so a fit above the limit ends in seconds. The number of
+  threads of a fit with covariates is bounded by the same limit (before:
+  by 2 GB). Test run, 14 threads: a series of 100 counts (Poisson with
+  mean 100, six counts of 124) at order 3, Generalized Poisson, no
+  covariates: before the error after 0.25 s; now the Hessian pass runs
+  (peak resident memory 2.6 GB, 20 minutes for one Hessian at 14
+  threads). Such a fit takes hours; the message about expected fit time
+  applies.
+- The Newton method of the generic fit has two further terminal states
+  without a certificate, both named in the warning: a stationary point
+  whose reduced Hessian is singular (first-order conditions hold, no
+  direction of negative curvature; the likelihood is flat in some
+  direction, e.g. for deterministic series; before reported as “reduced
+  Hessian not positive definite” or “iteration limit”), and a run whose
+  gradient grows to more than 1e6 times its value at the start (the
+  iterates run to the boundary at infinity, the likelihood has no
+  interior maximum, e.g. for a nearly deterministic series with
+  covariates; before 40 iterations, in which the gradient doubled each
+  time). Certified fits are unaffected: the largest growth of the
+  gradient in the 124 simulated fits tried (orders 1 to 4, also at
+  sum(alpha) 0.9 and 0.99) was 4.6. Fits on such series took 28 to 40
+  percent less time (four test series, 1.4 to 49 s before).
+- An uncertified estimate with a coefficient at -1e-15 (rounding) ended
+  with the error “alpha and eta must be between or equal to zero and
+  one” instead of the fit with its warning (order 4 with a covariate
+  column, nearly deterministic series); the coefficients are now clamped
+  to \[0, 1\] at rounding level.
 
 ### Fit of orders 3 and 4 (evaluations)
 
@@ -24,11 +61,11 @@
   in any case); the derivatives of its last point are then those of the
   estimate, and the Hessian that was evaluated once more after the final
   projection is saved.
-- A fit whose Hessian tables are above the memory cap (twice the size of
-  those of the gradient) now ends at once with the error that the
+- A fit whose Hessian tables are above the memory limit (twice the size
+  of those of the gradient) now ends at once with the error that the
   Hessian gave after the L-BFGS-B stage (an order-3 fit with counts
   around 100: the error came after 25 minutes, now after one
-  evaluation).
+  evaluation); see the first section for the limit.
 - Documented and not changed: an earlier hand-over to the Newton method
   (after 60 L-BFGS-B iterations), a looser `factr`, the memory of
   L-BFGS-B, a scaling of the box coordinates from the Hessian at the
@@ -67,6 +104,10 @@
   version.
 
 ### Bug fixes
+
+- [`cocoBoot()`](https://manuhuth.github.io/coconots/reference/cocoBoot.md)
+  with `numb.lags = 1` no longer fails with a names error (the one-row
+  matrix of the confidence bands was reduced to a vector).
 
 - Generic fit of the Generalized Poisson model of order 2
   (`legacy = FALSE`): when the fitted coefficient of the lag set {1, 2}
@@ -277,29 +318,6 @@
   certificate the fit restarts at most twice from starting values with
   shrunk alphas and keeps the better result.
 
-- [`cocoResid()`](https://manuhuth.github.io/coconots/reference/cocoResid.md)
-  (affecting `cond.var`, Pearson residuals,
-  [`rstandard()`](https://rdrr.io/r/stats/influence.measures.html),
-  [`plot()`](https://rdrr.io/r/graphics/plot.default.html) and
-  [`autoplot()`](https://ggplot2.tidyverse.org/reference/autoplot.html)):
-  the conditional variance of order-1 Generalized-Poisson models used
-  the binomial-thinning formula, which is too small for `eta > 0` (in
-  versions up to and including 2.0.5). The conditional mean and variance
-  of all orders now come from the one-step predictive distribution (the
-  same exact computation as for orders 3 and 4); the order-2 moments are
-  summed over the whole finite support instead of up to a mass of
-  `1 - val.num`. `val.num` is no longer used. Poisson order 1 is
-  unchanged.
-
-- [`cocoSim()`](https://manuhuth.github.io/coconots/reference/cocoSim.md),
-  [`cocoBoot()`](https://manuhuth.github.io/coconots/reference/cocoBoot.md)
-  and [`predict()`](https://rdrr.io/r/stats/predict.html) (k \> 1) at
-  orders 3 and 4 no longer stop with “above the cap of 2 GB” when a rare
-  history of large counts needs a larger table for one draw: the
-  simulators allow up to 8 GB or 40 percent of the physical memory
-  (whichever is smaller) for one evaluation. The draws are the same as
-  with an unlimited cap. Assessment and likelihood keep the cap of 2 GB.
-
 - A failed optimality check in the generic fit states the reason
   (iteration limit, indefinite Hessian, no decrease). The restarts after
   a failed check are made only when the tables are small (mean over t of
@@ -346,9 +364,11 @@
   `constrained.optim`, start-value arguments, numerical Hessian). It is
   an error for orders 3 and 4 and is ignored with `julia = TRUE`. The
   arguments `method_optim`, `constrained.optim`, `start.val.adjust`,
-  `replace.start.val`, `iteration.start.val` and `method.hessian` have
-  an effect only with `legacy = TRUE`; `b.beta` only sets the starting
-  values of the covariate coefficients on the generic path.
+  `replace.start.val` and `iteration.start.val` have an effect only with
+  `legacy = TRUE`; `method.hessian` is ignored on all paths (with a
+  warning, since the derivatives are computed by automatic
+  differentiation); `b.beta` only sets the starting values of the
+  covariate coefficients on the generic path.
 
 - [`cocoSim()`](https://manuhuth.github.io/coconots/reference/cocoSim.md)
   for orders 1 and 2 (RCPP backend) uses the generic simulator of orders
@@ -381,12 +401,39 @@
   generic code otherwise; a fit without the field (older version, julia)
   is treated as legacy.
   [`cocoBoot()`](https://manuhuth.github.io/coconots/reference/cocoBoot.md)
-  and the simulation of the k-step forecast keep the dedicated
-  simulators for orders 1 and 2.
+  and the simulation of the k-step forecast use the generic simulator
+  for a fit with `legacy = FALSE` and the dedicated simulators (orders 1
+  and 2) only for a legacy fit, a julia fit or a fit object without the
+  field.
 
 - [`cocoSoc()`](https://manuhuth.github.io/coconots/reference/cocoSoc.md)
   has an argument `legacy`, passed to
   [`cocoReg()`](https://manuhuth.github.io/coconots/reference/cocoReg.md).
+
+- [`cocoResid()`](https://manuhuth.github.io/coconots/reference/cocoResid.md)
+  (affecting `cond.var`, Pearson residuals,
+  [`rstandard()`](https://rdrr.io/r/stats/influence.measures.html),
+  [`plot()`](https://rdrr.io/r/graphics/plot.default.html) and
+  [`autoplot()`](https://ggplot2.tidyverse.org/reference/autoplot.html)):
+  the conditional variance of order-1 Generalized-Poisson models used
+  the binomial-thinning formula, which is too small for `eta > 0` (in
+  versions up to and including 2.0.5). The conditional mean and variance
+  of all orders now come from the one-step predictive distribution (the
+  same exact computation as for orders 3 and 4); the order-2 moments are
+  summed over the whole finite support instead of up to a mass of
+  `1 - val.num`. `val.num` is no longer used. Poisson order 1 is
+  unchanged.
+
+- [`cocoSim()`](https://manuhuth.github.io/coconots/reference/cocoSim.md),
+  [`cocoBoot()`](https://manuhuth.github.io/coconots/reference/cocoBoot.md)
+  and [`predict()`](https://rdrr.io/r/stats/predict.html) (k \> 1) at
+  orders 3 and 4 no longer stop with “above the cap of 2 GB” when a rare
+  history of large counts needs a larger table for one draw: the
+  simulators allow up to 8 GB or 40 percent of the physical memory
+  (whichever is smaller) for one evaluation. The draws are the same as
+  with an unlimited cap. The likelihood evaluations of a fit have the
+  same limit (see the first section); the assessment functions
+  (`ho_assess`) keep the cap of 2 GB.
 
 - The simulators for orders 1 and 2 accept `alpha = 0` and `eta = 0`
   without covariates (previously the check required values strictly
@@ -397,6 +444,15 @@
 
 ### New features
 
+- [`cocoReg()`](https://manuhuth.github.io/coconots/reference/cocoReg.md)
+  and
+  [`cocoSim()`](https://manuhuth.github.io/coconots/reference/cocoSim.md)
+  accept `order = 3` and `order = 4` (RCPP backend only; `julia = TRUE`
+  is an error). The model has one coefficient per nonempty subset of the
+  lag window (7 coefficients for order 3, 15 for order 4), named
+  `alpha_1, alpha_2, ..., alpha_12, ...` and ordered by the size of the
+  subset, then lexicographically. The parameter layout is
+  `lambda, alphas[, eta]`, and with covariates `alphas[, eta], betas`.
 - [`cocoScore()`](https://manuhuth.github.io/coconots/reference/cocoScore.md),
   [`cocoPit()`](https://manuhuth.github.io/coconots/reference/cocoPit.md),
   [`cocoResid()`](https://manuhuth.github.io/coconots/reference/cocoResid.md),
@@ -464,6 +520,24 @@
   nonnegative (within 1e-12, as required by
   [`cocoSim()`](https://manuhuth.github.io/coconots/reference/cocoSim.md)).
 
+### Performance
+
+- Fits with covariates (all orders, generic path) start threads only for
+  problems large enough to pay for them: one thread per 10000 table
+  cells of the windows at least, instead of one per core whenever the
+  series has enough observations. Small fits (order 1 and 2, series up
+  to some hundred observations, low counts) were slower on 13 cores than
+  on one; they now run on one thread (order 1 grid of 24 fits: 0.24 s
+  before, 0.13 s now). Results are bit-identical for any number of
+  threads, so nothing else changes.
+
+- The autocorrelations of the bootstrap replicates of
+  [`cocoBoot()`](https://manuhuth.github.io/coconots/reference/cocoBoot.md)
+  (generic fits) are computed in C++ without the copies of shifted
+  submatrices (1000 replicates of length 1000, 21 lags: 0.09 s before,
+  0.008 s now). The values are bit-identical to those of the previous
+  version.
+
 ## coconots 2.0.5
 
 ### Bug fixes
@@ -492,7 +566,8 @@
 - The default RCPP fit uses L-BFGS-B with gradient and Hessian from C++
   forward-mode automatic differentiation and an optimality check (KKT
   conditions, positive definite reduced Hessian, Newton decrement);
-  `constrOptim` Nelder-Mead with a polishing step remains the fallback.
+  `constrOptim` Nelder-Mead with a polishing step remains the fallback
+  (since the development version, this is the `legacy = TRUE` path).
   Starting values for covariate coefficients come from a Poisson GLM.
 - Faster likelihoods (sized pmf tables, recurrences, factored order-2
   convolution),

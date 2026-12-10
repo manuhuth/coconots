@@ -51,8 +51,14 @@ cocoSim(
 - par:
 
   numeric vector, the parameters of the model, the number of elements in
-  the vector depends on the type and order specified. For orders 3 and
-  4: `lambda`, the coefficients
+  the vector depends on the type and order specified. Without covariates
+  the layout is `lambda, alpha[, eta]` (order 1) and
+  `lambda, alpha1, alpha2, alpha3[, eta]` (order 2), with `eta` for type
+  "GP" only. With covariates there is no `lambda`: the layout is
+  `alpha[, eta], beta_1, ..., beta_k` (order 1) and
+  `alpha1, alpha2, alpha3[, eta], beta_1, ..., beta_k` (order 2), with
+  one coefficient per column of `xreg`. For orders 3 and 4: `lambda`,
+  the coefficients
   `alpha_1, alpha_2, alpha_3, alpha_12, alpha_13, alpha_23, alpha_123, ...`
   (7 for order 3, 15 for order 4; ordered by the size of the lag set,
   then lexicographically), and `eta` for type "GP" (with covariates: the
@@ -66,7 +72,8 @@ cocoSim(
 - xreg:
 
   matrix or data frame of control variables, or a numeric vector for one
-  covariate (default: NULL)
+  covariate (default: NULL). No constant term is added; a column of ones
+  must be included for an intercept.
 
 - init:
 
@@ -76,7 +83,8 @@ cocoSim(
 - julia:
 
   If TRUE, the julia implementation is used. In this case, init is
-  ignored but it might be faster (default: FALSE).
+  ignored but it might be faster (default: FALSE). Not available for
+  orders 3 and 4 (error).
 
 - julia_seed:
 
@@ -186,7 +194,7 @@ alpha_1 <- 0.3
 alpha_2 <- 0.1
 alpha_3 <- 0.2
 eta <- 0.2
-data_j <- cocoSim(order = 2, type = "GP",
-                  par = c(lambda, alpha_1, alpha_2,alpha_3,eta),
-                  length = 100)
+data_gp2 <- cocoSim(order = 2, type = "GP",
+                    par = c(lambda, alpha_1, alpha_2,alpha_3,eta),
+                    length = 100)
 ```

@@ -11,7 +11,7 @@ and parameter values."></head><body>
 
     <a class="navbar-brand me-2" href="../index.html">coconots</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">2.0.5</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">2.0.6</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -74,7 +74,7 @@ model with one coefficient per nonempty lag set (see <code><a href="cocoReg.html
 
 <dt id="arg-par">par<a class="anchor" aria-label="anchor" href="#arg-par"></a></dt>
 <dd><p>numeric vector, the parameters of the model, the number of elements
-in the vector depends on the type and order specified. For orders 3 and 4: <code>lambda</code>, the coefficients
+in the vector depends on the type and order specified. Without covariates the layout is <code>lambda, alpha[, eta]</code> (order 1) and <code>lambda, alpha1, alpha2, alpha3[, eta]</code> (order 2), with <code>eta</code> for type "GP" only. With covariates there is no <code>lambda</code>: the layout is <code>alpha[, eta], beta_1, ..., beta_k</code> (order 1) and <code>alpha1, alpha2, alpha3[, eta], beta_1, ..., beta_k</code> (order 2), with one coefficient per column of <code>xreg</code>. For orders 3 and 4: <code>lambda</code>, the coefficients
 <code>alpha_1, alpha_2, alpha_3, alpha_12, alpha_13, alpha_23, alpha_123, ...</code> (7 for order 3, 15 for order 4; ordered by the size of
 the lag set, then lexicographically), and <code>eta</code> for type "GP"
 (with covariates: the coefficients, <code>eta</code>, and the regression coefficients, without <code>lambda</code>).</p></dd>
@@ -85,7 +85,7 @@ the lag set, then lexicographically), and <code>eta</code> for type "GP"
 
 
 <dt id="arg-xreg">xreg<a class="anchor" aria-label="anchor" href="#arg-xreg"></a></dt>
-<dd><p>matrix or data frame of control variables, or a numeric vector for one covariate (default: NULL)</p></dd>
+<dd><p>matrix or data frame of control variables, or a numeric vector for one covariate (default: NULL). No constant term is added; a column of ones must be included for an intercept.</p></dd>
 
 
 <dt id="arg-init">init<a class="anchor" aria-label="anchor" href="#arg-init"></a></dt>
@@ -94,7 +94,7 @@ for more information on the usage.</p></dd>
 
 
 <dt id="arg-julia">julia<a class="anchor" aria-label="anchor" href="#arg-julia"></a></dt>
-<dd><p>If TRUE, the julia implementation is used. In this case, init is ignored but it might be faster (default: FALSE).</p></dd>
+<dd><p>If TRUE, the julia implementation is used. In this case, init is ignored but it might be faster (default: FALSE). Not available for orders 3 and 4 (error).</p></dd>
 
 
 <dt id="arg-julia-seed">julia_seed<a class="anchor" aria-label="anchor" href="#arg-julia-seed"></a></dt>
@@ -157,9 +157,9 @@ the simulation accurately captures the dynamics of the system being modeled.</p>
 <span class="r-in"><span><span class="va">alpha_2</span> <span class="op">&lt;-</span> <span class="fl">0.1</span></span></span>
 <span class="r-in"><span><span class="va">alpha_3</span> <span class="op">&lt;-</span> <span class="fl">0.2</span></span></span>
 <span class="r-in"><span><span class="va">eta</span> <span class="op">&lt;-</span> <span class="fl">0.2</span></span></span>
-<span class="r-in"><span><span class="va">data_j</span> <span class="op">&lt;-</span> <span class="fu">cocoSim</span><span class="op">(</span>order <span class="op">=</span> <span class="fl">2</span>, type <span class="op">=</span> <span class="st">"GP"</span>,</span></span>
-<span class="r-in"><span>                  par <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="va">lambda</span>, <span class="va">alpha_1</span>, <span class="va">alpha_2</span>,<span class="va">alpha_3</span>,<span class="va">eta</span><span class="op">)</span>,</span></span>
-<span class="r-in"><span>                  length <span class="op">=</span> <span class="fl">100</span><span class="op">)</span></span></span>
+<span class="r-in"><span><span class="va">data_gp2</span> <span class="op">&lt;-</span> <span class="fu">cocoSim</span><span class="op">(</span>order <span class="op">=</span> <span class="fl">2</span>, type <span class="op">=</span> <span class="st">"GP"</span>,</span></span>
+<span class="r-in"><span>                    par <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="va">lambda</span>, <span class="va">alpha_1</span>, <span class="va">alpha_2</span>,<span class="va">alpha_3</span>,<span class="va">eta</span><span class="op">)</span>,</span></span>
+<span class="r-in"><span>                    length <span class="op">=</span> <span class="fl">100</span><span class="op">)</span></span></span>
 </code></pre></div>
     </div>
   </main><aside class="col-md-3"><nav id="toc" aria-label="Table of contents"><h2>On this page</h2>

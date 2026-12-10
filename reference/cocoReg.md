@@ -1,25 +1,27 @@
-# Fitting First- and Second Order (G)PAR Models
+# Fitting (G)PAR Models of Order 1 to 4
 
-The function fits first- and second-order (Generalized) Poisson integer
-autoregressive `(G)PAR` time series models for count data as discussed
-in Jung and Tremayne (2011). Autoregressive dependence on past counts is
-modeled using a special random operator that preserves integer values
-and, through closure under convolution, ensures that the marginal
+The function fits (Generalized) Poisson integer autoregressive `(G)PAR`
+time series models of order 1 to 4 for count data as discussed in Jung
+and Tremayne (2011). Autoregressive dependence on past counts is modeled
+using a special random operator that preserves integer values and,
+through closure under convolution, ensures that the marginal
 distribution remains within the same family as the innovations.
 
 These models can be viewed as stationary finite-order Markov chains,
 where the innovation distribution can be either Poisson or Generalized
 Poisson, the latter accounting for overdispersion. Estimation is
-performed via maximum likelihood, with an option to impose linear
-constraints. Without constraints, parameters may fall outside the
+performed via maximum likelihood on the admissible parameter set. The
+choice between constrained and unconstrained optimization
+(`constrained.optim`) exists only with `legacy = TRUE` (orders 1 and 2);
+without constraints the parameters may then fall outside the
 theoretically feasible space, but optimization may be faster.
 
-Method of moments estimators are used to initialize numerical
-optimization, though custom starting values can be provided. If julia is
-installed, users can opt to run the optimization in julia for
-potentially faster computation and improved numerical stability via
-automatic differentiation. See below for details on the julia
-implementation.
+Starting values for the numerical optimization are computed from the
+data (method of moments, for covariates a Poisson regression), and
+custom starting values can be provided. If julia is installed, users can
+opt to run the optimization in julia for potentially faster computation
+and improved numerical stability via automatic differentiation. See
+below for details on the julia implementation.
 
 ## Usage
 
@@ -67,14 +69,26 @@ cocoReg(
   Hessian, then finishes the fit and checks optimality (multipliers of
   the active constraints, positive definite reduced Hessian, Newton
   decrement); if this check fails, a warning is issued. The Newton
-  method continues next to the unit root (`sum(alpha)` close to 1),
-  where the natural parameters are singular, in the coordinates with the
-  stationary mean `lambda / (1 - sum(alpha))` in place of `lambda`; with
-  the identity and relu link the rows `X %*% beta >= 0` (all rows of the
-  covariate matrix) are constraints, and the fit is repeated from a
-  start with `sum(alpha)` close to 1 if the fit has `sum(alpha) >= 0.75`
-  (the likelihood can have a second local maximum there), keeping the
-  better result. If constraints of the admissible set are active at the
+  method ends without a certificate, with the reason in the warning, if
+  it reaches a stationary point whose reduced Hessian is singular (the
+  likelihood is flat in some direction, e.g. for a series with too
+  little variation; the standard errors are `NA`), if the gradient grows
+  to more than 1e6 times its value at the start of the run (the
+  likelihood has no maximum in the interior of the parameter set, as for
+  a nearly deterministic series), or after 40 iterations (15 in the
+  natural parameters if the coordinates with the stationary mean are
+  available); a fit never takes more than five runs of the optimiser,
+  and a run takes at most 1000 L-BFGS-B iterations, each costing at
+  least one gradient evaluation (a message announces fits expected to
+  take minutes). The Newton method continues next to the unit root
+  (`sum(alpha)` close to 1), where the natural parameters are singular,
+  in the coordinates with the stationary mean
+  `lambda / (1 - sum(alpha))` in place of `lambda`; with the identity
+  and relu link the rows `X %*% beta >= 1e-9` (all rows of the covariate
+  matrix) are constraints, and the fit is repeated from a start with
+  `sum(alpha)` close to 1 if the fit has `sum(alpha) >= 0.75` (the
+  likelihood can have a second local maximum there), keeping the better
+  result. If constraints of the admissible set are active at the
   estimate, the standard errors are those of the model restricted to the
   active face; coefficients fixed by the face get `NA` standard errors,
   and a warning is issued. With covariates, `b.beta` is used only for
@@ -100,8 +114,10 @@ cocoReg(
 - xreg:
 
   optional matrix (or data frame, or numeric vector for one covariate)
-  of finite explanatory variables (without constant term) for use in a
-  regression model, with one row per observation
+  of finite explanatory variables for use in a regression model, with
+  one row per observation. No constant term is added: the model has one
+  coefficient per column of `xreg`, and a column of ones must be
+  included for an intercept
 
 - constrained.optim:
 
@@ -162,7 +178,11 @@ cocoReg(
   Defaults to the number of physical cores minus one, at most the CPUs
   allocated to the process (`SLURM_CPUS_PER_TASK`, `NSLOTS`, affinity
   mask on Linux) (capped at 2 while `_R_CHECK_LIMIT_CORES_` is set, e.g.
-  during CRAN checks). Has no effect on order-1 models or the Julia
+  during CRAN checks). On the generic implementation (default) the value
+  is passed to the likelihood evaluations of all orders, but threads are
+  used only for tables of sufficient size, which in practice occur at
+  orders 2 to 4. With `legacy = TRUE` only the order-2 kernels use it,
+  and it has no effect on order-1 models. It has no effect on the Julia
   backend. Results are identical for any number of threads.
 
 - julia:
@@ -170,7 +190,8 @@ cocoReg(
   if TRUE, the model is estimated with julia. This can improve
   computational speed significantly since julia makes use of derivatives
   using autodiff. In this case, only `type`, `order`, `data`, `xreg`,
-  and `start` are used as other inputs (default: FALSE).
+  `start`, `link_function` and `b.beta` (lower bound of the covariate
+  coefficients) are used as other inputs (default: FALSE).
 
 - julia_installed:
 
@@ -184,9 +205,13 @@ cocoReg(
   include `identity`, `relu`, and `softplus`. This parameter is
   applicable only when covariates are used. Note that using the
   `identity` link function may result in \\\lambda\\ becoming negative.
-  To prevent this, ensure all covariates are positive and restrict the
-  parameter \\\beta\\ to positive values by setting `b.beta` to a small
-  positive value.
+  With the default implementation (`legacy = FALSE`) the rows
+  \\x_t'\beta \ge 10^{-9}\\ are constraints of the fit for the identity
+  and the relu link, and `b.beta` only enters the starting values. With
+  `legacy = TRUE` or `julia = TRUE`, the positivity of \\\lambda\\ can
+  be supported by ensuring that all covariates are positive and by
+  setting `b.beta` to a small positive value, which restricts \\\beta\\
+  to positive values.
 
 - legacy:
 
@@ -218,10 +243,13 @@ run with the julia implementation.
 ## Details
 
 Memory at orders 3 and 4: the likelihood evaluations of the fit are
-limited to 2 GB for all tables together and use fewer threads when the
-tables of several threads would exceed it; a window that needs more
-stops with an error giving the size. The assessment functions use the
-same 2 GB limit; simulation (also in
+limited to 8 GB or 40 percent of the physical memory, whichever is
+smaller (the Hessian pass has dual numbers and needs twice the table
+size of the gradient), for all tables together, and use fewer threads
+when the tables of several threads would exceed it; a window that needs
+more stops with an error giving the size, checked for the Hessian pass
+before the optimisation starts. The assessment functions keep the limit
+of 2 GB; simulation (also in
 [`cocoBoot`](https://manuhuth.github.io/coconots/reference/cocoBoot.md))
 may exceed it for one table, see
 [`cocoSim`](https://manuhuth.github.io/coconots/reference/cocoSim.md).
@@ -245,19 +273,22 @@ distributions of \\\\X_t\\\\ are therefore Poisson or Generalized
 Poisson distributions, respectively.
 
 If no covariates are used \\\lambda_t = \lambda\\ and if covariates are
-used \$\$g(\lambda_t) = \left(\beta_0 + \sum\_{j = 1}^k \beta_j \cdot
-z\_{t,j} \right),\$\$ whereby \\z\_{t,j}\\ is the \\j\\-th covariate at
-time \\t\\ and \\g\\ is a link function. Currently supported link
-functions are: the identity \\g(x) = x\\, the logarithmic link \\g(x) =
-\ln x\\, relu \\g(x) = \max(x, \epsilon)\\ for small \\\epsilon \> 0\\,
-and softplus \\g(x) = \log(\exp(x) - 1)\\. To ensure positivity of
-\\\lambda\\ if the identity function is used, \\\beta_j, z\_{t,j} \> 0\\
-must be enforced. Alternatively, computational values of \\\lambda \leq
-0\\ can be set to a small positive value. This option is named 'relu',
-due to its similarity to a ReLU function commonly used in machine
-learning. The softplus link uses a numerically stable implementation of
-its inverse \\\log(1 + \exp(x))\\, ensuring \\\lambda \> 0\\ and smooth
-gradients everywhere.
+used \$\$g(\lambda_t) = \sum\_{j = 1}^k \beta_j \cdot z\_{t,j},\$\$
+whereby \\z\_{t,j}\\ is the \\j\\-th covariate at time \\t\\ and \\g\\
+is a link function. No intercept is added; a constant term requires a
+column of ones in `xreg`. Currently supported link functions are: the
+identity \\g(x) = x\\, the logarithmic link \\g(x) = \ln x\\, relu
+\\g(x) = \max(x, \epsilon)\\ for small \\\epsilon \> 0\\, and softplus
+\\g(x) = \log(\exp(x) - 1)\\. To ensure positivity of \\\lambda\\ if the
+identity function is used, the default implementation constrains
+\\\sum_j \beta_j z\_{t,j} \ge 10^{-9}\\ for all \\t\\; with
+`legacy = TRUE` or `julia = TRUE`, \\\beta_j, z\_{t,j} \> 0\\ can be
+enforced via `b.beta`. Alternatively, computational values of \\\lambda
+\leq 0\\ can be set to a small positive value. This option is named
+'relu', due to its similarity to a ReLU function commonly used in
+machine learning. The softplus link uses a numerically stable
+implementation of its inverse \\\log(1 + \exp(x))\\, ensuring \\\lambda
+\> 0\\ and smooth gradients everywhere.
 
 Standard errors are computed by the square root of the diagonal elements
 of the inverse Hessian. With the default generic implementation, the
@@ -292,8 +323,10 @@ The model assessment tools
 [`cocoPit`](https://manuhuth.github.io/coconots/reference/cocoPit.md),
 and
 [`cocoScore`](https://manuhuth.github.io/coconots/reference/cocoScore.md)
-will use a julia implementation as well, if the `cocoReg` was run with
-julia. Additionally, one can make the RCPP output of `cocoReg`
+will use a julia implementation as well if they are called with
+`julia = TRUE` and the fit contains the julia handle, i.e. if `cocoReg`
+was run with julia or with `julia_installed = TRUE`. Otherwise the R/C++
+code is used. Additionally, one can make the RCPP output of `cocoReg`
 compatible with the julia model assessments by setting `julia_installed`
 to true. In this case, the user can choose between the RCPP and the
 julia implementation for model assessment.
@@ -328,7 +361,7 @@ sin <- sin(2*pi/period*(1:length))
 cos <- cos(2*pi/period*(1:length))
 cov <- cbind(sin, cos)
 par <- c(0.2, 0.2, -0.2)
-data <- cocoSim(order = 1, type = "Poisson", par = par, xreg = cov, length = length)
-#> Warning: No burn-in period is specified using the init argument. Hence, the resulting simulated time series might not be stationary. You can add a custom burn-in period by passing it to the init argument. This could be, for example, done by simulating a burn-in period with appropriate covariates using cocoSim and passing the resulting time series to the init argument of a new cocoSim run.
+data <- cocoSim(order = 1, type = "Poisson", par = par, xreg = cov, length = length,
+                init = 1)
 fit <- cocoReg(order = 1, type = "Poisson", data = data, xreg = cov)
 ```

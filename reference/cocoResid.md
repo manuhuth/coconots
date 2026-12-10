@@ -13,7 +13,7 @@ cocoResid(coco, val.num = 1e-10)
 
 - coco:
 
-  An object of class "coco
+  An object of class "coco".
 
 - val.num:
 
@@ -23,8 +23,10 @@ cocoResid(coco, val.num = 1e-10)
 
 ## Value
 
-a list that includes the (Pearson) residuals, conditional expectations,
-conditional variances, and information on the model specifications.
+an object of class `cocoResid`, a list with the elements `fitted`
+(conditional expectations), `residuals`, `pe.resid` (Pearson residuals),
+`cond.var` (conditional variances), `type`, `order`, `ts`, `par`,
+`duration` and `xreg` (the covariates of the fit).
 
 ## Details
 
@@ -37,8 +39,18 @@ mean and variance are those of the one-step predictive distribution (all
 orders, one code path). In versions up to and including 2.0.5 the
 order-1 conditional variance of Generalized-Poisson models was
 \\\alpha(1-\alpha)y+\lambda/(1-\eta)^3\\, which is too small for
-\\\eta\>0\\.
+\\\eta\>0\\. There is no julia implementation; the function uses the
+R/C++ code for all fits.
 
 ## Author
 
 Manuel Huth
+
+## Examples
+
+``` r
+set.seed(12345)
+data <- cocoSim(order = 1, type = "Poisson", par = c(1, 0.4), length = 100)
+fit <- cocoReg(order = 1, type = "Poisson", data = data)
+resid <- cocoResid(fit)
+```

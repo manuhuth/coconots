@@ -22,14 +22,15 @@ pGP(q, past, par)
 - past:
 
   The last `order` observations, oldest first. The order of the model is
-  `length(past)` (1 to 4).
+  `length(past)` (1 to 4). Covariates are not supported.
 
 - par:
 
   Parameters in the layout of
   [`coef()`](https://rdrr.io/r/stats/coef.html) of a fit without
-  covariates: `lambda`, the `alpha` coefficients, `eta`. For order 1
-  these are `lambda, alpha, eta`; for order 2
+  covariates (models with covariates are not supported): `lambda`, the
+  `alpha` coefficients, `eta`. For order 1 these are
+  `lambda, alpha, eta`; for order 2
   `lambda, alpha1, alpha2, alpha3, eta`; for orders 3 and 4 the
   coefficients of the lag sets by size, then lexicographically, as in
   [`cocoReg()`](https://manuhuth.github.io/coconots/reference/cocoReg.md).
@@ -40,7 +41,8 @@ pGP(q, past, par)
 ## Value
 
 `dGP()` returns the probabilities `P(X_t = x | past)`, `pGP()` the
-probabilities `P(X_t <= q | past)`.
+probabilities `P(X_t <= q | past)`. `x` must be integer; non-integer `q`
+is rounded down. Negative `x` and `q` give probability 0.
 
 ## Examples
 

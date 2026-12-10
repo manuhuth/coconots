@@ -7,7 +7,7 @@
 
     <a class="navbar-brand me-2" href="../index.html">coconots</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">2.0.5</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">2.0.6</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -88,7 +88,7 @@
 
 
 <dt id="arg-xcast">xcast<a class="anchor" aria-label="anchor" href="#arg-xcast"></a></dt>
-<dd><p>An optional matrix of covariate values for the forecasting (one row per step; a vector is read as one covariate over the steps, or as the covariates of one step if the model has several). If <code>NULL</code>, the function assumes no covariates.</p></dd>
+<dd><p>An optional matrix of covariate values for the forecasting, with one column per column of the <code>xreg</code> of the fit (no constant term is added; one row per step; a vector is read as one covariate over the steps, or as the covariates of one step if the model has several). If <code>NULL</code>, the function assumes no covariates.</p></dd>
 
 
 <dt id="arg-decimals">decimals<a class="anchor" aria-label="anchor" href="#arg-decimals"></a></dt>
@@ -96,11 +96,11 @@
 
 
 <dt id="arg-julia">julia<a class="anchor" aria-label="anchor" href="#arg-julia"></a></dt>
-<dd><p>if TRUE, the estimate is predicted with julia (Default: FALSE).</p></dd>
+<dd><p>if TRUE, the estimate is predicted with julia (Default: FALSE). Not available for orders 3 and 4 (error). For <code>k = 1</code> with <code>simulate_one_step_ahead = FALSE</code>, julia is used only if the fit contains the julia handle (fitted with <code>julia = TRUE</code> or <code>julia_installed = TRUE</code>), otherwise the R/C++ code is used. Whenever the k-step bootstrap is run (<code>k &gt; 1</code> or <code>simulate_one_step_ahead = TRUE</code>), <code>julia = TRUE</code> calls julia on the handle of the fit without a check; for a fit without the handle this results in an error from julia.</p></dd>
 
 
 <dt id="arg--">...<a class="anchor" aria-label="anchor" href="#arg--"></a></dt>
-<dd><p>Optional arguments.</p></dd>
+<dd><p>Not used.</p></dd>
 
 </dl></div>
     <div class="section level2">
@@ -115,11 +115,10 @@ distribution for the fitted model. The exact predictive distributions for
 one-step ahead predictions for
 the models included here are provided in Jung and Tremayne (2011), maximum
 likelihood estimates replace the true model parameters.
-For k&gt;1 forecast distributions are estimated using a parametric bootstrap. See Jung and Tremanye (2006).
+For k&gt;1 forecast distributions are estimated using a parametric bootstrap. See Jung and Tremayne (2006).
 Out-of-sample values
 for covariates can be provided, if necessary. The paths of the bootstrap are simulated by the generic simulator for a fit with <code>legacy = FALSE</code> and by the dedicated simulators for a fit with <code>legacy = TRUE</code> (orders 1 and 2). Models of order 3 and 4 are forecast with the RCPP
 backend only (<code>julia = TRUE</code> is not available for them).</p>
-<p>for k &gt; 1</p>
     </div>
     <div class="section level2">
     <h2 id="references">References<a class="anchor" aria-label="anchor" href="#references"></a></h2>
