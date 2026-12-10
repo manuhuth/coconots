@@ -295,7 +295,7 @@ autoplot.cocoPit <- function(object, ...){
     ggplot2::scale_y_continuous(limits = c(0, NA)) +
     ggplot2::labs(title = "Non-randomized PIT histogram", x = "Bin", y = "Relative frequency",
                   caption = sprintf("%s; dashed lines: %s percent confidence limits under uniformity",
-                                    coco_caption(object), coco_fmt(100 * (1 - object$alpha), 4))) +
+                                    coco_caption(object), format(100 * (1 - object$alpha)))) +
     coco_theme()
 }
 

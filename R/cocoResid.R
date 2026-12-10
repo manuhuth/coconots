@@ -136,10 +136,10 @@ print.summary.cocoResid <- function(x, ...) {
   coco_print_table(coco_fmt_mat(x$table))
   if (length(x$acf) > 0) {
     cat("\nAutocorrelation of the Pearson residuals\n")
-    m <- rbind(ACF = coco_fmt(x$acf, 3))
+    m <- rbind(ACF = coco_fmt(x$acf))
     colnames(m) <- paste("lag", seq_along(x$acf))
     coco_print_table(m)
-    coco_hint(sprintf("Approximate 95 percent limits: +/- %s", coco_fmt(stats::qnorm(0.975) / sqrt(x$n_pearson), 3)))
+    coco_hint(sprintf("Approximate 95 percent limits: +/- %s", coco_fmt(stats::qnorm(0.975) / sqrt(x$n_pearson))))
   }
   invisible(x)
 }

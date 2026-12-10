@@ -236,8 +236,8 @@ print.cocoScore <- function(x, ...) {
   kv[["Logarithmic score"]] <- coco_fmt(x$log.score)
   kv[["Quadratic score"]] <- coco_fmt(x$quad.score)
   kv[["Ranked probability score"]] <- coco_fmt(x$rps.score)
-  kv$AIC <- coco_fmt(x$aic, 6)
-  kv$BIC <- coco_fmt(x$bic, 6)
+  kv$AIC <- coco_fmt(x$aic, 2)
+  kv$BIC <- coco_fmt(x$bic, 2)
   do.call(coco_kv, kv)
   coco_hint("Use summary() for the distribution of the scores and plot() for the scores over time.")
   invisible(x)
@@ -260,7 +260,7 @@ summary.cocoScore <- function(object, ...) {
 print.summary.cocoScore <- function(x, ...) {
   coco_head(paste("Summary of the cocoScore assessment:", coco_model_name(x$model)))
   coco_kv(Model = coco_model_long(x$model), Observations = as.character(x$model$n),
-          AIC = coco_fmt(x$aic, 6), BIC = coco_fmt(x$bic, 6))
+          AIC = coco_fmt(x$aic, 2), BIC = coco_fmt(x$bic, 2))
   if (is.null(x$table)) {
     cat("
 ")

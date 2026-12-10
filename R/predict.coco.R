@@ -100,7 +100,7 @@ autoplot.cocoForecast <- function(object, width = 0.9, ...) {
     ggplot2::scale_fill_manual(NULL, values = c("Inside prediction interval" = coco_cols[["blue"]],
                                                 "Outside prediction interval" = coco_cols[["grey"]]),
                                drop = FALSE) +
-    ggplot2::scale_x_continuous(breaks = function(l) unique(round(pretty(l)))) +
+    ggplot2::scale_x_continuous(breaks = coco_int_breaks) +
     ggplot2::labs(title = sprintf("Forecast distribution, %d step%s ahead", k, if (k == 1) "" else "s"),
                   x = "Count", y = "Probability") +
     coco_theme()
@@ -137,6 +137,7 @@ autoplot.cocoForecastCollection <- function(object, forecast_type="mode",
                            colour = coco_cols[["blue"]], width = 0.3) +
     ggplot2::geom_point(data = past, ggplot2::aes(x = .data$t, y = .data$x, colour = "Data")) +
     ggplot2::geom_point(data = fc, ggplot2::aes(x = .data$t, y = .data$forecast, colour = "Forecast"), size = 2.5) +
+    ggplot2::scale_y_continuous(breaks = coco_int_breaks) +
     ggplot2::scale_colour_manual(NULL, breaks = c("Data", "Forecast"),
                                  values = c(Data = coco_cols[["dark"]], Forecast = coco_cols[["blue"]])) +
     ggplot2::labs(title = sprintf("Forecast of the next %d observation%s (%s) with prediction intervals",
@@ -162,8 +163,8 @@ coco_forecast_rows <- function(object) {
 
 # formatted table of forecast rows (step as row name)
 coco_forecast_matrix <- function(d) {
-  m <- cbind(Mean = coco_fmt(d$mean), Median = coco_fmt(d$median), Mode = coco_fmt(d$mode),
-             Interval = sprintf("[%s, %s]", coco_fmt(d$lower), coco_fmt(d$upper)))
+  m <- cbind(Mean = coco_fmt(d$mean), Median = coco_fmt_count(d$median), Mode = coco_fmt_count(d$mode),
+             Interval = sprintf("[%s, %s]", coco_fmt_count(d$lower), coco_fmt_count(d$upper)))
   rownames(m) <- paste("step", d$step)
   m
 }
@@ -172,9 +173,9 @@ coco_forecast_matrix <- function(d) {
 print.cocoForecast <- function(x, ...) {
   k <- if (!is.null(x$k)) x$k else 1L
   coco_head(sprintf("cocoForecast: %d step%s ahead", k, if (k == 1) "" else "s"))
-  coco_kv(Mean = coco_fmt(x$mean), Median = coco_fmt(x$median), Mode = coco_fmt(x$mode),
-          "Prediction interval" = sprintf("[%s, %s]", coco_fmt(x$lower), coco_fmt(x$upper)),
-          "Support shown" = sprintf("0 to %s", coco_fmt(max(x$x))))
+  coco_kv(Mean = coco_fmt(x$mean), Median = coco_fmt_count(x$median), Mode = coco_fmt_count(x$mode),
+          "Prediction interval" = sprintf("[%s, %s]", coco_fmt_count(x$lower), coco_fmt_count(x$upper)),
+          "Support shown" = sprintf("0 to %s", coco_fmt_count(max(x$x))))
   invisible(x)
 }
 

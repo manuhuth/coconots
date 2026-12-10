@@ -306,20 +306,20 @@ print.summary.coco <- function(x, ...) {
   do.call(coco_kv, kv)
   cat("\nCoefficients\n")
   coco_print_table(cbind(coco_fmt_mat(x$coefficients[, 1:2, drop = FALSE]),
-                         "t value" = coco_fmt(x$coefficients[, 3], 3)))
+                         "t value" = coco_fmt(x$coefficients[, 3], 2)))
   if (!is.null(x$status) && !identical(x$status, "ok")) {
     cat("\n")
     coco_kv(Status = paste0(x$status, " (optimality check not certified)"))
   }
   cat("\n")
-  kv <- list("Log-likelihood" = coco_fmt(x$likelihood, 6))
+  kv <- list("Log-likelihood" = coco_fmt(x$likelihood, 2))
   if (isTRUE(x$score)) {
     kv[["Logarithmic score"]] <- coco_fmt(x$scores$log.score)
     kv[["Quadratic score"]] <- coco_fmt(x$scores$quad.score)
     kv[["Ranked probability score"]] <- coco_fmt(x$scores$rps.score)
   }
-  kv$AIC <- coco_fmt(x$aic, 6)
-  kv$BIC <- coco_fmt(x$bic, 6)
+  kv$AIC <- coco_fmt(x$aic, 2)
+  kv$BIC <- coco_fmt(x$bic, 2)
   do.call(coco_kv, kv)
   invisible(x)
 }
@@ -334,9 +334,9 @@ print.coco <- function(x, ...) {
     kv$Covariates <- coco_covariates(x$cov)
     if (!is.null(x$link_function)) kv[["Link function"]] <- x$link_function
   }
-  kv[["Log-likelihood"]] <- coco_fmt(x$likelihood, 6)
-  kv$AIC <- coco_fmt(ic$aic, 6)
-  kv$BIC <- coco_fmt(ic$bic, 6)
+  kv[["Log-likelihood"]] <- coco_fmt(x$likelihood, 2)
+  kv$AIC <- coco_fmt(ic$aic, 2)
+  kv$BIC <- coco_fmt(ic$bic, 2)
   if (!is.null(x$duration)) kv$Duration <- coco_fmt_secs(x$duration)
   do.call(coco_kv, kv)
   coco_hint("Use summary() for the coefficient table and plot() for diagnostics.")
@@ -459,6 +459,7 @@ autoplot.coco <- function(object, which = "fitted", ...) {
     ggplot2::ggplot(df, ggplot2::aes(x = .data$Time, y = .data$Count, colour = .data$Series,
                                      linetype = .data$Series)) +
       ggplot2::geom_line() +
+      ggplot2::scale_y_continuous(breaks = coco_int_breaks) +
       ggplot2::scale_colour_manual(NULL, values = c(Observed = coco_cols[["dark"]], Fitted = coco_cols[["blue"]])) +
       ggplot2::scale_linetype_manual(NULL, values = c(Observed = "solid", Fitted = "dashed")) +
       labs + coco_theme() + ggplot2::theme(legend.position = "top")

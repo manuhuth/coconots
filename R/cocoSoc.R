@@ -132,12 +132,13 @@ print.summary.cocoSoc <- function(x, ...) {
   tab <- x$table
   coco_head("Summary of the cocoSoc model comparison")
   m <- as.matrix(tab[, coco_soc_criteria])
-  f <- coco_fmt_mat(m, 5)
+  f <- coco_fmt_mat(m, c(4, 4, 4, 2, 2))
   best <- apply(m, 2, which.min)
   for (j in seq_along(best)) f[best[j], j] <- paste0(f[best[j], j], "*")
   rownames(f) <- tab$Model
+  colnames(f) <- c("Log score", "Quad score", "RPS", "AIC", "BIC")
   coco_print_table(f)
-  coco_hint("* lowest value of the criterion")
+  coco_hint("RPS: ranked probability score; * lowest value of the criterion")
   invisible(x)
 }
 

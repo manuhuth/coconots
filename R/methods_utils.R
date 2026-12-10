@@ -65,30 +65,35 @@ coco_model_long <- function(x) {
 
 coco_caption <- function(x, n = length(x$ts)) sprintf("%s, n = %d", coco_model_name(x), n)
 
-# numbers with a fixed count of significant digits, never in scientific notation
-coco_fmt <- function(x, digits = 4) {
+# numbers with a fixed count of decimals, never in scientific notation; NA is shown as "NA"
+coco_fmt <- function(x, d = 4) {
   x <- as.numeric(x)
-  unname(vapply(x, function(v) {
-    if (is.na(v)) "NA"
-    else if (!is.finite(v)) as.character(v)
-    else format(signif(v, digits), scientific = FALSE, trim = TRUE)
-  }, ""))
+  out <- formatC(x, format = "f", digits = d)
+  out <- sub("^-(0\\.?0*)$", "\\1", out)  # no negative zero
+  out[is.na(x)] <- "NA"
+  unname(out)
 }
 
-# columnwise, with the same number of significant digits in every entry
-coco_fmt_mat <- function(m, digits = 4) {
+# columnwise with d decimals (one value or one per column)
+coco_fmt_mat <- function(m, d = 4) {
+  d <- rep_len(d, ncol(m))
   out <- m
   out[] <- NA_character_
-  for (j in seq_len(ncol(m))) {
-    v <- as.numeric(m[, j])
-    ok <- is.finite(v)
-    out[, j] <- ifelse(is.na(v), "NA", as.character(v))
-    out[ok, j] <- formatC(signif(v[ok], digits), format = "fg", digits = digits, flag = "#")
-  }
+  for (j in seq_len(ncol(m))) out[, j] <- coco_fmt(m[, j], d[j])
   out
 }
 
-coco_fmt_p <- function(p) format.pval(p, digits = 3, eps = 1e-4)
+# counts (quantiles of a count distribution): no decimals unless some value is not an integer
+coco_fmt_count <- function(x) coco_fmt(x, if (all(is.na(x) | x == round(x))) 0 else 4)
+
+# p-value with 3 decimals, "< 0.001" below
+coco_fmt_p <- function(p) ifelse(is.na(p), "NA", ifelse(p < 0.001, "< 0.001", formatC(p, format = "f", digits = 3)))
+
+# integer breaks for axes that show counts
+coco_int_breaks <- function(l) {
+  b <- pretty(l)
+  unique(b[b == round(b)])
+}
 
 coco_fmt_secs <- function(d) sprintf("%.2f seconds", as.numeric(d, units = "secs"))
 
