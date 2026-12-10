@@ -1,54 +1,41 @@
 ## Submission
 
-This is a patch release (2.0.4). The previously published version is 2.0.3.
+This is a minor release (2.0.6). The previously published version is 2.0.3.
 
-It addresses the valgrind issue reported for 2.0.3 under "Additional issues" on
-<https://cran.r-project.org/web/checks/check_results_coconots.html>:
+Changes since 2.0.3 (details in NEWS.md):
 
-```
-Invalid read of size 8
-  at inner_product<double*, double*, double> (stl_numeric.h:198)
-  by innerProduct(...)        src/cfunctions.cpp:36
-  by likelihoodGP2cov(...)    src/cfunctions.cpp:528
-Address ... is 0 bytes after a block of size 7,960 alloc'd
-ERROR SUMMARY: 298 errors from 1 contexts
-```
+* New: `cocoReg()`, `cocoSim()` and the assessment and forecasting functions accept
+  models of order 3 and 4 (RCPP backend); new functions `dGP()` and `pGP()`.
+* `cocoReg()` fits all orders by a generic implementation by default (box-constrained
+  L-BFGS-B with the exact gradient, then an active-set Newton method with the exact
+  Hessian). `legacy = TRUE` restores the dedicated implementation of earlier versions for
+  orders 1 and 2.
+* Bug fixes: the out-of-bounds read of the Poisson covariate likelihood reported by valgrind
+  for 2.0.3 (fixed in 2.0.4), the conditional variance in `cocoResid()` for
+  Generalized Poisson models of order 1, numerical underflow in the order-2 densities, input
+  validation, and several fail-fast checks (constant series, unit-root models).
+* Performance: faster likelihood, simulation and assessment code.
 
-Cause: the post-hoc log-likelihood evaluation for Poisson models with covariates
-(`R/cocoReg_cov.R`) reused the parameter slicing of the Generalized-Poisson models,
-which drops the overdispersion parameter `eta`. Poisson models carry no `eta`, so the
-slicing also discarded the first covariate coefficient and passed a coefficient vector
-one element shorter than the number of covariate columns to the C++ kernel. The kernel
-iterates over the covariate row and reads the corresponding coefficient, so it read one
-`double` past the end of that vector once per observation (298 observations in the
-affected test, matching the reported error count).
-
-Fix: `pars[-c(1, 2)]` -> `pars[-1]` for the order-1 case and
-`pars[-c(1:4)]` -> `pars[-c(1:3)]` for the order-2 case. Parameter estimates and
-standard errors were unaffected; the stored `$likelihood` (and therefore AIC/BIC) for
-Poisson models with covariates was wrong and is now correct. We verified with an
-assertion on every covariate-kernel call that the coefficient vector and the number of
-covariate columns now agree for all four model variants.
-
-The release also contains further bug fixes and a substantial speed-up of the
-estimation kernels and assessment tools, including an optional multithreaded order-2
-likelihood; see NEWS.md. The multithreading uses `std::thread` (no new dependency) and
-respects `_R_CHECK_LIMIT_CORES_` by capping the thread count at 2 while it is set.
+The multithreaded code uses `std::thread` (no new dependency). The default number of
+threads is limited to 2 while `_R_CHECK_LIMIT_CORES_` is set (`coco_default_cores()`); the
+tests and examples request at most 2 threads.
 
 ## Test environments
 
-* local macOS (darwin), R 4.5.2 (2025-10-31)
-* GitHub Actions: ubuntu-latest, macOS-latest, windows-latest;
-  R release, devel, oldrel-1; Julia 1.11
+* local macOS (Apple silicon), R 4.5.2 (2025-10-31)
+* GitHub Actions (`R-CMD-check.yaml`): macOS-latest (R release), windows-latest
+  (R release), ubuntu-latest (R release and R oldrel-1). The optional Julia backend is not
+  installed there; tests that need it are skipped. A separate workflow runs them with
+  Julia 1.11 and 1.12 on Linux, Windows and macOS.
 
 ## R CMD check results
 
+`R CMD check --as-cran` (without manual, built from a clean export of the repository):
+
 0 errors | 0 warnings | 2 notes
 
-Both notes are specific to the local check environment and do not reflect package
-issues:
+Both notes come from the local machine and do not concern the package:
 
+* "unable to verify current time" (no access to a time server from the check environment).
 * "Files 'README.md' or 'NEWS.md' cannot be checked without 'pandoc' being installed."
-  (pandoc is not installed on the local machine; it is available on CRAN.)
-* "Skipping checking HTML validation: 'tidy' doesn't look like recent enough HTML Tidy
-  ... package 'V8' unavailable." (local tooling only.)
+  (pandoc is not installed locally.)
