@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="270" viewBox="0 0 880 270" role="img" aria-labelledby="t">
+<title id="t">Data generating process: each count X is the sum of a part R carried over from the past and a new innovation I</title>
+<defs>
+<marker id="ab" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M1 1.5 9 5 1 8.5z" fill="#0072B2"/></marker>
+<marker id="ao" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M1 1.5 9 5 1 8.5z" fill="#D55E00"/></marker>
+</defs>
+<rect x="1" y="1" width="878" height="268" rx="16" fill="#fff" stroke="#d0d7de"/>
+<g font-family="'Times New Roman', Times, 'STIX Two Text', serif" font-style="italic" text-anchor="middle">
+<g stroke="#303030" stroke-width="1.5" fill="#f6f8fa">
+<rect x="170" y="70" width="120" height="72" rx="10"/><rect x="380" y="70" width="120" height="72" rx="10"/><rect x="590" y="70" width="120" height="72" rx="10"/></g>
+<g font-size="28" fill="#303030">
+<text x="230" y="116">X<tspan font-size="19" dy="6">t</tspan></text>
+<text x="440" y="116">X<tspan font-size="19" dy="6">t+1</tspan></text>
+<text x="650" y="116">X<tspan font-size="19" dy="6">t+2</tspan></text></g>
+<g stroke="#0072B2" stroke-width="1.5" fill="none">
+<path d="M60 106H168" marker-end="url(#ab)"/><path d="M292 106H378" marker-end="url(#ab)"/><path d="M502 106H588" marker-end="url(#ab)"/><path d="M712 106H820" marker-end="url(#ab)"/></g>
+<g font-size="19" fill="#0072B2">
+<text x="114" y="90">R(ℱ<tspan font-size="13" dy="4">t−1</tspan><tspan dy="-4">)</tspan></text>
+<text x="335" y="90">R(ℱ<tspan font-size="13" dy="4">t</tspan><tspan dy="-4">)</tspan></text>
+<text x="545" y="90">R(ℱ<tspan font-size="13" dy="4">t+1</tspan><tspan dy="-4">)</tspan></text>
+<text x="766" y="90">R(ℱ<tspan font-size="13" dy="4">t+2</tspan><tspan dy="-4">)</tspan></text></g>
+<g stroke="#D55E00" stroke-width="1.5" fill="none">
+<path d="M230 206V144" marker-end="url(#ao)"/><path d="M440 206V144" marker-end="url(#ao)"/><path d="M650 206V144" marker-end="url(#ao)"/></g>
+<g font-size="26" fill="#D55E00">
+<text x="230" y="238">I<tspan font-size="18" dy="5">t</tspan></text>
+<text x="440" y="238">I<tspan font-size="18" dy="5">t+1</tspan></text>
+<text x="650" y="238">I<tspan font-size="18" dy="5">t+2</tspan></text></g>
+</g>
+<g font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="26" fill="#7f7f7f" text-anchor="middle"><text x="36" y="116">…</text><text x="844" y="116">…</text></g>
+</svg>
