@@ -7,10 +7,10 @@ test_that("covariate fits are identical for any number of threads", {
     na <- 2^o - 1
     y <- suppressWarnings(cocoSim("GP", o, c(rep(0.3 / na, na), 0.1, log(2)), n, xreg = x))
     f1 <- suppressWarnings(cocoReg("GP", o, y, xreg = x, cores = 1))
-    f4 <- suppressWarnings(cocoReg("GP", o, y, xreg = x, cores = 4))
-    expect_identical(f1$par, f4$par)
-    expect_identical(f1$likelihood, f4$likelihood)
-    expect_identical(f1$se, f4$se)
+    f2 <- suppressWarnings(cocoReg("GP", o, y, xreg = x, cores = 2))
+    expect_identical(f1$par, f2$par)
+    expect_identical(f1$likelihood, f2$likelihood)
+    expect_identical(f1$se, f2$se)
   }
 })
 

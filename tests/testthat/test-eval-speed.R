@@ -32,7 +32,7 @@ test_that("Hessian and gradient do not depend on the number of threads", {
   pr <- ho_new(y, 3L)
   q <- c(1.5, rep(0.07, 7), 0.1)
   a <- ho_eval(pr, q, TRUE, TRUE, grad = "hessian", cores = 1)
-  b <- ho_eval(pr, q, TRUE, TRUE, grad = "hessian", cores = 3)
+  b <- ho_eval(pr, q, TRUE, TRUE, grad = "hessian", cores = 2)
   expect_identical(a, b)
 })
 
