@@ -10,10 +10,16 @@ fit_warnings <- function(expr) {
 }
 
 test_that("a stationary point with a singular reduced Hessian is a named terminal state", {
-  y <- as.integer(rep(c(0, 5), 50))   # deterministic series: the coefficients are not identified
+  # f(x) = x1^2 is flat in x2: stationary at the start, Hessian diag(2, 0), no direction of negative curvature
+  fgh <- function(x) list(value = x[1]^2, gradient = c(2 * x[1], 0), hessian = diag(c(2, 0)))
+  r <- coconots:::coco_ho_newton(fgh, function(x) x[1]^2, c(0, 0), matrix(0, 0, 2), numeric(0))
+  expect_identical(r$status, "singular")
+  expect_equal(r$par, c(0, 0))
+})
+
+test_that("a deterministic series gives a finite fit on every platform (the terminal state reached depends on rounding)", {
+  y <- as.integer(rep(c(0, 5), 50))
   r <- fit_warnings(cocoReg("Poisson", 4, y, cores = 1))
-  # the state reached on this flat likelihood (singular, iteration limit, ...) depends on the platform's rounding
-  expect_true(any(grepl("optimality check", r$warnings)))
   expect_true(all(is.finite(r$fit$par)))
   expect_true(is.finite(r$fit$likelihood))
 })
