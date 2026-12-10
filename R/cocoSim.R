@@ -4,7 +4,7 @@
 #' and parameter values. 
 #' @param type character, either "Poisson" or "GP" indicating the type of the innovation distribution
 #' @param order integer, 1, 2, 3 or 4 indicating the order of the model. Orders 3 and 4 are the general
-#'  model with one coefficient per nonempty lag set (see \code{\link{cocoReg}}) and are only available on the RCPP backend. Without covariates and without \code{init} the first \code{order} values are drawn from the exact stationary law of the window, so no burn-in is used. With \code{init}, which must contain at least \code{order} values, the last \code{order} values of \code{init} start the series. With covariates and without \code{init}, no burn-in is used and a warning is issued, as for orders 1 and 2. With the generic simulator (all orders, \code{legacy = FALSE}) the parameters must lie in the admissible set of \code{\link{cocoReg}}, which is the one checked by every generic function (simulation, \code{cocoBoot}, \code{predict}, \code{cocoScore}, \code{cocoPit}, \code{cocoResid}, \code{dGP}, \code{pGP}) with the same messages: \code{lambda} (or \code{lambda_t}) positive, 0 <= alpha <= 1, sum(alpha) <= 1, nonnegative component rates (up to rounding, 1e-12) and 0 <= eta <= 1. On the boundary sum(alpha) = 1 or eta = 1 the limit from the inside is used; the stationary mean is not finite and the simulation stops with an error (see Details).
+#'  model with one coefficient per nonempty lag set (see \code{\link{cocoReg}}). Without covariates and without \code{init} the first \code{order} values are drawn from the exact stationary law of the window, so no burn-in is used. With \code{init}, which must contain at least \code{order} values, the last \code{order} values of \code{init} start the series. With covariates and without \code{init}, no burn-in is used and a warning is issued, as for orders 1 and 2. With the generic simulator (all orders, \code{legacy = FALSE}) the parameters must lie in the admissible set of \code{\link{cocoReg}}, which is the one checked by every generic function (simulation, \code{cocoBoot}, \code{predict}, \code{cocoScore}, \code{cocoPit}, \code{cocoResid}, \code{dGP}, \code{pGP}) with the same messages: \code{lambda} (or \code{lambda_t}) positive, 0 <= alpha <= 1, sum(alpha) <= 1, nonnegative component rates (up to rounding, 1e-12) and 0 <= eta <= 1. On the boundary sum(alpha) = 1 or eta = 1 the limit from the inside is used; the stationary mean is not finite and the simulation stops with an error (see Details).
 #' @param par numeric vector, the parameters of the model, the number of elements
 #'  in the vector depends on the type and order specified. Without covariates the layout is \code{lambda, alpha[, eta]} (order 1) and \code{lambda, alpha1, alpha2, alpha3[, eta]} (order 2), with \code{eta} for type "GP" only. With covariates there is no \code{lambda}: the layout is \code{alpha[, eta], beta_1, ..., beta_k} (order 1) and \code{alpha1, alpha2, alpha3[, eta], beta_1, ..., beta_k} (order 2), with one coefficient per column of \code{xreg}. For orders 3 and 4: \code{lambda}, the coefficients
 #'  \code{alpha_1, alpha_2, alpha_3, alpha_12, alpha_13, alpha_23, alpha_123, ...} (7 for order 3, 15 for order 4; ordered by the size of
@@ -14,10 +14,10 @@
 #' @param xreg matrix or data frame of control variables, or a numeric vector for one covariate (default: NULL). No constant term is added; a column of ones must be included for an intercept.
 #' @param init numeric vector, initial data to use (default: NULL). See details
 #' for more information on the usage.
-#' @param julia If TRUE, the \proglang{julia} implementation is used. In this case, init is ignored but it might be faster (default: FALSE). Not available for orders 3 and 4 (error).
+#' @param julia If TRUE, the \proglang{julia} implementation is used. All orders are available (Coconots.jl, same parameter layout and model as the RCPP backend). The generic Julia simulator takes \code{init} like the RCPP one; with \code{legacy = TRUE} (orders 1 and 2) the old Julia simulator is used, which ignores \code{init} (default: FALSE).
 #' @param link_function Specifies the link function for the conditional mean of the innovation (\eqn{\lambda}). The default is `log`, but other available options include `identity`, `relu`, and `softplus`. This parameter is applicable only when covariates are used. Note that using the `identity` link function may result in \eqn{\lambda} becoming negative. To prevent this, ensure all covariates are positive and restrict the parameter \eqn{\beta} to positive values.
 #' @param julia_seed Seed for the \proglang{julia} implementation. Only used if \proglang{julia} equals TRUE.
-#' @param legacy logical, only for orders 1 and 2 on the RCPP backend (ignored if \code{julia = TRUE}; orders 3 and 4 always use the generic simulator). If FALSE (default), the series is simulated by the generic simulator that is used for all orders: the carried-over part of the past is drawn by inverse transform with one uniform per observation, the innovation is added; without covariates and without \code{init} the first \code{order} values are an exact draw from the stationary law and no burn-in is used. If TRUE, the dedicated simulator of versions up to 2.0.5 is used, which draws the start values from the innovation distribution and, without covariates and without \code{init}, discards a burn-in of 200 observations. The two give series with the same distribution but different draws for the same seed.
+#' @param legacy logical, only for orders 1 and 2 on the RCPP backend (with \code{julia = TRUE} it selects the old Julia simulator; orders 3 and 4 always use a generic simulator). If FALSE (default), the series is simulated by the generic simulator that is used for all orders: the carried-over part of the past is drawn by inverse transform with one uniform per observation, the innovation is added; without covariates and without \code{init} the first \code{order} values are an exact draw from the stationary law and no burn-in is used. If TRUE, the dedicated simulator of versions up to 2.0.5 is used, which draws the start values from the innovation distribution and, without covariates and without \code{init}, discards a burn-in of 200 observations. The two give series with the same distribution but different draws for the same seed.
 #' @return a vector of the simulated time series 
 #' @section Memory (orders 3 and 4):
 #' The simulator keeps its tables, the per-history cache and the box of precomputed tables within 2 GB together and hands freed memory back after large evaluations. A rare history of large counts needs one window table whose size grows roughly with the fifth power of the counts (four counts of 60 need about 2 GB, of 70 about 5 GB). Such a table is allowed up to 8 GB; the simulation then releases the cache and the box, warns with the size and the history, and frees the table after the draw. A larger table stops with an error naming the history, the path and the time; a table whose size a lower bound already exceeds is refused at once ("needs at least"), before it is built (Poisson and Generalized Poisson), and otherwise while it is built. If the next table of a step, larger than the one before, would exceed the limit, the largest extent that fits is tried first, so that an error occurs only if the draw lies beyond that table too. The fill of a large window table is shared by the threads that \code{cores} of the fit functions would use (all but one of the physical cores by default). The draws do not depend on these limits or on the number of threads.
@@ -68,9 +68,14 @@ cocoSim <- function(type, order, par, length, xreg = NULL, init = NULL,
     coco_check_count_limit(init, "initial")
   }
   
+  if (julia && (!isTRUE(legacy) || order > 2)) {   # generic Julia simulator (legacy at orders 3 and 4: an error of Coconots.jl)
+    coco_check_order(order)
+    setJuliaSeed(julia_seed)
+    return(coco_check_simulated(cocoSimJulia(type, order, par, length, xreg, link_function, init, legacy = isTRUE(legacy))))
+  }
+
   if (order %in% c(3, 4)) {
     coco_check_order(order)
-    if (julia) stop("The julia implementation is not yet available for orders 3 and 4.")
     return(coco_check_simulated(cocoSim_ho(type, order, par, length, xreg, init, link_function)))
   }
 
@@ -116,7 +121,7 @@ cocoSim <- function(type, order, par, length, xreg = NULL, init = NULL,
       if (!is.null(julia_seed)){
         setJuliaSeed(julia_seed)
       }
-      return(coco_check_simulated(cocoSimJulia(type, order, par, length, xreg, link_function)))
+      return(coco_check_simulated(cocoSimJulia(type, order, par, length, xreg, link_function, legacy = TRUE)))
     }
     size <- length + length_burn_in + init_add
     output <- cocoSim_base(type = type, order = order, par = par, size = size,
@@ -148,7 +153,7 @@ cocoSim <- function(type, order, par, length, xreg = NULL, init = NULL,
     
     if (julia){
       setJuliaSeed(julia_seed)
-      return(coco_check_simulated(cocoSimJulia(type, order, par, length, xreg, link_function)))
+      return(coco_check_simulated(cocoSimJulia(type, order, par, length, xreg, link_function, legacy = TRUE)))
     }
     size <- length + init_add
     output <- cocoSim_cov(

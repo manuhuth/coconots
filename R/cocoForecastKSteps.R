@@ -1,6 +1,6 @@
 cocoForecastKSteps <- function(fit, k=3, number_simulations=1000, alpha=0.05, covariates=NULL,
                                decimals=4, 
-                               julia=FALSE){
+                               julia=FALSE, simulate_one_step_ahead=TRUE, max=NULL, epsilon=1e-8){
   coco_check_count_limit(fit$ts)
   coco_check_length(length(fit$ts), fit$order, "predict",
                     sprintf("an order-%d model conditions on the last %d observation(s)",
@@ -8,7 +8,9 @@ cocoForecastKSteps <- function(fit, k=3, number_simulations=1000, alpha=0.05, co
   if (julia){
 
     forecasts <- cocoForecastKStepsJulia(fit, k=k, number_simulations = number_simulations,
-                                   covariates=covariates)
+                                   covariates=covariates,
+                                   simulate_one_step_ahead=simulate_one_step_ahead,
+                                   max=max, epsilon=epsilon)
     
   } else {
     forecasts <- cocoForecastKStepsRCPP(fit, k=k, number_simulations = number_simulations,

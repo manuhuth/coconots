@@ -67,8 +67,11 @@ cocoForecastOneStep <- function(coco, max=NULL, epsilon=1e-12, xcast=NULL,
   # Predictive pmf on the support 0:m.
   pmf_on_support <- function(m){
     if (use_julia){
-      return(JuliaConnectoR::juliaGet(JuliaConnectoR::juliaCall("cocoPredictOneStep",
-                                                                coco$julia_reg, 0:m, xcast)))
+      # explicit support 0:m: the support is grown above, as on the RCPP backend
+      return(JuliaConnectoR::juliaGet(JuliaConnectoR::juliaLet(
+        "cocoPredictOneStep(fit; covariates = xcast, epsilon = eps, max = m)",
+        fit = coco$julia_reg, xcast = if (is.null(xcast)) NULL else as.numeric(xcast),
+        eps = epsilon, m = as.integer(m))))
     }
     if (coco_use_generic(coco)){
       return(coco_ho_pmf(past, parameter, m))

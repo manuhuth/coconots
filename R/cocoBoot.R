@@ -4,7 +4,7 @@
 #' @param numb.lags Number of lags for which to compute sample autocorrelations (default: 21).
 #' @param rep.Bootstrap Number of bootstrap replicates to use (default: 1000)
 #' @param conf.alpha \eqn{100(1-\code{conf.alpha})\%} probability interval for the acceptance envelopes (default: 0.05)
-#' @param julia  if TRUE, the bootstrap is run with \proglang{julia} (default: FALSE). Not available for orders 3 and 4 (error). It takes effect only if the fit contains the \proglang{julia} handle (fitted with \code{julia = TRUE} or \code{julia_installed = TRUE}); otherwise the \proglang{R}/C++ code is used.
+#' @param julia  if TRUE, the bootstrap is run with \proglang{julia} (default: FALSE). All orders are available; the replicates are simulated by Coconots.jl (generic fits: stationary start, for covariates the first \code{order} observations as start values). It takes effect only if the fit contains the \proglang{julia} handle (fitted with \code{julia = TRUE} or \code{julia_installed = TRUE}); otherwise the \proglang{R}/C++ code is used.
 #' @param julia_seed Seed for the \proglang{julia} implementation. Only used if \proglang{julia} equals TRUE
 #' @return an object of class cocoBoot. It contains the bootstrapped confidence intervals
 #' of the autocorrelations and information on the model specifications.
@@ -32,7 +32,6 @@
 cocoBoot <- function(coco, numb.lags = 21, rep.Bootstrap = 1000,
                  conf.alpha = 0.05, julia = FALSE, julia_seed = NULL
                  ) {
-  coco_check_order_supported(coco, "cocoBoot", julia)
   start.time <- Sys.time()
   confidence <- 1 - conf.alpha
   if ((confidence <= 0) | (confidence >= 1)) {
@@ -64,12 +63,16 @@ cocoBoot <- function(coco, numb.lags = 21, rep.Bootstrap = 1000,
       setJuliaSeed(julia_seed)
     }
     addJuliaFunctions()
-    # As on the RCPP path below: with covariates the replicates are simulated
-    # without burn-in (cocoSim's documented default), without covariates with one.
-    n_burn_in <- if (is.null(coco$cov)) 200L else 0L
-    coco_boot <- JuliaConnectoR::juliaGet( JuliaConnectoR::juliaCall("cocoBoot", coco$julia_reg, 1:numb.lags, rep.Bootstrap, 1-confidence, n_burn_in))
-    #acfdata <- coco_boot$values[[2]]
-    ac <- t(getJuliaValue(coco_boot, "pacfs"))
+    # Generic fits: the simulation policy (stationary start, covariate rows) is that of Coconots.jl.
+    # Legacy fits: burn-in as on the legacy RCPP path (without covariates 200, with covariates none).
+    n_burn_in <- if (!isTRUE(coco$legacy)) NULL else if (is.null(coco$cov)) 200L else 0L
+    coco_boot <- JuliaConnectoR::juliaGet(JuliaConnectoR::juliaLet(
+      'cocoBoot(fit; lags = 1:nl, n_bootstrap = nb, alpha = a, n_burn_in = nbi)',
+      fit = coco$julia_reg, nl = as.integer(numb.lags), nb = as.integer(rep.Bootstrap),
+      a = 1 - confidence, nbi = n_burn_in))
+    # "acfs" is n_bootstrap x lags; rowQuantiles below needs lags x replicates. The envelope is
+    # recomputed here (identical on both backends)
+    ac <- t(getJuliaValue(coco_boot, "acfs"))
     #confidence_bands <- data.frame(cbind(coco_boot$values[[3]], coco_boot$values[[4]]))
     #colnames(confidence_bands) <- c("upper", "lower")
   } else {

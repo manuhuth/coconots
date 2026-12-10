@@ -184,7 +184,7 @@ cocoReg_base <- function(type, order, data, seasonality = c(1, 2), #mu = 1e-4, o
         warning("The estimate of alpha is close to the boundary. Standard errors might not be valid.")
       }
       
-      pars_julia <- c(pars[2:length(pars)], pars[1])
+      pars_julia <- pars   # same layout as the R fit (lambda first)
       
       if (julia_installed) {
         addJuliaFunctions()
@@ -193,11 +193,11 @@ cocoReg_base <- function(type, order, data, seasonality = c(1, 2), #mu = 1e-4, o
                                                     "type", "order", "data", "covariates",
                                                     "link", "starting_values", "optimizer", 
                                                     "lower_bounds", "upper_bounds", "optimization", 
-                                                    "max_loop"),
+                                                    "max_loop", "legacy"),
                                                list(pars_julia, inv_hes, likelihood,
                                                     type, order, data, NULL,
                                                     link_function, NULL, NULL, NULL, NULL,
-                                                    NULL, NULL))
+                                                    NULL, NULL, TRUE))
       } else {julia_reg = NULL}
 
       list_func <- list(
@@ -359,7 +359,7 @@ cocoReg_base <- function(type, order, data, seasonality = c(1, 2), #mu = 1e-4, o
         warning("The estimate of eta is close to the boundary. Standard errors might not be valid.")
       }
       
-      pars_julia <- c(pars[2:length(pars)], pars[1])
+      pars_julia <- pars   # same layout as the R fit (lambda first)
       
       if (julia_installed) {
         addJuliaFunctions()
@@ -368,11 +368,11 @@ cocoReg_base <- function(type, order, data, seasonality = c(1, 2), #mu = 1e-4, o
                                                     "type", "order", "data", "covariates",
                                                     "link", "starting_values", "optimizer", 
                                                     "lower_bounds", "upper_bounds", "optimization", 
-                                                    "max_loop"),
+                                                    "max_loop", "legacy"),
                                                list(pars_julia, inv_hes, likelihood,
                                                     type, order, data, NULL,
                                                     link_function, NULL, NULL, NULL, NULL,
-                                                    NULL, NULL))
+                                                    NULL, NULL, TRUE))
       } else {julia_reg = NULL}
       
       list_func <- list(
@@ -571,7 +571,7 @@ cocoReg_base <- function(type, order, data, seasonality = c(1, 2), #mu = 1e-4, o
       if ((pars[4] < se_boundary) |  (pars[4] > 1 - se_boundary)) {
         warning("The estimate of alpha3 is close to the boundary. Standard errors might not be valid.")
       }
-      pars_julia <- c(pars[2:length(pars)], pars[1])
+      pars_julia <- pars   # same layout as the R fit (lambda first)
       
       if (julia_installed) {
         addJuliaFunctions()
@@ -580,11 +580,11 @@ cocoReg_base <- function(type, order, data, seasonality = c(1, 2), #mu = 1e-4, o
                                                     "type", "order", "data", "covariates",
                                                     "link", "starting_values", "optimizer", 
                                                     "lower_bounds", "upper_bounds", "optimization", 
-                                                    "max_loop"),
+                                                    "max_loop", "legacy"),
                                                list(pars_julia, inv_hes, likelihood,
                                                     type, order, data, NULL,
                                                     link_function, NULL, NULL, NULL, NULL,
-                                                    NULL, NULL))
+                                                    NULL, NULL, TRUE))
       } else {julia_reg = NULL}
       
       list_func <- list(
@@ -805,7 +805,7 @@ cocoReg_base <- function(type, order, data, seasonality = c(1, 2), #mu = 1e-4, o
         warning("The estimate of eta is close to the boundary. Standard errors might not be valid.")
       }
       
-      pars_julia <- c(pars[2:length(pars)], pars[1])
+      pars_julia <- pars   # same layout as the R fit (lambda first)
       if (julia_installed) {
         addJuliaFunctions()
         julia_reg <- JuliaConnectoR::juliaCall("Coconots.create_julia_dict", 
@@ -813,11 +813,11 @@ cocoReg_base <- function(type, order, data, seasonality = c(1, 2), #mu = 1e-4, o
                                                     "type", "order", "data", "covariates",
                                                     "link", "starting_values", "optimizer", 
                                                     "lower_bounds", "upper_bounds", "optimization", 
-                                                    "max_loop"),
+                                                    "max_loop", "legacy"),
                                                list(pars_julia, inv_hes, likelihood,
                                                     type, order, data, NULL,
                                                     link_function, NULL, NULL, NULL, NULL,
-                                                    NULL, NULL))
+                                                    NULL, NULL, TRUE))
       } else {julia_reg = NULL}
     
       list_func <- list(

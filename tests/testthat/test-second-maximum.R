@@ -22,3 +22,9 @@ test_that("coco_ho_start(top = TRUE) puts 0.3 on the largest lag set and eta 0.2
   expect_equal(st[2:16][15], 0.3)
   expect_true(all(st[2:15] == 0.01))
 })
+
+test_that("Poisson order 2 takes the extra run from the top start too (alpha3 fitted at 0)", {
+  y <- rep(c(2, 3, 2, 3, 3), 30)
+  fit <- suppressWarnings(cocoReg("Poisson", 2, y))
+  expect_gt(fit$likelihood, -100)
+})

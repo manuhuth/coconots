@@ -4,12 +4,14 @@
 \alias{cocoResid}
 \title{Residual Based Model Assessment Procedure}
 \usage{
-cocoResid(coco, val.num = 1e-10)
+cocoResid(coco, val.num = 1e-10, julia = FALSE)
 }
 \arguments{
 \item{coco}{An object of class "coco".}
 
 \item{val.num}{Not used any more and kept for compatibility. The conditional moments are exact (summed over the whole finite support of the part shared with the past).}
+
+\item{julia}{if TRUE and the fit contains the \proglang{julia} handle, the conditional moments are computed in \proglang{julia} (default: FALSE).}
 }
 \value{
 an object of class \code{cocoResid}, a list with the elements \code{fitted} (conditional expectations), \code{residuals}, \code{pe.resid} (Pearson residuals), \code{cond.var} (conditional variances), \code{type}, \code{order}, \code{ts}, \code{par}, \code{duration} and \code{xreg} (the covariates of the fit).
@@ -23,7 +25,7 @@ deviation of the observed count from its conditional expectation given the relev
 past history, including covariates, if applicable. If a fitted model is correctly specified,
 the Pearson residuals should exhibit mean zero, variance one, and no significant serial correlation.
 The conditional mean and variance are those of the one-step predictive distribution (all orders, one code path). In versions up to and including 2.0.5 the order-1 conditional variance of Generalized-Poisson models was \eqn{\alpha(1-\alpha)y+\lambda/(1-\eta)^3}, which is too small for \eqn{\eta>0}.
-There is no \proglang{julia} implementation; the function uses the \proglang{R}/C++ code for all fits.
+With \code{julia = TRUE} and a fit that contains the \proglang{julia} handle (see \code{\link{cocoReg}}) the conditional moments are computed by Coconots.jl; otherwise by the \proglang{R}/C++ code.
 }
 \examples{
 set.seed(12345)

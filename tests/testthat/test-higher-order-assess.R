@@ -165,8 +165,6 @@ test_that("assessment and forecasts run for order 3 without and with covariates"
     expect_equal(sum(f[[3]]$density), 1)
     f1 <- predict(fit, xcast = if (cov) X[1, ])
     expect_length(f1, 1)
-    expect_error(cocoPit(fit, julia = TRUE), "not yet available")
-    expect_error(cocoBoot(fit, julia = TRUE), "not yet available")
   }
 })
 

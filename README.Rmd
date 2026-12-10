@@ -45,9 +45,9 @@ knitr::opts_chunk$set(
 
 By default, the functions use a C++ implementation via Rcpp. Users with a Julia installation can instead run them in Julia by setting the argument `julia = TRUE`. This is most useful for `cocoReg()`, where the likelihood is evaluated numerically: the Julia backend uses automatic differentiation to obtain exact gradients, which can improve numerical stability and speed of convergence for complex models.
 
-`cocoReg()` and `cocoSim()` support models of order 1 to 4; orders 3 and 4 are available on the Rcpp backend only. By default, `cocoReg()` fits all orders by the same generic implementation: box-constrained L-BFGS-B followed by an active-set Newton method with the exact Hessian. With `legacy = TRUE`, models of order 1 and 2 are fitted by the dedicated code of earlier versions. `dGP()` and `pGP()` evaluate the one-step transition probabilities and distribution function of the models of order 1 to 4.
+`cocoReg()` and `cocoSim()` support models of order 1 to 4; orders 3 and 4 are available on both backends. By default, `cocoReg()` fits all orders by the same generic implementation: box-constrained L-BFGS-B followed by an active-set Newton method with the exact Hessian. With `legacy = TRUE`, models of order 1 and 2 are fitted by the dedicated code of earlier versions. `dGP()` and `pGP()` evaluate the one-step transition probabilities and distribution function of the models of order 1 to 4.
 
-Both backends gave qualitatively similar results in our tests. Rcpp is therefore the default, so that the package works without Julia.
+Both backends implement the same model and algorithm and agree to numerical precision in estimates, standard errors, scoring rules, PIT and forecasts; simulation based tools agree in distribution. Rcpp is the default, so that the package works without Julia. The Julia session uses `JULIA_NUM_THREADS` threads, by default the same number as the Rcpp backend (if the variable is not set when the session starts).
 
 ## Model
 
@@ -85,7 +85,7 @@ summary(coco)
 
 ## Example using the Julia implementation
 
-The Julia functions require a working Julia installation. `installJuliaPackages()` installs the Julia package Coconots.jl (version 0.2.0 or higher) and updates an older installed version. It needs to be run once.
+The Julia functions require a working Julia installation. `installJuliaPackages()` installs the Julia package Coconots.jl (version 0.3.0 or higher) and updates an older installed version. It needs to be run once.
 
 ```{r example_julia_installation, echo=TRUE}
 coconots::installJuliaPackages()

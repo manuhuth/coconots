@@ -30,8 +30,7 @@ cocoReg(
 \item{order}{integer, 1, 2, 3 or 4 indicating the order of the model. Orders 3 and 4 are the general
 window model: independent (Generalized) Poisson components for every nonempty subset of the window
 of \code{order + 1} consecutive observations, with one coefficient \code{alpha_L} per nonempty lag set
-(7 coefficients for order 3 and 15 for order 4, named by their lags, e.g. \code{alpha_13}). They are estimated by the
-RCPP backend only. The likelihood is first maximised by box-constrained L-BFGS-B over the fractions of the
+(7 coefficients for order 3 and 15 for order 4, named by their lags, e.g. \code{alpha_13}). The likelihood is first maximised by box-constrained L-BFGS-B over the fractions of the
 component rates, lambda, and eta, with the exact gradient of the recursion. An active-set Newton method in the
 natural parameters (the coefficients, lambda, eta and beta), with the exact Hessian, then finishes the fit and
 checks optimality (multipliers of the active constraints, positive definite reduced Hessian, Newton decrement);
@@ -52,10 +51,9 @@ standard errors are those of the model restricted to the active face; coefficien
 \code{NA} standard errors, and a warning is issued. With covariates, \code{b.beta} is used only for the starting
 values of the covariate coefficients; the coefficients are not bounded. The arguments
 \code{constrained.optim}, \code{method_optim}, \code{start.val.adjust}, \code{replace.start.val},
-\code{iteration.start.val}, \code{method.hessian} and \code{julia_installed} are ignored for orders 3 and 4, and
-\code{julia = TRUE} is not yet available. The assessment functions (\code{predict}, \code{cocoPit},
-\code{cocoScore}, \code{cocoResid}, \code{cocoBoot}, \code{cocoSoc}) work for orders 3 and 4 on the RCPP
-backend; \code{julia = TRUE} is not available for them.}
+\code{iteration.start.val} and \code{method.hessian} are ignored for orders 3 and 4, and
+\code{julia = TRUE} uses the same algorithm in Coconots.jl (version 0.3 or higher, all orders). The assessment functions (\code{predict}, \code{cocoPit},
+\code{cocoScore}, \code{cocoResid}, \code{cocoBoot}, \code{cocoSoc}) work for orders 3 and 4 on both backends.}
 
 \item{data}{time series data to be used in the analysis: a numeric vector (or one-column matrix or data frame) of finite, non-negative integer counts, with at least \code{order + 2} observations. Counts above 170 are not supported. A constant series (in particular an all-zero one) is rejected with an error: the likelihood of such data is largest at an innovation rate of zero with the autoregressive coefficients summing to one, so the model is not identified.}
 
@@ -79,13 +77,13 @@ backend; \code{julia = TRUE} is not available for them.}
 
 \item{cores}{numeric indicating the number of threads used to evaluate the likelihood of order-2, order-3 and order-4 models on the RCPP backend. Defaults to the number of physical cores minus one, at most the CPUs allocated to the process (\code{SLURM_CPUS_PER_TASK}, \code{NSLOTS}, affinity mask on Linux) (capped at 2 while \code{_R_CHECK_LIMIT_CORES_} is set, e.g. during CRAN checks). On the generic implementation (default) the value is passed to the likelihood evaluations of all orders, but threads are used only for tables of sufficient size, which in practice occur at orders 2 to 4. With \code{legacy = TRUE} only the order-2 kernels use it, and it has no effect on order-1 models. It has no effect on the Julia backend. Results are identical for any number of threads.}
 
-\item{julia}{if TRUE, the model is estimated with \proglang{julia}. This can improve computational speed significantly since \proglang{julia} makes use of derivatives using autodiff. In this case, only \code{type}, \code{order}, \code{data}, \code{xreg}, \code{start}, \code{link_function} and \code{b.beta} (lower bound of the covariate coefficients) are used as other inputs (default: FALSE).}
+\item{julia}{if TRUE, the model is estimated with \proglang{julia}. This can improve computational speed significantly since \proglang{julia} makes use of derivatives using autodiff. All orders are available (Coconots.jl 0.3 or higher, the same model, parameter layout, algorithm and results as the RCPP backend up to numerical precision, standard errors and warnings as there; the status of the optimality check is stored in \code{$status}). Only \code{type}, \code{order}, \code{data}, \code{xreg}, \code{start}, \code{link_function}, \code{b.beta} and \code{legacy} are used as other inputs (default: FALSE). The Julia session uses \code{JULIA_NUM_THREADS} threads; if the variable is not set when the session starts it is set to the default of \code{cores}.}
 
 \item{julia_installed}{if TRUE, the model \proglang{R} output will contain a \proglang{julia} compatible output element.}
 
 \item{link_function}{Specifies the link function for the conditional mean of the innovation (\eqn{\lambda}). The default is \code{log}, but other available options include \code{identity}, \code{relu}, and \code{softplus}. This parameter is applicable only when covariates are used. Note that using the \code{identity} link function may result in \eqn{\lambda} becoming negative. With the default implementation (\code{legacy = FALSE}) the rows \eqn{x_t'\beta \ge 10^{-9}} are constraints of the fit for the identity and the relu link, and \code{b.beta} only enters the starting values. With \code{legacy = TRUE} or \code{julia = TRUE}, the positivity of \eqn{\lambda} can be supported by ensuring that all covariates are positive and by setting \code{b.beta} to a small positive value, which restricts \eqn{\beta} to positive values.}
 
-\item{legacy}{logical. If FALSE (default), models of all orders are fitted by the generic implementation: box-constrained L-BFGS-B with the exact gradient, followed by an active-set Newton method with the exact Hessian. If TRUE, models of order 1 and 2 are fitted by the dedicated implementation of earlier versions (Nelder-Mead or BFGS via \code{constrOptim}/\code{optim}, controlled by \code{method_optim}, \code{constrained.optim}, \code{start.val.adjust}, \code{replace.start.val} and \code{iteration.start.val}). \code{legacy = TRUE} is an error for orders 3 and 4 and is ignored if \code{julia = TRUE}. The fitted object stores the value in \code{$legacy}; \code{cocoScore}, \code{cocoPit} and \code{predict} use the dedicated density code for a legacy fit and the generic code otherwise (a fit without this field is treated as a legacy fit at orders 1 and 2). The simulations of \code{cocoBoot} and of the k-step forecasts use the generic simulator for a non-legacy fit and the dedicated simulators (orders 1 and 2) for a legacy fit; \code{cocoSim} has its own argument \code{legacy}.}
+\item{legacy}{logical. If FALSE (default), models of all orders are fitted by the generic implementation: box-constrained L-BFGS-B with the exact gradient, followed by an active-set Newton method with the exact Hessian. If TRUE, models of order 1 and 2 are fitted by the dedicated implementation of earlier versions (Nelder-Mead or BFGS via \code{constrOptim}/\code{optim}, controlled by \code{method_optim}, \code{constrained.optim}, \code{start.val.adjust}, \code{replace.start.val} and \code{iteration.start.val}). \code{legacy = TRUE} is an error for orders 3 and 4. With \code{julia = TRUE} it selects the frozen order 1 and 2 code of Coconots.jl. The fitted object stores the value in \code{$legacy}; \code{cocoScore}, \code{cocoPit} and \code{predict} use the dedicated density code for a legacy fit and the generic code otherwise (a fit without this field is treated as a legacy fit at orders 1 and 2). The simulations of \code{cocoBoot} and of the k-step forecasts use the generic simulator for a non-legacy fit and the dedicated simulators (orders 1 and 2) for a legacy fit; \code{cocoSim} has its own argument \code{legacy}.}
 }
 \value{
 an object of class coco. It contains the parameter estimates, standard errors, the log-likelihood,
@@ -133,7 +131,7 @@ An alternative version uses a \proglang{julia} implementation which can be chose
 setting the argument \proglang{julia} to TRUE. In order to
 use this feature, a running \proglang{julia} installation is required on the system.
 The RCPP implementation uses by default box-constrained L-BFGS-B followed by an active-set Newton method (exact derivatives); with \code{legacy = TRUE} (orders 1 and 2) it uses the derivative-free Nelder-Mead optimizer
-to obtain parameter estimates. The \proglang{julia} implementation makes use of \proglang{julia}'s
+to obtain parameter estimates. The \proglang{julia} implementation (default, \code{legacy = FALSE}) runs the same algorithm as the generic RCPP implementation; with \code{legacy = TRUE} it uses \proglang{julia}'s
 automatic differentiation in order to obtain gradients such that it can use the LBFGS algorithm for
 optimization. This enhances the numeric stability of the optimization and yields
 an internal validation if both methods yield qualitatively same parameter estimates.

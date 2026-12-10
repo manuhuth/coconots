@@ -10,7 +10,7 @@
 #' @param epsilon If max is NULL, epsilon determines the range of the support that is used by subsequent automatic plotting using R's plot() function.
 #' @param xcast An optional matrix of covariate values for the forecasting, with one column per column of the \code{xreg} of the fit (no constant term is added; one row per step; a vector is read as one covariate over the steps, or as the covariates of one step if the model has several). If `NULL`, the function assumes no covariates.
 #' @param decimals Number of decimal places for the forecast probabilities
-#' @param julia  if TRUE, the estimate is predicted with \proglang{julia} (Default: FALSE). Not available for orders 3 and 4 (error). For \code{k = 1} with \code{simulate_one_step_ahead = FALSE}, \proglang{julia} is used only if the fit contains the \proglang{julia} handle (fitted with \code{julia = TRUE} or \code{julia_installed = TRUE}), otherwise the \proglang{R}/C++ code is used. Whenever the k-step bootstrap is run (\code{k > 1} or \code{simulate_one_step_ahead = TRUE}), \code{julia = TRUE} calls \proglang{julia} on the handle of the fit without a check; for a fit without the handle this results in an error from \proglang{julia}.
+#' @param julia  if TRUE, the estimate is predicted with \proglang{julia} (Default: FALSE). All orders are available. For \code{k = 1} with \code{simulate_one_step_ahead = FALSE}, \proglang{julia} is used only if the fit contains the \proglang{julia} handle (fitted with \code{julia = TRUE} or \code{julia_installed = TRUE}), otherwise the \proglang{R}/C++ code is used. Whenever the k-step bootstrap is run (\code{k > 1} or \code{simulate_one_step_ahead = TRUE}), \code{julia = TRUE} calls \proglang{julia} on the handle of the fit without a check; for a fit without the handle this results in an error from \proglang{julia}.
 #' @param ... Not used.
 #'
 #' @return A \code{cocoForecastCollection} object (list of \code{cocoForecast} objects, one per step ahead). Use \code{summary()} to obtain a data frame of point forecasts (mean, median, mode) and prediction intervals. Individual steps are accessible via \code{forecast[[i]]}.
@@ -25,8 +25,7 @@
 #' likelihood estimates replace the true model parameters. 
 #' For k>1 forecast distributions are estimated using a parametric bootstrap. See Jung and Tremayne (2006).
 #' Out-of-sample values
-#' for covariates can be provided, if necessary. The paths of the bootstrap are simulated by the generic simulator for a fit with \code{legacy = FALSE} and by the dedicated simulators for a fit with \code{legacy = TRUE} (orders 1 and 2). Models of order 3 and 4 are forecast with the RCPP
-#' backend only (\code{julia = TRUE} is not available for them).
+#' for covariates can be provided, if necessary. The paths of the bootstrap are simulated by the generic simulator for a fit with \code{legacy = FALSE} and by the dedicated simulators for a fit with \code{legacy = TRUE} (orders 1 and 2). With \code{julia = TRUE} the k-step paths are simulated by Coconots.jl, which also returns the exact one-step distribution as step 1 of a generic fit (unless \code{simulate_one_step_ahead = TRUE}).
 #' 
 #' @examples
 #' length <- 500
@@ -50,8 +49,6 @@ predict.coco <- function(object, k=1, number_simulations=1000,
                          max=NULL, epsilon=1e-8, xcast=NULL,
                          decimals = 4,
                          julia=FALSE,...) {
-  coco_check_order_supported(object, "predict", julia)
-  
   if (!is.null(xcast)) {
     if (is.data.frame(xcast)) xcast <- as.matrix(xcast)
     if (is.null(dim(xcast))) {   # a vector: one covariate over k steps, or the covariates of one step
@@ -69,16 +66,20 @@ predict.coco <- function(object, k=1, number_simulations=1000,
     k_steps <- cocoForecastKSteps(object, k=k, number_simulations=number_simulations,
                        covariates=xcast, alpha=alpha,
                        decimals=decimals, 
-                       julia=julia)
-    k_steps[[1]] <- cocoForecastOneStep(object, max=max, epsilon=epsilon, xcast=xcast,
-                                        alpha=alpha,
-                                        decimals=decimals, julia=julia)[[1]]
+                       julia=julia, simulate_one_step_ahead=FALSE, max=max, epsilon=epsilon)
+    # Coconots.jl returns the exact step 1 itself for generic fits; the legacy Julia code and the
+    # RCPP backend simulate it, so it is replaced here
+    if (!(julia && !isTRUE(object$legacy))) {
+      k_steps[[1]] <- cocoForecastOneStep(object, max=max, epsilon=epsilon, xcast=xcast,
+                                          alpha=alpha,
+                                          decimals=decimals, julia=julia)[[1]]
+    }
     return(k_steps)
   } else {
     return(cocoForecastKSteps(object, k=k, number_simulations=number_simulations,
                               covariates=xcast, alpha=alpha,
                               decimals=decimals, 
-                              julia=julia))
+                              julia=julia, simulate_one_step_ahead=TRUE, max=max, epsilon=epsilon))
   }
 }
 
