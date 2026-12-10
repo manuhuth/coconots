@@ -2,7 +2,41 @@
 
 ## coconots (development version)
 
-### Julia backend for orders 1 to 4
+### S3 methods of the result classes
+
+- The result classes `coco`, `cocoBoot`, `cocoPit`, `cocoResid`,
+  `cocoScore`, `cocoSoc`, `cocoForecast` and `cocoForecastCollection`
+  have distinct `print`, `summary` and `plot` methods (see
+  [`?"coconots-methods"`](https://manuhuth.github.io/coconots/reference/coconots-methods.md)).
+  `print` writes a few lines of text and returns its argument invisibly
+  (`print` of `cocoPit`, `cocoResid` and `cocoForecastCollection` no
+  longer draws), `summary` returns an object of class `summary.<class>`
+  with the full tables (new elements `coefficients`, `aic`, `bic` of
+  `summary.coco` and `table` of the others), `plot` draws and `autoplot`
+  returns the `ggplot` object. New methods: `print`, `summary`, `plot`
+  and `autoplot` of `cocoScore` and `cocoSoc`, `print` of
+  `cocoForecast`. The duplicated definitions of `print.cocoPit` and
+  `print.cocoResid` are removed.
+
+- `cocoScore` returns an object of class `cocoScore` with the additional
+  element `obs.scores` (data frame of the logarithmic, quadratic and
+  ranked probability score of each scored observation; `NULL` for
+  `julia = TRUE`). The other elements are unchanged.
+
+- The text output uses the `cli` package (plain text where colour is not
+  supported); all plots share one theme and a colour-blind-safe palette.
+  `plot.coco` draws the fitted values, the Pearson residuals and their
+  autocorrelation in one figure (`patchwork`) and no longer waits for
+  input; its argument `interactive` is deprecated and ignored.
+  `autoplot.coco` accepts `which = "all"`.
+
+- The deprecated
+  [`ggplot2::aes_string`](https://ggplot2.tidyverse.org/reference/aes_.html)
+  is no longer used, and the package computes autocorrelations with
+  [`stats::acf`](https://rdrr.io/r/stats/acf.html) instead of
+  [`forecast::Acf`](https://pkg.robjhyndman.com/forecast/reference/Acf.html)/[`forecast::ggAcf`](https://pkg.robjhyndman.com/forecast/reference/autoplot.acf.html)
+  (same values); `forecast` is removed from the imports, `cli` and
+  `patchwork` are added. \## Julia backend for orders 1 to 4
 
 - `julia = TRUE` is available for all orders (Coconots.jl 0.3.0 or
   higher): `cocoReg`, `cocoSim`, `cocoScore`, `cocoPit`, `cocoResid`
@@ -12,30 +46,36 @@
   method with certificate, unit-root continuation, standard errors on
   the active face with `NA`, extra runs) and agrees with it to numerical
   precision (cross-backend tests in `test-julia-parity.R`).
+
 - `cocoReg(julia = TRUE, legacy = )` passes `legacy` to Coconots.jl
   (`legacy = TRUE`: the frozen order 1 and 2 code); `$legacy` of the fit
   reflects it. A Julia fit now stores `$status` (terminal state of the
   optimality check), also stored by RCPP fits, and raises the warnings
   of the Julia fit as R warnings with the same texts as the RCPP path.
+
 - The parameter layout is `lambda` first on both backends; the rotation
   of the parameter vector between R and Julia is removed
   (`cocoSim(julia = TRUE)`, the Julia fit, `julia_installed = TRUE`).
   `julia_installed = TRUE` builds the Julia handle for fits of any
   order.
+
 - `cocoScore`, `cocoPit`, `cocoBoot` and `predict` take the defaults of
   the RCPP backend on Julia too (`max_x` is the lower limit of a growing
   summation range, `J` bins, 1000 bootstrap replicates, the exact
   one-step distribution as step 1 of the k-step forecast unless
   `simulate_one_step_ahead = TRUE`). `cocoBoot` reads the replicates
   `acfs` of Coconots.jl; the envelope is computed in R on both backends.
+
 - [`installJuliaPackages()`](https://manuhuth.github.io/coconots/reference/installJuliaPackages.md)
   installs Coconots.jl 0.3 (minimum version 0.3.0). `JULIA_NUM_THREADS`
   is set to `coco_default_cores()` (physical cores minus one, bounded by
   the allocated CPUs) when the Julia session starts, if the variable is
   not set.
+
 - The workflow `julia-tests.yaml` installs the registered Coconots.jl;
   the repository variable `COCONOTS_JL_REF` or the input of a manual run
   selects a branch or tag of the GitHub repository instead.
+
 - Generic fit of order 2: the extra run from the start with 0.3 on the
   lag set {1, 2} when the fitted `alpha3` is at most 1e-8 is made for
   the Poisson model too (before: Generalized Poisson only), as in

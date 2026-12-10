@@ -39,6 +39,8 @@ Diagnostics, goodness-of-fit, scoring rules and model comparison.
   : Scoring Rule Based Model Assessment Procedure
 - [`cocoSoc()`](https://manuhuth.github.io/coconots/reference/cocoSoc.md)
   : Computes Scores for Various Models Maintaining a Common Sample
+- [`coconots-methods`](https://manuhuth.github.io/coconots/reference/coconots-methods.md)
+  : Print, summary and plot methods of the result classes
 
 ## Julia backend
 

@@ -32,9 +32,13 @@ cocoScore(coco, max_x = 50, julia = FALSE)
 
 ## Value
 
-an unclassed list with the elements `log.score`, `quad.score`,
-`rps.score` (the three scores, averaged over the in-sample predictions),
-`aic` and `bic`.
+an object of class `cocoScore`, a list with the elements `log.score`,
+`quad.score`, `rps.score` (the three scores, averaged over the in-sample
+predictions), `aic`, `bic` and `obs.scores`, a data frame with the three
+scores of every scored observation (columns `t`, `log`, `quad`, `rps`;
+`NULL` if the scores are computed with julia). `print` gives a short
+summary, `summary` the distribution of the per-observation scores and
+`plot` the scores over time.
 
 ## Details
 

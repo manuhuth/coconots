@@ -61,7 +61,9 @@ cocoSoc(
 
 ## Value
 
-A list of class `"cocoSoc"` containing:
+A list of class `"cocoSoc"` (with `print`, `summary` and `plot` methods:
+lowest criteria, table of all criteria, criteria across the orders)
+containing:
 
 - fits:
 

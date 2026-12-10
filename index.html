@@ -50,159 +50,141 @@
 </h1></div>
 <!-- badges: start -->
 
-<p>📖 <strong>Documentation:</strong> <a href="https://manuhuth.github.io/coconots/" class="uri">https://manuhuth.github.io/coconots/</a></p>
-<p>Functions to analyse time series consisting of low counts are provided. The focus in the current version is on practical models that can capture first and higher-order dependence based on the work of Joe (1996). Both equidispersed and overdispersed marginal distributions of data can be modelled. Regression effects can be included. Fast and efficient procedures for likelihood based inference and probabilistic forecasting are provided as well as useful tools for model validation and diagnostics.</p>
-<p><img src="reference/figures/functionality.png" alt="Overview of the functionality of coconots" width="70%"></p>
+<p>Simulation, estimation, validation and forecasting of convolution-closed models for time series of low counts.</p>
+<p>Documentation: <a href="https://manuhuth.github.io/coconots/" class="uri">https://manuhuth.github.io/coconots/</a></p>
 <div class="section level2">
-<h2 id="details">Details<a class="anchor" aria-label="anchor" href="#details"></a>
+<h2 id="overview">Overview<a class="anchor" aria-label="anchor" href="#overview"></a>
 </h2>
-<p><code><a href="reference/cocoSim.html">cocoSim()</a></code> simulates convolution-closed count time series models and <code><a href="reference/cocoReg.html">cocoReg()</a></code> fits them. The S3 method <code><a href="https://rdrr.io/r/stats/predict.html" class="external-link">predict()</a></code> computes k-step ahead forecasting distributions for a fitted model. <code><a href="reference/cocoBoot.html">cocoBoot()</a></code>, <code><a href="reference/cocoPit.html">cocoPit()</a></code>, <code><a href="reference/cocoScore.html">cocoScore()</a></code>, <code><a href="reference/cocoSoc.html">cocoSoc()</a></code> and <code><a href="reference/cocoResid.html">cocoResid()</a></code> provide routines for model assessment. The main usage of the package is illustrated in the help page of <code><a href="reference/cocoReg.html">cocoReg()</a></code>. Further examples are given in the help pages of the other functions.</p>
-<p>By default, the functions use a C++ implementation via Rcpp. Users with a Julia installation can instead run them in Julia by setting the argument <code>julia = TRUE</code>. This is most useful for <code><a href="reference/cocoReg.html">cocoReg()</a></code>, where the likelihood is evaluated numerically: the Julia backend uses automatic differentiation to obtain exact gradients, which can improve numerical stability and speed of convergence for complex models.</p>
-<p><code><a href="reference/cocoReg.html">cocoReg()</a></code> and <code><a href="reference/cocoSim.html">cocoSim()</a></code> support models of order 1 to 4; orders 3 and 4 are available on both backends. By default, <code><a href="reference/cocoReg.html">cocoReg()</a></code> fits all orders by the same generic implementation: box-constrained L-BFGS-B followed by an active-set Newton method with the exact Hessian. With <code>legacy = TRUE</code>, models of order 1 and 2 are fitted by the dedicated code of earlier versions. <code><a href="reference/dGP.html">dGP()</a></code> and <code><a href="reference/dGP.html">pGP()</a></code> evaluate the one-step transition probabilities and distribution function of the models of order 1 to 4.</p>
-<p>Both backends implement the same model and algorithm and agree to numerical precision in estimates, standard errors, scoring rules, PIT and forecasts; simulation based tools agree in distribution. Rcpp is the default, so that the package works without Julia. The Julia session uses <code>JULIA_NUM_THREADS</code> threads, by default the same number as the Rcpp backend (if the variable is not set when the session starts).</p>
+<p>coconots implements integer-valued autoregressive models with Poisson and generalized Poisson marginals of orders 1 to 4 (Joe, 1996; Jung and Tremayne, 2011). Both equidispersed and overdispersed counts can be modelled, and covariates enter through a link function. The package provides likelihood inference, tools for model assessment (probability integral transform, scoring rules, bootstrap autocorrelation, residuals) and probabilistic forecasts. Computations run on a C++ backend via Rcpp or, optionally, on a Julia backend (Coconots.jl). The two backends agree to numerical precision.</p>
+<p><img src="reference/figures/functionality.svg" alt="Overview of the functions of coconots" width="100%"></p>
 </div>
 <div class="section level2">
 <h2 id="model">Model<a class="anchor" aria-label="anchor" href="#model"></a>
 </h2>
-<p><img src="reference/figures/dgp.png" alt="Definition of the model" width="70%"></p>
+<p>Let <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>ℱ</mi><mrow><mi>t</mi><mo>−</mo><mn>1</mn></mrow></msub><annotation encoding="application/x-tex">\mathcal{F}_{t-1}</annotation></semantics></math> denote the history of the series up to time <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>t</mi><mo>−</mo><mn>1</mn></mrow><annotation encoding="application/x-tex">t-1</annotation></semantics></math>. A model of order <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>p</mi><annotation encoding="application/x-tex">p</annotation></semantics></math> decomposes each count into a part carried over from the past <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>p</mi><annotation encoding="application/x-tex">p</annotation></semantics></math> observations and an innovation,</p>
+<p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>X</mi><mi>t</mi></msub><mo>=</mo><mi>R</mi><mo stretchy="false" form="prefix">(</mo><msub><mi>ℱ</mi><mrow><mi>t</mi><mo>−</mo><mn>1</mn></mrow></msub><mo stretchy="false" form="postfix">)</mo><mo>+</mo><msub><mi>I</mi><mi>t</mi></msub><mo>,</mo></mrow><annotation encoding="application/x-tex">X_t = R(\mathcal{F}_{t-1}) + I_t,</annotation></semantics></math></p>
+<p>where <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>I</mi><mi>t</mi></msub><annotation encoding="application/x-tex">I_t</annotation></semantics></math> is independent of <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>ℱ</mi><mrow><mi>t</mi><mo>−</mo><mn>1</mn></mrow></msub><annotation encoding="application/x-tex">\mathcal{F}_{t-1}</annotation></semantics></math> and follows a Poisson distribution with mean <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>λ</mi><annotation encoding="application/x-tex">\lambda</annotation></semantics></math> or a generalized Poisson distribution with parameters <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>λ</mi><annotation encoding="application/x-tex">\lambda</annotation></semantics></math> and <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>η</mi><annotation encoding="application/x-tex">\eta</annotation></semantics></math>. The case <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>η</mi><mo>=</mo><mn>0</mn></mrow><annotation encoding="application/x-tex">\eta = 0</annotation></semantics></math> is the Poisson model. Consecutive counts share independent Poisson or generalized Poisson components; the carried-over part <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>R</mi><mo stretchy="false" form="prefix">(</mo><msub><mi>ℱ</mi><mrow><mi>t</mi><mo>−</mo><mn>1</mn></mrow></msub><mo stretchy="false" form="postfix">)</mo></mrow><annotation encoding="application/x-tex">R(\mathcal{F}_{t-1})</annotation></semantics></math> is the sum of the components that <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>X</mi><mi>t</mi></msub><annotation encoding="application/x-tex">X_t</annotation></semantics></math> shares with the previous <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>p</mi><annotation encoding="application/x-tex">p</annotation></semantics></math> counts. Its conditional distribution given the last <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>p</mi><annotation encoding="application/x-tex">p</annotation></semantics></math> counts depends on the autoregressive parameters <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>α</mi><annotation encoding="application/x-tex">\alpha</annotation></semantics></math>, one for each nonempty set of lags.</p>
+<p><img src="reference/figures/dgp.svg" alt="Data generating process: each count is the sum of a carried-over part and an innovation" width="100%"></p>
 </div>
 <div class="section level2">
 <h2 id="installation">Installation<a class="anchor" aria-label="anchor" href="#installation"></a>
 </h2>
-<p>The stable version of coconots is available from <a href="https://cran.r-project.org/package=coconots" class="external-link">CRAN</a>:</p>
+<p>The stable version is available from <a href="https://cran.r-project.org/package=coconots" class="external-link">CRAN</a>:</p>
 <div class="sourceCode" id="cb1"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/r/utils/install.packages.html" class="external-link">install.packages</a></span><span class="op">(</span><span class="st">"coconots"</span><span class="op">)</span></span></code></pre></div>
 <p>The development version can be installed from GitHub:</p>
 <div class="sourceCode" id="cb2"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="fu">devtools</span><span class="fu">::</span><span class="fu">install_github</span><span class="op">(</span><span class="st">"manuhuth/coconots"</span><span class="op">)</span></span></code></pre></div>
+<code class="sourceCode R"><span><span class="fu">pak</span><span class="fu">::</span><span class="fu"><a href="https://pak.r-lib.org/reference/pak.html" class="external-link">pak</a></span><span class="op">(</span><span class="st">"manuhuth/coconots"</span><span class="op">)</span></span>
+<span><span class="co"># or: remotes::install_github("manuhuth/coconots")</span></span></code></pre></div>
 </div>
 <div class="section level2">
-<h2 id="example-using-the-rcpp-implementation">Example using the Rcpp implementation<a class="anchor" aria-label="anchor" href="#example-using-the-rcpp-implementation"></a>
+<h2 id="example">Example<a class="anchor" aria-label="anchor" href="#example"></a>
 </h2>
-<p>The Rcpp implementation is the default. The regression results can be summarized using the <code><a href="https://rdrr.io/r/base/summary.html" class="external-link">summary()</a></code> function.</p>
+<p>A generalized Poisson model of order 2 is simulated, fitted and used for forecasting. The parameter vector is <code>(lambda, alpha1, alpha2, alpha3, eta)</code>.</p>
 <div class="sourceCode" id="cb3"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="kw"><a href="https://rdrr.io/r/base/library.html" class="external-link">library</a></span><span class="op">(</span><span class="va"><a href="https://github.com/manuhuth/coconots" class="external-link">coconots</a></span><span class="op">)</span></span>
-<span><span class="va">length</span> <span class="op">&lt;-</span> <span class="fl">500</span></span>
-<span></span>
-<span><span class="va">pars</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="fl">1</span>, <span class="fl">0.4</span>, <span class="fl">0.2</span><span class="op">)</span></span>
 <span><span class="fu"><a href="https://rdrr.io/r/base/Random.html" class="external-link">set.seed</a></span><span class="op">(</span><span class="fl">12345</span><span class="op">)</span></span>
-<span><span class="va">data</span> <span class="op">&lt;-</span> <span class="fu"><a href="reference/cocoSim.html">cocoSim</a></span><span class="op">(</span>order <span class="op">=</span> <span class="fl">1</span>, type <span class="op">=</span> <span class="st">"GP"</span>, par <span class="op">=</span> <span class="va">pars</span>,</span>
-<span>                length <span class="op">=</span> <span class="va">length</span><span class="op">)</span></span>
-<span><span class="va">coco</span> <span class="op">&lt;-</span> <span class="fu"><a href="reference/cocoReg.html">cocoReg</a></span><span class="op">(</span>order <span class="op">=</span> <span class="fl">1</span>, type <span class="op">=</span> <span class="st">"GP"</span>, data <span class="op">=</span> <span class="va">data</span><span class="op">)</span></span>
-<span><span class="fu"><a href="https://rdrr.io/r/base/summary.html" class="external-link">summary</a></span><span class="op">(</span><span class="va">coco</span><span class="op">)</span></span>
-<span><span class="co">#&gt; Coefficients:</span></span>
-<span><span class="co">#&gt;          Estimate   Std..Error         t</span></span>
-<span><span class="co">#&gt; lambda     1.1622       0.1060   10.9670</span></span>
-<span><span class="co">#&gt; alpha      0.3578       0.0426    8.3913</span></span>
-<span><span class="co">#&gt; eta        0.1849       0.0335    5.5115</span></span>
+<span><span class="va">data</span> <span class="op">&lt;-</span> <span class="fu"><a href="reference/cocoSim.html">cocoSim</a></span><span class="op">(</span>order <span class="op">=</span> <span class="fl">2</span>, type <span class="op">=</span> <span class="st">"GP"</span>, par <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="fl">1</span>, <span class="fl">0.25</span>, <span class="fl">0.15</span>, <span class="fl">0.2</span>, <span class="fl">0.2</span><span class="op">)</span>, length <span class="op">=</span> <span class="fl">500</span><span class="op">)</span></span>
+<span><span class="va">fit</span> <span class="op">&lt;-</span> <span class="fu"><a href="reference/cocoReg.html">cocoReg</a></span><span class="op">(</span>order <span class="op">=</span> <span class="fl">2</span>, type <span class="op">=</span> <span class="st">"GP"</span>, data <span class="op">=</span> <span class="va">data</span><span class="op">)</span></span>
+<span><span class="va">fit</span></span>
+<span><span class="co">#&gt; ── coco fit GP2 ────────────────────────────────────────────</span></span>
+<span><span class="co">#&gt; Model:          GP2 (Generalized Poisson, order 2)</span></span>
+<span><span class="co">#&gt; Observations:   500</span></span>
+<span><span class="co">#&gt; Parameters:     5</span></span>
+<span><span class="co">#&gt; Log-likelihood: -994.53</span></span>
+<span><span class="co">#&gt; AIC:            1999.06</span></span>
+<span><span class="co">#&gt; BIC:            2020.13</span></span>
+<span><span class="co">#&gt; Duration:       &lt; 0.01 seconds</span></span>
+<span><span class="co">#&gt; Use summary() for the coefficient table and plot() for diagnostics.</span></span>
+<span><span class="fu"><a href="https://rdrr.io/r/base/summary.html" class="external-link">summary</a></span><span class="op">(</span><span class="va">fit</span><span class="op">)</span></span>
+<span><span class="co">#&gt; ── Summary of the GP2 fit ──────────────────────────────────</span></span>
+<span><span class="co">#&gt; Model:        GP2 (Generalized Poisson, order 2)</span></span>
+<span><span class="co">#&gt; Observations: 500</span></span>
+<span><span class="co">#&gt; Covariates:   none</span></span>
 <span><span class="co">#&gt; </span></span>
-<span><span class="co">#&gt; Type: GP</span></span>
-<span><span class="co">#&gt; Order: 1</span></span>
+<span><span class="co">#&gt; Coefficients</span></span>
+<span><span class="co">#&gt;        Estimate Std. Error t value</span></span>
+<span><span class="co">#&gt; lambda   0.9870     0.1643    6.01</span></span>
+<span><span class="co">#&gt; alpha1   0.3027     0.0444    6.82</span></span>
+<span><span class="co">#&gt; alpha2   0.2541     0.0571    4.45</span></span>
+<span><span class="co">#&gt; alpha3   0.0960     0.0807    1.19</span></span>
+<span><span class="co">#&gt; eta      0.1556     0.0406    3.84</span></span>
 <span><span class="co">#&gt; </span></span>
-<span><span class="co">#&gt; Log-likelihood: -909.8025</span></span>
-<span><span class="co">#&gt; AIC: 1825.6051</span></span>
-<span><span class="co">#&gt; BIC: 1838.2489</span></span></code></pre></div>
-</div>
-<div class="section level2">
-<h2 id="example-using-the-julia-implementation">Example using the Julia implementation<a class="anchor" aria-label="anchor" href="#example-using-the-julia-implementation"></a>
-</h2>
-<p>The Julia functions require a working Julia installation. <code><a href="reference/installJuliaPackages.html">installJuliaPackages()</a></code> installs the Julia package Coconots.jl (version 0.3.0 or higher) and updates an older installed version. It needs to be run once.</p>
+<span><span class="co">#&gt; Log-likelihood: -994.53</span></span>
+<span><span class="co">#&gt; AIC:            1999.06</span></span>
+<span><span class="co">#&gt; BIC:            2020.13</span></span></code></pre></div>
+<p><code><a href="https://rdrr.io/r/graphics/plot.default.html" class="external-link">plot()</a></code> shows the fitted values, the Pearson residuals and their autocorrelation.</p>
 <div class="sourceCode" id="cb4"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="fu">coconots</span><span class="fu">::</span><span class="fu"><a href="reference/installJuliaPackages.html">installJuliaPackages</a></span><span class="op">(</span><span class="op">)</span></span>
-<span><span class="co">#&gt; Starting Julia ...</span></span></code></pre></div>
-<p>The Julia implementation is used by setting the argument <code>julia = TRUE</code>. The seed of the Julia random number generator is set via <code>julia_seed</code>, since <code><a href="https://rdrr.io/r/base/Random.html" class="external-link">set.seed()</a></code> does not affect Julia.</p>
+<code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/r/graphics/plot.default.html" class="external-link">plot</a></span><span class="op">(</span><span class="va">fit</span><span class="op">)</span></span></code></pre></div>
+<p><img src="reference/figures/README-fit_plot-1.png" width="90%" style="display: block; margin: auto;"></p>
+<p><code><a href="https://rdrr.io/r/stats/predict.html" class="external-link">predict()</a></code> returns the forecast distributions for the next <code>k</code> observations.</p>
 <div class="sourceCode" id="cb5"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="kw"><a href="https://rdrr.io/r/base/library.html" class="external-link">library</a></span><span class="op">(</span><span class="va"><a href="https://github.com/manuhuth/coconots" class="external-link">coconots</a></span><span class="op">)</span></span>
-<span><span class="va">length</span> <span class="op">&lt;-</span> <span class="fl">500</span></span>
-<span></span>
-<span><span class="va">pars</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="fl">1</span>, <span class="fl">0.3</span>, <span class="fl">0.01</span>, <span class="fl">0.2</span><span class="op">)</span></span>
-<span><span class="va">data</span> <span class="op">&lt;-</span> <span class="fu"><a href="reference/cocoSim.html">cocoSim</a></span><span class="op">(</span>order <span class="op">=</span> <span class="fl">2</span>, type <span class="op">=</span> <span class="st">"Poisson"</span>, par <span class="op">=</span> <span class="va">pars</span>, length <span class="op">=</span> <span class="va">length</span>,</span>
-<span>                julia <span class="op">=</span> <span class="cn">TRUE</span>, julia_seed <span class="op">=</span> <span class="fl">123</span><span class="op">)</span></span>
-<span><span class="va">coco</span> <span class="op">&lt;-</span> <span class="fu"><a href="reference/cocoReg.html">cocoReg</a></span><span class="op">(</span>order <span class="op">=</span> <span class="fl">2</span>, type <span class="op">=</span> <span class="st">"Poisson"</span>, data <span class="op">=</span> <span class="va">data</span>, julia <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span></span>
-<span><span class="co">#&gt; Warning: The estimate of alpha2 is close to the boundary. Standard errors are</span></span>
-<span><span class="co">#&gt; those of the model restricted to the active boundary face (boundary</span></span>
-<span><span class="co">#&gt; coefficients fixed) and are conditional on it.</span></span></code></pre></div>
+<code class="sourceCode R"><span><span class="va">fc</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/stats/predict.html" class="external-link">predict</a></span><span class="op">(</span><span class="va">fit</span>, k <span class="op">=</span> <span class="fl">3</span><span class="op">)</span></span>
+<span><span class="fu"><a href="https://rdrr.io/r/base/summary.html" class="external-link">summary</a></span><span class="op">(</span><span class="va">fc</span><span class="op">)</span></span>
+<span><span class="co">#&gt; ── Summary of the forecasts ────────────────────────────────</span></span>
+<span><span class="co">#&gt;          Mean Median Mode Interval</span></span>
+<span><span class="co">#&gt; step 1 3.1420      3    3   [0, 7]</span></span>
+<span><span class="co">#&gt; step 2 2.9440      3    2   [0, 7]</span></span>
+<span><span class="co">#&gt; step 3 3.0840      3    2   [0, 7]</span></span></code></pre></div>
+<div class="sourceCode" id="cb6"><pre class="downlit sourceCode r">
+<code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/r/graphics/plot.default.html" class="external-link">plot</a></span><span class="op">(</span><span class="va">fc</span><span class="op">)</span></span></code></pre></div>
+<p><img src="reference/figures/README-forecast_plot-1.png" width="80%" style="display: block; margin: auto;"></p>
 </div>
 <div class="section level2">
 <h2 id="model-assessment">Model assessment<a class="anchor" aria-label="anchor" href="#model-assessment"></a>
 </h2>
-<p>The package provides several tools for model assessment. A model fitted with the Rcpp implementation can also be assessed with the Julia implementation. For this, the fit must be created with <code>julia_installed = TRUE</code>, which stores a Julia-compatible copy of the fit. This is not necessary if the model was fitted with <code>julia = TRUE</code>.</p>
-<div class="sourceCode" id="cb6"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="kw"><a href="https://rdrr.io/r/base/library.html" class="external-link">library</a></span><span class="op">(</span><span class="va"><a href="https://github.com/manuhuth/coconots" class="external-link">coconots</a></span><span class="op">)</span></span>
-<span><span class="va">length</span> <span class="op">&lt;-</span> <span class="fl">500</span></span>
-<span></span>
-<span><span class="va">pars</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="fl">1</span>, <span class="fl">0.4</span><span class="op">)</span></span>
-<span><span class="fu"><a href="https://rdrr.io/r/base/Random.html" class="external-link">set.seed</a></span><span class="op">(</span><span class="fl">12345</span><span class="op">)</span></span>
-<span><span class="va">data</span> <span class="op">&lt;-</span> <span class="fu"><a href="reference/cocoSim.html">cocoSim</a></span><span class="op">(</span>order <span class="op">=</span> <span class="fl">1</span>, type <span class="op">=</span> <span class="st">"Poisson"</span>, par <span class="op">=</span> <span class="va">pars</span>, length <span class="op">=</span> <span class="va">length</span><span class="op">)</span></span>
-<span><span class="va">coco</span> <span class="op">&lt;-</span> <span class="fu"><a href="reference/cocoReg.html">cocoReg</a></span><span class="op">(</span>order <span class="op">=</span> <span class="fl">1</span>, type <span class="op">=</span> <span class="st">"Poisson"</span>, data <span class="op">=</span> <span class="va">data</span>,</span>
-<span>                julia_installed<span class="op">=</span><span class="cn">TRUE</span><span class="op">)</span></span>
-<span><span class="op">(</span><span class="va">scores</span> <span class="op">&lt;-</span> <span class="fu"><a href="reference/cocoScore.html">cocoScore</a></span><span class="op">(</span><span class="va">coco</span>, julia <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span><span class="op">)</span></span>
-<span><span class="co">#&gt; $log.score</span></span>
-<span><span class="co">#&gt; [1] 1.562459</span></span>
-<span><span class="co">#&gt; </span></span>
-<span><span class="co">#&gt; $quad.score</span></span>
-<span><span class="co">#&gt; [1] -0.2410164</span></span>
-<span><span class="co">#&gt; </span></span>
-<span><span class="co">#&gt; $rps.score</span></span>
-<span><span class="co">#&gt; [1] 0.6633317</span></span>
-<span><span class="co">#&gt; </span></span>
-<span><span class="co">#&gt; $aic</span></span>
-<span><span class="co">#&gt; [1] 1563.334</span></span>
-<span><span class="co">#&gt; </span></span>
-<span><span class="co">#&gt; $bic</span></span>
-<span><span class="co">#&gt; [1] 1571.764</span></span>
-<span><span class="va">pit</span> <span class="op">&lt;-</span> <span class="fu"><a href="reference/cocoPit.html">cocoPit</a></span><span class="op">(</span><span class="va">coco</span>, julia <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span></span>
-<span><span class="fu"><a href="https://rdrr.io/r/graphics/plot.default.html" class="external-link">plot</a></span><span class="op">(</span><span class="va">pit</span><span class="op">)</span></span>
-<span><span class="co">#&gt; Warning: `aes_string()` was deprecated in ggplot2 3.0.0.</span></span>
-<span><span class="co">#&gt; ℹ Please use tidy evaluation idioms with `aes()`.</span></span>
-<span><span class="co">#&gt; ℹ See also `vignette("ggplot2-in-packages")` for more information.</span></span>
-<span><span class="co">#&gt; ℹ The deprecated feature was likely used in the coconots package.</span></span>
-<span><span class="co">#&gt;   Please report the issue at &lt;https://github.com/manuhuth/coconots/issues&gt;.</span></span>
-<span><span class="co">#&gt; This warning is displayed once per session.</span></span>
-<span><span class="co">#&gt; Call `lifecycle::last_lifecycle_warnings()` to see where this warning was</span></span>
-<span><span class="co">#&gt; generated.</span></span></code></pre></div>
-<p><img src="reference/figures/README-example_assessment-1.png" width="70%"></p>
+<p>The probability integral transform, the scoring rules and a parametric bootstrap envelope for the sample autocorrelation of the data check a fitted model against the data.</p>
 <div class="sourceCode" id="cb7"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="va">boot</span> <span class="op">&lt;-</span> <span class="fu"><a href="reference/cocoBoot.html">cocoBoot</a></span><span class="op">(</span><span class="va">coco</span>, julia <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span></span>
-<span><span class="fu"><a href="https://rdrr.io/r/graphics/plot.default.html" class="external-link">plot</a></span><span class="op">(</span><span class="va">boot</span><span class="op">)</span></span></code></pre></div>
-<p><img src="reference/figures/README-example_assessment-2.png" width="70%"></p>
+<code class="sourceCode R"><span><span class="va">pit</span> <span class="op">&lt;-</span> <span class="fu"><a href="reference/cocoPit.html">cocoPit</a></span><span class="op">(</span><span class="va">fit</span><span class="op">)</span></span>
+<span><span class="va">boot</span> <span class="op">&lt;-</span> <span class="fu"><a href="reference/cocoBoot.html">cocoBoot</a></span><span class="op">(</span><span class="va">fit</span><span class="op">)</span></span>
+<span><span class="fu"><a href="reference/cocoScore.html">cocoScore</a></span><span class="op">(</span><span class="va">fit</span><span class="op">)</span></span>
+<span><span class="co">#&gt; ── cocoScore: GP2 ──────────────────────────────────────────</span></span>
+<span><span class="co">#&gt; Model:                    GP2 (Generalized Poisson, order 2)</span></span>
+<span><span class="co">#&gt; Scored observations:      498</span></span>
+<span><span class="co">#&gt; Logarithmic score:        1.9970</span></span>
+<span><span class="co">#&gt; Quadratic score:          -0.1620</span></span>
+<span><span class="co">#&gt; Ranked probability score: 1.0397</span></span>
+<span><span class="co">#&gt; AIC:                      1999.06</span></span>
+<span><span class="co">#&gt; BIC:                      2020.13</span></span>
+<span><span class="co">#&gt; Use summary() for the distribution of the scores and plot() for the scores over time.</span></span>
+<span><span class="fu"><a href="https://rdrr.io/r/graphics/plot.default.html" class="external-link">plot</a></span><span class="op">(</span><span class="va">pit</span><span class="op">)</span></span></code></pre></div>
+<p><img src="reference/figures/README-assessment-1.png" width="80%" style="display: block; margin: auto;"></p>
 <div class="sourceCode" id="cb8"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="va">forecast</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/stats/predict.html" class="external-link">predict</a></span><span class="op">(</span><span class="va">coco</span>, k<span class="op">=</span><span class="fl">3</span>, julia <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span></span>
-<span><span class="fu"><a href="https://rdrr.io/r/graphics/plot.default.html" class="external-link">plot</a></span><span class="op">(</span><span class="va">forecast</span><span class="op">)</span> <span class="co">#plot all k forecasts</span></span></code></pre></div>
-<p><img src="reference/figures/README-example_assessment-3.png" width="70%"></p>
-<div class="sourceCode" id="cb9"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/r/graphics/plot.default.html" class="external-link">plot</a></span><span class="op">(</span><span class="va">forecast</span><span class="op">[[</span><span class="fl">1</span><span class="op">]</span><span class="op">]</span><span class="op">)</span> <span class="co">#plot density of one-step ahead forecast</span></span></code></pre></div>
-<p><img src="reference/figures/README-example_assessment-4.png" width="70%"></p>
-<div class="sourceCode" id="cb10"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="va">resid</span> <span class="op">&lt;-</span> <span class="fu"><a href="reference/cocoResid.html">cocoResid</a></span><span class="op">(</span><span class="va">coco</span><span class="op">)</span></span>
-<span><span class="fu"><a href="https://rdrr.io/r/graphics/plot.default.html" class="external-link">plot</a></span><span class="op">(</span><span class="va">resid</span><span class="op">)</span></span></code></pre></div>
-<p><img src="reference/figures/README-example_assessment-5.png" width="70%"></p>
+<code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/r/graphics/plot.default.html" class="external-link">plot</a></span><span class="op">(</span><span class="va">boot</span><span class="op">)</span></span></code></pre></div>
+<p><img src="reference/figures/README-assessment-2.png" width="80%" style="display: block; margin: auto;"></p>
 </div>
 <div class="section level2">
-<h2 id="compare-models">Compare models<a class="anchor" aria-label="anchor" href="#compare-models"></a>
+<h2 id="model-comparison">Model comparison<a class="anchor" aria-label="anchor" href="#model-comparison"></a>
 </h2>
-<p><code><a href="reference/cocoSoc.html">cocoSoc()</a></code> fits the Poisson and generalized Poisson models of the orders given in <code>order</code> (default 1 and 2, up to 4) to the same data and tabulates the scoring rules for model selection.</p>
-<div class="sourceCode" id="cb11"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="kw"><a href="https://rdrr.io/r/base/library.html" class="external-link">library</a></span><span class="op">(</span><span class="va"><a href="https://github.com/manuhuth/coconots" class="external-link">coconots</a></span><span class="op">)</span></span>
-<span><span class="va">length</span> <span class="op">&lt;-</span> <span class="fl">500</span></span>
-<span></span>
-<span><span class="va">pars</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="fl">1.3</span>, <span class="fl">0.25</span>, <span class="fl">0.03</span>, <span class="fl">0.2</span>, <span class="fl">0.3</span><span class="op">)</span></span>
-<span><span class="fu"><a href="https://rdrr.io/r/base/Random.html" class="external-link">set.seed</a></span><span class="op">(</span><span class="fl">12345</span><span class="op">)</span></span>
-<span><span class="va">data</span> <span class="op">&lt;-</span> <span class="fu"><a href="reference/cocoSim.html">cocoSim</a></span><span class="op">(</span>order <span class="op">=</span> <span class="fl">2</span>, type <span class="op">=</span> <span class="st">"GP"</span>, par <span class="op">=</span> <span class="va">pars</span>, length <span class="op">=</span> <span class="va">length</span><span class="op">)</span></span>
-<span><span class="va">soc</span> <span class="op">&lt;-</span> <span class="fu"><a href="reference/cocoSoc.html">cocoSoc</a></span><span class="op">(</span><span class="va">data</span>, julia <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span></span>
-<span><span class="co">#&gt; [1] "Computing PAR1 model."</span></span>
-<span><span class="co">#&gt; [1] "Computing PAR2 model."</span></span>
-<span><span class="co">#&gt; Warning: The estimate of alpha3 is close to the boundary. Standard errors are</span></span>
-<span><span class="co">#&gt; those of the model restricted to the active boundary face (boundary</span></span>
-<span><span class="co">#&gt; coefficients fixed) and are conditional on it.</span></span>
-<span><span class="co">#&gt; [1] "Computing GP1 model."</span></span>
-<span><span class="co">#&gt; [1] "Computing GP2 model."</span></span>
+<p><code><a href="reference/cocoSoc.html">cocoSoc()</a></code> fits Poisson and generalized Poisson models of the given orders to the same data and tabulates information criteria and scoring rules. Warnings about estimates on the boundary of the parameter space, which occur for the higher orders, are suppressed here.</p>
+<div class="sourceCode" id="cb9"><pre class="downlit sourceCode r">
+<code class="sourceCode R"><span><span class="va">soc</span> <span class="op">&lt;-</span> <span class="fu"><a href="reference/cocoSoc.html">cocoSoc</a></span><span class="op">(</span><span class="va">data</span>, order <span class="op">=</span> <span class="fl">1</span><span class="op">:</span><span class="fl">3</span>, print.progress <span class="op">=</span> <span class="cn">FALSE</span><span class="op">)</span></span>
 <span><span class="fu"><a href="https://rdrr.io/r/base/summary.html" class="external-link">summary</a></span><span class="op">(</span><span class="va">soc</span><span class="op">)</span></span>
-<span><span class="co">#&gt;            Logarithmic Score   Quadratic Score   Ranked Probability Score</span></span>
-<span><span class="co">#&gt; 1   PAR1            2.290670        -0.1232885                   1.330869</span></span>
-<span><span class="co">#&gt; 2   PAR2            2.281239        -0.1255161                   1.319817</span></span>
-<span><span class="co">#&gt; 3    GP1            2.198660        -0.1324198                   1.304024</span></span>
-<span><span class="co">#&gt; 4    GP2            2.191422        -0.1340326                   1.293754</span></span></code></pre></div>
+<span><span class="co">#&gt; ── Summary of the cocoSoc model comparison ─────────────────</span></span>
+<span><span class="co">#&gt;      Log score Quad score     RPS      AIC      BIC</span></span>
+<span><span class="co">#&gt; PAR1    2.0555    -0.1535  1.0777  2047.19  2055.61</span></span>
+<span><span class="co">#&gt; PAR2    2.0176    -0.1597  1.0441  2013.51  2030.37</span></span>
+<span><span class="co">#&gt; PAR3    2.0133    -0.1600  1.0408  2017.26  2050.98</span></span>
+<span><span class="co">#&gt; GP1     2.0313    -0.1560  1.0727  2025.12  2037.75</span></span>
+<span><span class="co">#&gt; GP2     1.9974    -0.1620  1.0405 1995.39* 2016.46*</span></span>
+<span><span class="co">#&gt; GP3    1.9947*   -0.1622* 1.0370*  2000.76  2038.69</span></span>
+<span><span class="co">#&gt; RPS: ranked probability score; * lowest value of the criterion</span></span></code></pre></div>
+</div>
+<div class="section level2">
+<h2 id="julia-backend">Julia backend<a class="anchor" aria-label="anchor" href="#julia-backend"></a>
+</h2>
+<p>The Julia backend requires a Julia installation. <code><a href="reference/installJuliaPackages.html">installJuliaPackages()</a></code> installs Coconots.jl and needs to be run once. The backend is selected with <code>julia = TRUE</code>. The random number generator of Julia is seeded with <code>julia_seed</code>, since <code><a href="https://rdrr.io/r/base/Random.html" class="external-link">set.seed()</a></code> does not affect it.</p>
+<div class="sourceCode" id="cb10"><pre class="downlit sourceCode r">
+<code class="sourceCode R"><span><span class="fu"><a href="reference/installJuliaPackages.html">installJuliaPackages</a></span><span class="op">(</span><span class="op">)</span></span>
+<span><span class="va">data</span> <span class="op">&lt;-</span> <span class="fu"><a href="reference/cocoSim.html">cocoSim</a></span><span class="op">(</span>order <span class="op">=</span> <span class="fl">2</span>, type <span class="op">=</span> <span class="st">"GP"</span>, par <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="fl">1</span>, <span class="fl">0.25</span>, <span class="fl">0.15</span>, <span class="fl">0.2</span>, <span class="fl">0.2</span><span class="op">)</span>,</span>
+<span>                length <span class="op">=</span> <span class="fl">500</span>, julia <span class="op">=</span> <span class="cn">TRUE</span>, julia_seed <span class="op">=</span> <span class="fl">123</span><span class="op">)</span></span>
+<span><span class="va">fit</span> <span class="op">&lt;-</span> <span class="fu"><a href="reference/cocoReg.html">cocoReg</a></span><span class="op">(</span>order <span class="op">=</span> <span class="fl">2</span>, type <span class="op">=</span> <span class="st">"GP"</span>, data <span class="op">=</span> <span class="va">data</span>, julia <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span></span></code></pre></div>
+</div>
+<div class="section level2">
+<h2 id="references">References<a class="anchor" aria-label="anchor" href="#references"></a>
+</h2>
+<p>Joe, H. (1996). Time series models with univariate margins in the convolution-closed infinitely divisible class. <em>Journal of Applied Probability</em>, 33(3), 664-677.</p>
+<p>Jung, R. C. and Tremayne, A. R. (2011). Useful models for time series of counts or simply wrong ones? <em>AStA Advances in Statistical Analysis</em>, 95, 59-91.</p>
 </div>
 </div>
   </main><aside class="col-md-3"><div class="links">

@@ -62,7 +62,7 @@ which is extended until the predictive pmf carries a mass of at least 1 - 1e-10 
 </dl></div>
     <div class="section level2">
     <h2 id="value">Value<a class="anchor" aria-label="anchor" href="#value"></a></h2>
-    <p>an unclassed list with the elements <code>log.score</code>, <code>quad.score</code>, <code>rps.score</code> (the three scores, averaged over the in-sample predictions), <code>aic</code> and <code>bic</code>.</p>
+    <p>an object of class <code>cocoScore</code>, a list with the elements <code>log.score</code>, <code>quad.score</code>, <code>rps.score</code> (the three scores, averaged over the in-sample predictions), <code>aic</code>, <code>bic</code> and <code>obs.scores</code>, a data frame with the three scores of every scored observation (columns <code>t</code>, <code>log</code>, <code>quad</code>, <code>rps</code>; <code>NULL</code> if the scores are computed with julia). <code>print</code> gives a short summary, <code>summary</code> the distribution of the per-observation scores and <code>plot</code> the scores over time.</p>
     </div>
     <div class="section level2">
     <h2 id="details">Details<a class="anchor" aria-label="anchor" href="#details"></a></h2>

@@ -98,9 +98,4 @@ fit <- cocoReg(order = 1, type = "Poisson", data = data)
 # bootstrap model assessment - R implementation
 boot_r <- cocoBoot(fit, rep.Bootstrap=400)
 plot(boot_r)
-#> Warning: `aes_string()` was deprecated in ggplot2 3.0.0.
-#> ℹ Please use tidy evaluation idioms with `aes()`.
-#> ℹ See also `vignette("ggplot2-in-packages")` for more information.
-#> ℹ The deprecated feature was likely used in the coconots package.
-#>   Please report the issue at <https://github.com/manuhuth/coconots/issues>.
 ```
