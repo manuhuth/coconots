@@ -44,9 +44,11 @@ $$X_t = R(\mathcal{F}_{t-1}) + I_t,$$
 where $I_t$ is independent of $\mathcal{F}_{t-1}$ and follows a Poisson
 distribution with mean $\lambda$ or a generalized Poisson distribution
 with parameters $\lambda$ and $\eta$. The case $\eta = 0$ is the Poisson
-model. The carried-over part $R(\mathcal{F}_{t-1})$ is a sum of
-components with Poisson or generalized Poisson distributions whose rates
-are given by autoregressive parameters $\alpha$.
+model. Consecutive counts share independent Poisson or generalized
+Poisson components; the carried-over part $R(\mathcal{F}_{t-1})$ is the
+sum of the components that $X_t$ shares with the previous $p$ counts.
+Its conditional distribution given the last $p$ counts depends on the
+autoregressive parameters $\alpha$, one for each nonempty set of lags.
 
 <img src="man/figures/dgp.svg" alt="Data generating process: each count is the sum of a carried-over part and an innovation" width="100%" />
 
@@ -85,7 +87,7 @@ fit
 #> Log-likelihood: -994.53
 #> AIC:            1999.06
 #> BIC:            2020.13
-#> Duration:       0.00 seconds
+#> Duration:       < 0.01 seconds
 #> Use summary() for the coefficient table and plot() for diagnostics.
 summary(fit)
 #> ── Summary of the GP2 fit ──────────────────────────────────
@@ -136,8 +138,9 @@ plot(fc)
 
 ## Model assessment
 
-The probability integral transform, the bootstrap autocorrelation of the
-residuals and the scoring rules check a fitted model against the data.
+The probability integral transform, the scoring rules and a parametric
+bootstrap envelope for the sample autocorrelation of the data check a
+fitted model against the data.
 
 ``` r
 pit <- cocoPit(fit)

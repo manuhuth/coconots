@@ -141,7 +141,10 @@ coco_pmf_range <- function(x, p, lower = NULL, upper = NULL, tol = 1e-3) {
   c(max(0, min(lo, if (!is.null(lower)) lower - 1)), max(hi, if (!is.null(upper)) upper + 1))
 }
 
-coco_fmt_secs <- function(d) sprintf("%.2f seconds", as.numeric(d, units = "secs"))
+coco_fmt_secs <- function(d) {
+  s <- as.numeric(d, units = "secs")
+  if (is.finite(s) && s < 0.01) "< 0.01 seconds" else sprintf("%.2f seconds", s)
+}
 
 coco_ic <- function(fit) {
   k <- length(fit$par)
