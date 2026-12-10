@@ -4,10 +4,22 @@
 # skip_on_cran() / skip_if_no_julia() guarded tests actually execute. The
 # matrix covers the supported Julia versions on all three platforms, including
 # Windows (the previous setup-julia@v1 failure mode, fixed in @v2).
+#
+# Coconots.jl: by default the registered release (0.3.x). To test an unreleased branch or tag of
+# Coconots.jl, set the repository variable COCONOTS_JL_REF (Settings > Secrets and variables >
+# Actions > Variables) to the ref, or give it as the input coconots_jl_ref of a manual run
+# (Actions > julia-tests > Run workflow). The package is then installed from the GitHub repository
+# manuhuth/Coconots.jl at that ref.
 on:
   push:
     branches: [main, master]
   pull_request:
+  workflow_dispatch:
+    inputs:
+      coconots_jl_ref:
+        description: 'Branch, tag or commit of manuhuth/Coconots.jl to test (empty: registered release)'
+        required: false
+        default: ''
 
 name: julia-tests
 
@@ -40,6 +52,7 @@ jobs:
       R_KEEP_PKG_SOURCE: yes
       NOT_CRAN: true
       JULIA_PKG_USE_CLI_GIT: true
+      COCONOTS_JL_REF: ${{ github.event.inputs.coconots_jl_ref || vars.COCONOTS_JL_REF }}
 
     steps:
       - uses: actions/checkout@v7
@@ -61,7 +74,12 @@ jobs:
         run: |
           julia --color=yes -e '
             using Pkg
-            Pkg.add(url = "https://github.com/manuhuth/Coconots.jl")
+            ref = get(ENV, "COCONOTS_JL_REF", "")
+            if isempty(ref)
+              Pkg.add(name = "Coconots", version = "0.3")
+            else
+              Pkg.add(url = "https://github.com/manuhuth/Coconots.jl", rev = ref)
+            end
             using Coconots
           '
 

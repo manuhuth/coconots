@@ -11,6 +11,9 @@
 #
 # Setting COCONOTS_SKIP_JULIA_TESTS=true forces a skip without touching Julia
 # at all (used by the pure R-CMD-check matrix for a deterministic, fast run).
+# Julia threads of the tests: at most 2 (JuliaConnectoR reads the variable when it starts Julia)
+if (identical(Sys.getenv("JULIA_NUM_THREADS"), "")) Sys.setenv(JULIA_NUM_THREADS = "2")
+
 skip_if_no_julia <- function() {
   if (identical(tolower(Sys.getenv("COCONOTS_SKIP_JULIA_TESTS")), "true")) {
     testthat::skip("Julia integration tests disabled via COCONOTS_SKIP_JULIA_TESTS")

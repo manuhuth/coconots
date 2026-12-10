@@ -217,8 +217,6 @@ test_that("cocoSim for orders 3 and 4 is reproducible and has the requested leng
                "sum")
   expect_error(cocoSim(order = 3, type = "Poisson", par = c(0.8, 0.5, rep(0.01, 6)),
                        length = 20), "negative component rate")
-  expect_error(cocoSim(order = 3, type = "Poisson", par = par3[-9], length = 20, julia = TRUE),
-               "not yet available")
   expect_error(cocoReg(type = "Poisson", order = 5, data = rpois(100, 5)), "must be 1, 2, 3 or 4")
 })
 
@@ -258,9 +256,6 @@ test_that("box-constrained fit of order 3: interior optimum, certified", {
   expect_identical(unname(fit[["inv hessian"]]), solve(unname(fit$hessian)))
   # interior optimum: the gradient vanishes (certified stationarity)
   expect_lt(max(abs(fit$gradient)), 1e-2)
-  expect_error(cocoScore(fit, julia = TRUE), "not yet available")
-  expect_error(predict(fit, julia = TRUE), "not yet available")
-  expect_error(cocoReg(type = "Poisson", order = 3, data = x, julia = TRUE), "not yet available")
 })
 
 test_that("the stationary start has the stationary marginal law", {

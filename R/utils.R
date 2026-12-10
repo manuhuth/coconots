@@ -219,8 +219,8 @@ getJuliaValue <- function(julia_dict, key) {
 #' starts single-threaded unless JULIA_NUM_THREADS is set when it is spawned.
 #' JuliaConnectoR reads the environment variable at start-up, so this must run
 #' before the first `juliaEval`/`juliaCall` of the session. Defaults to the
-#' number of physical cores minus one (leaving one core free for R and the
-#' system); a pre-existing JULIA_NUM_THREADS setting (e.g. from .Renviron or
+#' coco_default_cores() (physical cores minus one, at most the CPUs allocated to the process,
+#' at most 2 while _R_CHECK_LIMIT_CORES_ is set), the threads of the default RCPP backend; a pre-existing JULIA_NUM_THREADS setting (e.g. from .Renviron or
 #' the shell) is never overridden. Has no effect on an already-running Julia
 #' session.
 #'
@@ -231,16 +231,7 @@ set_julia_threads <- function() {
   if (!identical(existing, "")) {
     return(invisible(existing))
   }
-  cores <- tryCatch(parallel::detectCores(logical = FALSE),
-                    error = function(e) NA_integer_)
-  if (is.na(cores) || cores < 1L) {
-    cores <- tryCatch(parallel::detectCores(logical = TRUE),
-                      error = function(e) NA_integer_)
-  }
-  if (is.na(cores) || cores < 1L) {
-    return(invisible(NULL))
-  }
-  threads <- max(1L, cores - 1L)
+  threads <- coco_default_cores()
   Sys.setenv(JULIA_NUM_THREADS = as.character(threads))
   invisible(threads)
 }
@@ -623,17 +614,6 @@ coco_ad_derivs <- function(par, data, type, order, seasonality, xreg = NULL,
   likelihoodAD(as.numeric(par), as.integer(order), identical(type, "GP"), data,
                as.integer(seasonality[1]), as.integer(seasonality[2]), xreg,
                link_function, as.integer(deriv))
-}
-
-#' Stop if the julia backend is requested for a fitted model of order 3 or 4,
-#' for which only the RCPP backend is available.
-#' @noRd
-coco_check_order_supported <- function(coco, fun, julia = FALSE) {
-  if (isTRUE(julia) && !is.null(coco$order) && coco$order > 2) {
-    stop(sprintf("%s is not yet available for models of order %d with julia = TRUE.",
-                 fun, coco$order), call. = FALSE)
-  }
-  invisible(NULL)
 }
 
 #' @noRd

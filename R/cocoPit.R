@@ -5,7 +5,7 @@
 #' @param coco An object of class coco
 #' @param J Number of bins for the histogram (default: 10)
 #' @param conf.alpha Significance level for the confidence intervals (default: 0.05)
-#' @param julia  if TRUE, the PIT is computed with \proglang{julia} (default: FALSE). Not available for orders 3 and 4 (error). It takes effect only if the fit contains the \proglang{julia} handle (fitted with \code{julia = TRUE} or \code{julia_installed = TRUE}); otherwise the \proglang{R}/C++ code is used.
+#' @param julia  if TRUE, the PIT is computed with \proglang{julia} (default: FALSE). All orders are available; \code{J} is the number of bins as on the RCPP backend. It takes effect only if the fit contains the \proglang{julia} handle (fitted with \code{julia = TRUE} or \code{julia_installed = TRUE}); otherwise the \proglang{R}/C++ code is used.
 #' @return an object of class cocoPit. It contains the probability integral
 #' transform values,  p-value of the chi-square goodness of fit test and information on the model specifications.
 #' @details The adequacy of a distributional assumption for a model is assessed by
@@ -43,7 +43,6 @@
 #' @export
 
 cocoPit <- function(coco, J = 10, conf.alpha = 0.05, julia=FALSE) {
-  coco_check_order_supported(coco, "cocoPit", julia)
   start.time <- Sys.time()
   # conf.alpha is used directly below: the R branch assigns the model
   # parameter alpha (order 1), which must not replace the confidence level
@@ -61,7 +60,9 @@ cocoPit <- function(coco, J = 10, conf.alpha = 0.05, julia=FALSE) {
     data <- coco$ts
     par <- coco$par
     addJuliaFunctions()
-    coco_pit <- JuliaConnectoR::juliaGet( JuliaConnectoR::juliaCall("cocoPit", coco$julia_reg, J))
+    # J bins (n_bins of Coconots.jl); the PIT values and bin edges are read by key
+    coco_pit <- JuliaConnectoR::juliaGet(JuliaConnectoR::juliaLet(
+      'cocoPit(fit; n_bins = J)', fit = coco$julia_reg, J = as.integer(J)))
     J_test <- J
     u <- getJuliaValue(coco_pit, "bins")
     d <- getJuliaValue(coco_pit, "Pit_values")

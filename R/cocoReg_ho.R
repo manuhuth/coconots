@@ -692,10 +692,11 @@ cocoReg_ho <- function(type, order, data, xreg = NULL, start = NULL, b.beta = -1
                        maxit = 200L, gate = nt$value - 1e-6 * abs(nt$value))
       if (!is.null(nt1) && better(nt1, nt)) nt <- nt1
     }
-    # (3) Generalized Poisson order 2 with the coefficient of the lag set {1, 2} at 0: a second local maximum with that
-    # coefficient and eta positive occurred in 2 of 102 such fits of a simulation experiment (and none in the other 456
-    # fits); one more run (full, not gated) from a start with 0.3 on that set, kept if it ends below the value of the fit
-    if (gp && p == 2L && nt$par[ia[nU]] <= 1e-8) {
+    # (3) Order 2 (Generalized Poisson and Poisson) with the coefficient of the lag set {1, 2} at 0: for the Generalized
+    # Poisson model a second local maximum with that coefficient and eta positive occurred in 2 of 102 such fits of a
+    # simulation experiment (and none in the other 456 fits); the run is made for the Poisson model too. One more run
+    # (full, not gated) from a start with 0.3 on that set, kept if it ends below the value of the fit
+    if (p == 2L && nt$par[ia[nU]] <= 1e-8) {
       nt1 <- run_start(tryCatch(coco_ho_start(y, p, gp, X, link_function, b.beta, top = TRUE), error = function(e) NULL))
       if (!is.null(nt1) && better(nt1, nt)) nt <- nt1
     }
@@ -815,5 +816,5 @@ cocoReg_ho <- function(type, order, data, xreg = NULL, start = NULL, b.beta = -1
        "se" = se, "ts" = data, "type" = type, "order" = order, cov = xreg,
        "seasonality" = c(1, 2), "likelihood" = -fit_nat$value,
        "duration" = Sys.time() - start_time, julia_reg = NULL,
-       "link_function" = link_function, "legacy" = FALSE)
+       "link_function" = link_function, "legacy" = FALSE, "status" = nt$status)
 }

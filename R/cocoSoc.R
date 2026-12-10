@@ -7,10 +7,9 @@
 #' @param print.progress A logical value indicating whether to print progress messages (Default: `TRUE`).
 #' @param max_x_score An integer which is used as the maximum count for the computation
 #'  of the score (default: `50`)
-#' @param order The model orders to fit, a subset of 1 to 4 (default: `1:2`). Orders 3 and 4 are
-#' available on the RCPP backend only.
-#' @param julia if TRUE, \code{cocoSoc} is run with \proglang{julia} (default: FALSE); not available for orders 3 and 4.
-#' @param legacy logical, passed to `cocoReg`: if TRUE, the orders 1 and 2 are fitted by the dedicated implementation (default: FALSE; not available for orders 3 and 4).
+#' @param order The model orders to fit, a subset of 1 to 4 (default: `1:2`).
+#' @param julia if TRUE, \code{cocoSoc} is run with \proglang{julia} (default: FALSE).
+#' @param legacy logical, passed to `cocoReg`: if TRUE, the orders 1 and 2 are fitted by the dedicated implementation (default: FALSE; an error for orders 3 and 4).
 #' @param ... Additional arguments to be passed to the `cocoReg` function (for example `xreg`, `link_function`, `cores`).
 #' 
 #' @author Manuel Huth

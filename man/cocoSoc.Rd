@@ -25,12 +25,11 @@ cocoSoc(
 \item{max_x_score}{An integer which is used as the maximum count for the computation
 of the score (default: \code{50})}
 
-\item{julia}{if TRUE, \code{cocoSoc} is run with \proglang{julia} (default: FALSE); not available for orders 3 and 4.}
+\item{julia}{if TRUE, \code{cocoSoc} is run with \proglang{julia} (default: FALSE).}
 
-\item{order}{The model orders to fit, a subset of 1 to 4 (default: \code{1:2}). Orders 3 and 4 are
-available on the RCPP backend only.}
+\item{order}{The model orders to fit, a subset of 1 to 4 (default: \code{1:2}).}
 
-\item{legacy}{logical, passed to \code{cocoReg}: if TRUE, the orders 1 and 2 are fitted by the dedicated implementation (default: FALSE; not available for orders 3 and 4).}
+\item{legacy}{logical, passed to \code{cocoReg}: if TRUE, the orders 1 and 2 are fitted by the dedicated implementation (default: FALSE; an error for orders 3 and 4).}
 
 \item{...}{Additional arguments to be passed to the \code{cocoReg} function (for example \code{xreg}, \code{link_function}, \code{cores}).}
 }

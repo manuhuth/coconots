@@ -222,11 +222,11 @@ cocoReg_cov <- function(type, order, data, xreg, seasonality = c(1, 2), mu = 1e-
                                                     "type", "order", "data", "covariates",
                                                     "link", "starting_values", "optimizer", 
                                                     "lower_bounds", "upper_bounds", "optimization", 
-                                                    "max_loop"),
+                                                    "max_loop", "legacy"),
                                                list(pars, inv_hes, likelihood,
                                                     type, order, data, xreg,
                                                     link_function, NULL, NULL, NULL, NULL,
-                                                    NULL, NULL))
+                                                    NULL, NULL, TRUE))
       } else {julia_reg = NULL}
       
       
@@ -394,11 +394,11 @@ cocoReg_cov <- function(type, order, data, xreg, seasonality = c(1, 2), mu = 1e-
                                                     "type", "order", "data", "covariates",
                                                     "link", "starting_values", "optimizer", 
                                                     "lower_bounds", "upper_bounds", "optimization", 
-                                                    "max_loop"),
+                                                    "max_loop", "legacy"),
                                                list(pars, inv_hes, likelihood,
                                                     type, order, data, xreg,
                                                     link_function, NULL, NULL, NULL, NULL,
-                                                    NULL, NULL))
+                                                    NULL, NULL, TRUE))
       } else {julia_reg = NULL}
       
       list_func <- list(
@@ -604,11 +604,11 @@ cocoReg_cov <- function(type, order, data, xreg, seasonality = c(1, 2), mu = 1e-
                                                     "type", "order", "data", "covariates",
                                                     "link", "starting_values", "optimizer", 
                                                     "lower_bounds", "upper_bounds", "optimization", 
-                                                    "max_loop"),
+                                                    "max_loop", "legacy"),
                                                list(pars, inv_hes, likelihood,
                                                     type, order, data, xreg,
                                                     link_function, NULL, NULL, NULL, NULL,
-                                                    NULL, NULL))
+                                                    NULL, NULL, TRUE))
       } else {julia_reg = NULL}
       
       list_func <- list(
@@ -846,11 +846,11 @@ cocoReg_cov <- function(type, order, data, xreg, seasonality = c(1, 2), mu = 1e-
                                                     "type", "order", "data", "covariates",
                                                     "link", "starting_values", "optimizer", 
                                                     "lower_bounds", "upper_bounds", "optimization", 
-                                                    "max_loop"),
+                                                    "max_loop", "legacy"),
                                                list(pars, inv_hes, likelihood,
                                                     type, order, data, xreg,
                                                     link_function, NULL, NULL, NULL, NULL,
-                                                    NULL, NULL))
+                                                    NULL, NULL, TRUE))
       } else {julia_reg = NULL}
       
       list_func <- list(
