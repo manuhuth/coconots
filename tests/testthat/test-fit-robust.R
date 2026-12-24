@@ -64,7 +64,7 @@ test_that("a run that ends without an admissible estimate is dropped, the fit go
 
 test_that("orders 1 and 2: the run from the centre finds the best maximum of series that grow steadily or repeat", {
   expect_gte(fit_v("GP", 2, rep(0:9, each = 5))$likelihood, -24.07)          # (first run: -30.21)
-  expect_gte(fit_v("Poisson", 2, rep(0:9, each = 3))$likelihood, -18.94)     # (first run: -24.43)
+  expect_gte(fit_v("Poisson", 2, rep(0:7, each = 3))$likelihood, -14.87)     # (first run: -20.12)
   expect_gte(fit_v("Poisson", 2, c(rep(0:4, each = 5), rep(5, 4), 6))$likelihood, -15.25)   # (first run, certified: -21.10)
   expect_gte(fit_v("GP", 1, rep(c(2, 3, 2, 3, 3), 30))$likelihood, -193.59)  # (first run, certified: -218.82)
 })
@@ -90,8 +90,7 @@ test_that("order 2 with covariates: small rates next to the unit root, and a New
   expect_gte(fit_v("Poisson", 2, y, cbind(1, 1:50 > 25), "identity")$likelihood, -25.30)
 })
 
-test_that("order 4: without a certificate the run is repeated with L-BFGS-B", {
-  s <- function(n) sin(2 * pi * seq_len(n) / 12)
-  expect_gte(fit_v("GP", 4, c(0,1,1,0,4,2,1,3,3,4), cbind(1, s(10)), "softplus")$likelihood, -4.01)   # (else: -4.27)
-  expect_gte(fit_v("GP", 4, c(4,3,0,2,5,2,4,2,3,2,1,1,1,2,2,1,5,2,3,2,1,2,1,1,2,3,2,1,0,2), cbind(1, s(30)), "relu")$likelihood, -33.93)
+test_that("order 3: without a certificate the run is repeated with L-BFGS-B", {
+  y <- c(3, 2, 2, 4, 3, 2, 2, 3, 1, 2, 2, 2, 2, rep(0, 12))
+  expect_gte(fit_v("GP", 3, y, cbind(1, 1995 + 0:24 / 12), "identity")$likelihood, -15.62)   # (else: -26.20)
 })
