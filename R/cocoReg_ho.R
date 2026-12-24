@@ -5,21 +5,24 @@
 # coco_ho_constraints() equals the one of the dedicated constrOptim:
 # sum(alpha) <= 1, 2 alpha1 + alpha3 <= 1, alpha >= 0, lambda >= 0, 0 <= eta <= 1.
 #
-# The likelihood is maximised over the box coordinates: the fractions u_T in
-# [1e-8, 1 - 1e-8] of the pattern rates that enter the next observation (one per
+# Orders 1 and 2: the likelihood is maximised over the box coordinates: the fractions
+# u_T in [1e-8, 1 - 1e-8] of the pattern rates that enter the next observation (one per
 # nonempty lag pattern T), lambda >= 1e-8, eta in [1e-8, 1 - 1e-8]; the
 # regression coefficients beta are free. Box-constrained L-BFGS-B uses the exact
-# gradient of the C++ recursion (adjoint); the fit is finished and certified by an
-# active-set Newton method in the natural parameters (coco_ho_newton(); exact
-# forward-over-adjoint Hessian, ho_eval(..., grad = "hessian")). Standard errors
+# gradient. Orders 3 and 4, where the Hessian costs little more than the value: Newton's
+# method from the start values with the constraints of the natural parameters
+# (coco_ho_sqp()). The fit is finished and certified by an active-set Newton method in the
+# natural parameters (coco_ho_newton(); ho_eval(..., grad = "hessian")). Standard errors
 # come from the exact Hessian in the natural parameters.
 #
 # Next to the unit root (sum(alpha) = 1) the natural parameters are singular: lambda
 # and 1 - sum(alpha) tend to 0 together and the Hessian has a curvature of order 1e17
-# in that direction. After a failed certificate (or when the L-BFGS-B point has
+# in that direction. After a failed certificate (or when the first stage ends at
 # 1 - sum(alpha) < 1e-4) the Newton method therefore runs in the coordinates xi with
 # the stationary mean mu = lambda / (1 - sum(alpha)) in place of lambda (identity and
-# relu link: beta / (1 - sum(alpha)) in place of beta), in which the likelihood is smooth
+# relu link: beta / (1 - sum(alpha)) in place of beta; log link at orders 3 and 4 with a
+# constant x_t' v = 1 among the combinations of the covariates: beta - log(1 - sum(alpha)) v),
+# in which the likelihood is smooth
 # up to the unit root (ho_eval(..., mean = TRUE)); the constraint rows are the same,
 # with 1 - sum(alpha) >= 1e-8 and mu >= 1e-8, and standard errors are mapped back by the
 # delta method. With the identity and relu link the rows x_t' beta >= 1e-9 are constraints.
@@ -427,6 +430,43 @@ coco_ho_newton <- function(fgh, f, x, A, b, tol_act = 1e-7, tol_lam = 1e-6,
        status = status, active = W)
 }
 
+#' Newton's method for the constraints A %*% x + b >= 0 with all of them in the quadratic model: every step goes to (or
+#' towards) the minimum of the model over the polytope, found by coco_ho_newton() on the model, so that the active set
+#' can change by many rows per evaluation of `fgh` (value, gradient, Hessian). An indefinite Hessian is replaced by
+#' the one with the absolute eigenvalues; steps are halved until the value decreases. Ends when the predicted decrease
+#' is at most `tol` (with that last step taken) or after `maxit` iterations; returns the point reached.
+#' @noRd
+coco_ho_sqp <- function(fgh, x, A, b, tol = 1e-8, maxit = 60L) {
+  d <- fgh(x)
+  for (it in seq_len(maxit)) {
+    g <- as.numeric(d$gradient)
+    H <- as.matrix(d$hessian)
+    if (!all(is.finite(g)) || !all(is.finite(H))) break
+    pd <- !is.null(tryCatch(chol(H), error = function(e) NULL))
+    if (!pd) {
+      e <- eigen(H, symmetric = TRUE)
+      H <- e$vectors %*% (pmax(abs(e$values), 1e-8 * max(abs(e$values))) * t(e$vectors))
+    }
+    model <- function(z) {
+      h <- drop(H %*% (z - x))
+      list(value = sum((g + h / 2) * (z - x)), gradient = g + h, hessian = H)
+    }
+    s <- coco_ho_newton(model, function(z) model(z)$value, x, A, b, tol_dec = tol / 100, maxit = 200L)$par - x
+    dec <- -sum(g * s)
+    if (!(dec > tol)) return(if (pd) x + s else x)
+    t <- 1
+    repeat {
+      dn <- tryCatch(fgh(x + t * s), error = function(e) list(value = NA_real_))
+      if (is.finite(dn$value) && dn$value < d$value - 1e-4 * t * dec) break
+      t <- t / 2
+      if (t < 1e-10) return(x)
+    }
+    x <- x + t * s
+    d <- dn
+  }
+  x
+}
+
 #' Covariance of the estimate for the Hessian `H` (natural parameters) restricted
 #' to the face of the active constraint rows `AW` (A %*% par + b = 0): Z (Z'HZ)^-1 Z'
 #' with Z an orthonormal basis of the null space of AW; without active rows,
@@ -473,9 +513,9 @@ cocoReg_ho <- function(type, order, data, xreg = NULL, start = NULL, b.beta = -1
   k <- if (cov) ncol(X) else 0L
   n_par <- (if (cov) 0L else 1L) + nU + gp + k
 
-  # The tables of one evaluation (the Hessian pass with dual numbers has twice the size of the gradient's) are
-  # allowed up to 8 GB or 40 percent of the physical memory, as in the simulators (the default limit is 2 GB);
-  # above it the fit stops with the memory error, at once (see the check below).
+  # The tables of one evaluation (the same for value, gradient and Hessian) are allowed up to 8 GB or 40 percent of
+  # the physical memory, as in the simulators (the default limit is 2 GB); above it the fit stops with the memory
+  # error at the first evaluation.
   old_limit <- ho_mem_limit(8e9)
   on.exit(ho_mem_limit(old_limit), add = TRUE)
   prob <- ho_new(as.integer(y), p)
@@ -499,15 +539,23 @@ cocoReg_ho <- function(type, order, data, xreg = NULL, start = NULL, b.beta = -1
   eval_nat <- function(par, grad) ho_memo(par, TRUE, grad)
   # coordinates xi of the unit root: the stationary mean mu = lambda / (1 - sum(alpha)) in place of lambda
   # (no covariates), beta / (1 - sum(alpha)) in place of beta (identity and relu link, which are positively
-  # homogeneous); the likelihood is smooth in xi up to sum(alpha) = 1 where the natural parameters are singular
-  use_xi <- !cov || link_function %in% c("identity", "relu")
+  # homogeneous, relu only above its floor: see run()), beta - log(1 - sum(alpha)) one with X one = 1 (orders 3 and 4: log link, a constant among the
+  # combinations of the covariates); the likelihood is smooth in xi up to sum(alpha) = 1 where the natural
+  # parameters are singular
+  one <- NULL
+  if (cov && p > 2L && link_function == "log") {
+    one <- qr.coef(qr(X), rep(1, nrow(X)))
+    one[is.na(one)] <- 0
+    if (max(abs(X %*% one - 1)) > 1e-10) one <- NULL
+  }
+  use_xi <- !cov || link_function %in% c("identity", "relu") || !is.null(one)
   ia <- (if (cov) 0L else 1L) + seq_len(nU)
   ib <- if (cov) length(ia) + gp + seq_len(k) else 1L
   eval_xi <- function(xi, grad) ho_memo(xi, TRUE, grad, FALSE, TRUE)
   nat_to_xi <- function(nat) {
     d <- 1 - sum(nat[ia])
     if (!(d > 0)) return(NULL)
-    nat[ib] <- nat[ib] / d
+    nat[ib] <- if (is.null(one)) nat[ib] / d else nat[ib] - log(d) * one
     if (!cov && !(nat[1] < 1e6 * max(1, mean(y)))) return(NULL)
     nat
   }
@@ -517,7 +565,7 @@ cocoReg_ho <- function(type, order, data, xreg = NULL, start = NULL, b.beta = -1
       xi[ia] <- xi[ia] * ((1 - back) / s)
       s <- sum(xi[ia])
     }
-    xi[ib] <- xi[ib] * (1 - s)
+    xi[ib] <- if (is.null(one)) xi[ib] * (1 - s) else xi[ib] + log(1 - s) * one
     xi
   }
 
@@ -547,9 +595,6 @@ cocoReg_ho <- function(type, order, data, xreg = NULL, start = NULL, b.beta = -1
   if (!is.finite(v0)) {
     stop("The likelihood is not finite at the starting values")
   }
-  # The estimate needs the Hessian (certificate, standard errors). Its tables are twice the size of those of the
-  # gradient: if they are above the memory cap the fit ends with that error now, not after the L-BFGS-B stage.
-  ho_eval(prob, q0, FALSE, gp, X, link_function, "hessian_check", cores, TRUE)
 
   coco_ho_cost_note(t_eval, p)
   f <- function(q) eval_b(q, "none")$value
@@ -562,12 +607,14 @@ cocoReg_ho <- function(type, order, data, xreg = NULL, start = NULL, b.beta = -1
   ui <- ui[is.finite(ci), , drop = FALSE]
   ci <- ci[is.finite(ci)]
   con <- coco_ho_constraints(p, gp, cov, k)
+  # orders 3 and 4: the derivatives cost little more than the value and are asked for next at most points
+  lev_f <- if (p > 2L) "hessian" else "none"
   f_nat <- function(par) {
-    v <- tryCatch(eval_nat(par, "none")$value, error = function(e) NA_real_)
+    v <- tryCatch(eval_nat(par, lev_f)$value, error = function(e) NA_real_)
     if (is.finite(v)) v else Inf
   }
   f_xi <- function(xi) {
-    v <- tryCatch(eval_xi(xi, "none")$value, error = function(e) NA_real_)
+    v <- tryCatch(eval_xi(xi, lev_f)$value, error = function(e) NA_real_)
     if (is.finite(v)) v else Inf
   }
   # Identity and relu link: lambda_t = x_t' beta is a linear function of beta and the model needs it positive
@@ -576,7 +623,8 @@ cocoReg_ho <- function(type, order, data, xreg = NULL, start = NULL, b.beta = -1
   # directions, the tightest of each) are constraints of the optimisation, those the start values satisfy.
   kink_all <- NULL
   if (cov && link_function %in% c("identity", "relu")) {
-    Ak <- X[(p + 1L):nrow(X), , drop = FALSE]
+    # identity: every t, as lambda_ok() at the end; relu: those of the likelihood
+    Ak <- if (link_function == "identity") X else X[(p + 1L):nrow(X), , drop = FALSE]
     nr <- sqrt(rowSums(Ak^2))
     keep <- nr > 0
     Ak <- Ak[keep, , drop = FALSE] / nr[keep]
@@ -594,39 +642,55 @@ cocoReg_ho <- function(type, order, data, xreg = NULL, start = NULL, b.beta = -1
     list(A = rbind(con$A, kink_all$A[kp, , drop = FALSE]), b = c(con$b, kink_all$b[kp]),
          kink = any(kp), nbase = length(con$b))
   }
-  # table cost of the series: the mean over t of prod(window + 1). Above 5000 (a gradient takes tenths of seconds
-  # to seconds, a Hessian some ten gradients or more) the Newton method starts on the face of the active rows,
-  # which saves the Hessian that the estimate would need after its projection (below 5000 the estimate is that of
-  # the method without this move, bit for bit); the extra starts below are limited to the same cost.
+  # table cost of the series: the mean over t of prod(window + 1). Above 5000 (an evaluation takes tenths of seconds
+  # to seconds) the Newton method starts on the face of the active rows, which saves the evaluation that the estimate
+  # would need after its projection; the extra starts below are limited to the same cost.
   cost <- mean(Reduce(`*`, lapply(seq_len(p) - 1L, function(j) y[seq_len(length(y) - p) + j] + 1)))
-  # one run: L-BFGS-B on the box coordinates, then the active-set Newton method (coco_ho_newton) in the
-  # natural parameters, and, if that gives no certificate, in the coordinates xi
+  # rows of the constraints in the coordinates xi: 1 - sum(alpha) >= 1e-8 and mu >= 1e-8 (lambda > 0), as the box coordinates
+  b_xi <- function(b) replace(b, c(sumrow, murow), b[c(sumrow, murow)] - 1e-8)
+  # one run: a first stage, then the active-set Newton method (coco_ho_newton) in the natural parameters, and, if that
+  # gives no certificate, in the coordinates xi. First stage at orders 1 and 2: L-BFGS-B on the box coordinates; at
+  # orders 3 and 4, where one table gives value, gradient and Hessian: Newton's method from the start (coco_ho_sqp),
+  # in xi if available, which takes fewer steps and misses fewer maxima than in the natural parameters
   fit_from <- function(q0, maxit = 1000L, gate = Inf, xi_first = FALSE) {
     nat_s <- coco_ho_z_to_nat(q0, p, gp, cov, box = TRUE)
     cn <- con_with(nat_s)
-    pol <- function(ui1, ci1) {
-      coco_polish_fit(list(par = q0, value = f(q0)), f, ui1, ci1,
-                      gr = function(q) eval_b(q, "adjoint")$gradient,
-                      fg = function(q) eval_b(q, "adjoint"), lmm = coco_ho_lmm, maxit = maxit)
-    }
-    opt <- pol(ui, ci)
-    if (cn$kink) {
-      # the L-BFGS-B point must satisfy the rows x_t' beta >= 0 (a relu fit can end on the plateau where lambda_t
-      # is at its floor for all t); if not, the stage is repeated with the rows as (penalised) constraints
-      kr <- cn$nbase + seq_len(length(cn$b) - cn$nbase)
-      nat1 <- coco_ho_z_to_nat(as.numeric(opt$par), p, gp, cov, box = TRUE)
-      if (any(drop(cn$A[kr, , drop = FALSE] %*% nat1 + cn$b[kr]) < 0)) {
-        opt <- pol(rbind(ui, cn$A[kr, , drop = FALSE]), c(ci, -cn$b[kr]))
+    if (p > 2L) {
+      xi_s <- if (use_xi) nat_to_xi(nat_s)
+      nat1 <- if (is.null(xi_s)) coco_ho_sqp(function(x) eval_nat(x, "hessian"), nat_s, cn$A, cn$b)
+              else xi_to_nat(coco_ho_sqp(function(x) eval_xi(x, "hessian"), xi_s, cn$A, b_xi(cn$b)))
+      if (!(f_nat(nat1) < gate)) return(NULL)
+    } else {
+      pol <- function(ui1, ci1) {
+        coco_polish_fit(list(par = q0, value = f(q0)), f, ui1, ci1,
+                        gr = function(q) eval_b(q, "adjoint")$gradient,
+                        fg = function(q) eval_b(q, "adjoint"), lmm = coco_ho_lmm, maxit = maxit)
       }
+      opt <- pol(ui, ci)
+      if (cn$kink) {
+        # the L-BFGS-B point must satisfy the rows x_t' beta >= 0 (a relu fit can end on the plateau where lambda_t
+        # is at its floor for all t); if not, the stage is repeated with the rows as (penalised) constraints
+        kr <- cn$nbase + seq_len(length(cn$b) - cn$nbase)
+        nat1 <- coco_ho_z_to_nat(as.numeric(opt$par), p, gp, cov, box = TRUE)
+        if (any(drop(cn$A[kr, , drop = FALSE] %*% nat1 + cn$b[kr]) < 0)) {
+          opt <- pol(rbind(ui, cn$A[kr, , drop = FALSE]), c(ci, -cn$b[kr]))
+        }
+      }
+      if (!(opt$value < gate)) return(NULL)   # (extra run that does not beat `gate` after L-BFGS-B: not finished)
+      nat1 <- coco_ho_z_to_nat(as.numeric(opt$par), p, gp, cov, box = TRUE)
     }
-    if (!(opt$value < gate)) return(NULL)   # (extra run that does not beat `gate` after L-BFGS-B: not finished)
-    nat1 <- coco_ho_z_to_nat(as.numeric(opt$par), p, gp, cov, box = TRUE)
-    run <- function(cn, x0, xi) {
-      if (xi) cn$b[c(sumrow, murow)] <- cn$b[c(sumrow, murow)] - 1e-8   # 1 - sum(alpha) >= 1e-8 and mu >= 1e-8 (lambda > 0), as the box coordinates
+    run <- function(cn, x0, xi, maxit = if (!xi && use_xi) 15L else 40L) {
+      cn_nat <- cn
+      if (xi) cn$b <- b_xi(cn$b)
       eh <- if (xi) function(par) eval_xi(par, "hessian") else function(par) eval_nat(par, "hessian")
       fv <- if (xi) f_xi else f_nat
-      r <- tryCatch(coco_ho_newton(eh, fv, x0, cn$A, cn$b, maxit = if (!xi && use_xi) 15L else 40L, project0 = cost > 5000), error = function(e) NULL)
+      r <- tryCatch(coco_ho_newton(eh, fv, x0, cn$A, cn$b, maxit = maxit, project0 = cost > 5000), error = function(e) NULL)
       if (!is.null(r)) {
+        # relu: xi scale x_t' beta, not the floor 1e-10 of lambda_t: with a lambda_t at it the likelihood is another one,
+        # and the run is finished in the natural parameters
+        if (xi && link_function == "relu" && any(drop(X[(p + 1L):nrow(X), , drop = FALSE] %*% r$par[ib]) <= 0)) {
+          return(run(cn_nat, xi_to_nat(r$par), FALSE, 40L))
+        }
         r$value <- fv(r$par)
         r$xi <- xi
         r$con <- cn
@@ -636,7 +700,7 @@ cocoReg_ho <- function(type, order, data, xreg = NULL, start = NULL, b.beta = -1
     # the natural parameters are singular at the unit root: start in xi when the L-BFGS-B point is next to it
     xi1 <- if (use_xi) nat_to_xi(nat1)
     near <- !is.null(xi1) && (xi_first || 1 - sum(nat1[ia]) < 1e-4)
-    xi_valid <- function(nx) !is.null(nx) && is.finite(nx$value) && is.finite(f_nat(xi_to_nat(nx$par)))   # evaluable as natural parameters
+    xi_valid <- function(nx) !is.null(nx) && is.finite(nx$value) && (!nx$xi || is.finite(f_nat(xi_to_nat(nx$par))))   # evaluable as natural parameters
     nt <- run(cn, if (near) xi1 else nat1, near)
     if (near && !xi_valid(nt)) {
       near <- FALSE
@@ -653,7 +717,7 @@ cocoReg_ho <- function(type, order, data, xreg = NULL, start = NULL, b.beta = -1
     if (cn$kink && link_function == "relu" && length(nt$active) && any(nt$active > cn$nbase)) {
       cn0 <- list(A = con$A, b = con$b, kink = FALSE)
       x0 <- nt$par
-      n2 <- run(cn0, x0, nt$xi)
+      n2 <- run(cn0, x0, nt$xi, 40L)
       if (!is.null(n2) && is.finite(n2$value) && n2$value < nt$value - 1e-8 * abs(nt$value)) nt <- n2
     }
     nt
@@ -665,9 +729,9 @@ cocoReg_ho <- function(type, order, data, xreg = NULL, start = NULL, b.beta = -1
   # (1) No certificate: near the unit root (sum of the alphas close to 1, innovation rate close to 0) the
   # likelihood has plateaus where the first run can stop. Restart from starting values with the alphas
   # shrunk (at most two runs).
-  # (2) Persistent fit (sum(alpha) at least 0.75): the likelihood can have a second local maximum next to the unit
-  # root (a start with the mass on the single-lag sets and sum(alpha) = 0.98); one more run from there, finished
-  # only if its L-BFGS-B stage (200 iterations) already ends below the value of the fit.
+  # (2) Persistent fit (sum(alpha) at least 0.75), and always at orders 3 and 4: the likelihood can have a second
+  # local maximum next to the unit root; one more run from a start with the mass on the single-lag sets and
+  # sum(alpha) = 0.98, finished only if its first stage already ends below the value of the fit.
   better <- function(nt1, nt) {
     tol <- 1e-8 * abs(nt$value)
     nt1$value < nt$value - tol || (nt1$status == "ok" && nt$status != "ok" && nt1$value <= nt$value + tol)
@@ -687,7 +751,7 @@ cocoReg_ho <- function(type, order, data, xreg = NULL, start = NULL, b.beta = -1
         if (nt$status == "ok") break
       }
     }
-    if (sum(nt$par[ia]) >= 0.75) {
+    if (p > 2L || sum(nt$par[ia]) >= 0.75) {
       nt1 <- run_start(tryCatch(coco_ho_start(y, p, gp, X, link_function, b.beta, persistent = TRUE), error = function(e) NULL),
                        maxit = 200L, gate = nt$value - 1e-6 * abs(nt$value))
       if (!is.null(nt1) && better(nt1, nt)) nt <- nt1
@@ -727,10 +791,24 @@ cocoReg_ho <- function(type, order, data, xreg = NULL, start = NULL, b.beta = -1
     Q1 <- qr.Q(qa)[, seq_len(qa$rank), drop = FALSE]
     pars <- pars + drop(Q1 %*% qr.solve(AW %*% Q1, -drop(AW %*% pars + con$b[act])))
   }
-  for (j in intersect(union(act, which(drop(con$A %*% pars + con$b) < 0)), which(rowSums(con$A != 0) == 1))) {   # simple bounds exactly (also those violated by rounding only)
-    i <- which(con$A[j, ] != 0)
-    pars[i] <- -con$b[j] / con$A[j, i]
+  bounds <- function(x, act) {   # simple bounds exactly (also those violated by rounding only)
+    for (j in intersect(union(act, which(drop(con$A %*% x + con$b) < 0)), which(rowSums(con$A != 0) == 1))) {
+      i <- which(con$A[j, ] != 0)
+      x[i] <- -con$b[j] / con$A[j, i]
+    }
+    x
   }
+  pars <- bounds(pars, act)
+  # active rows that contradict each other (a vertex next to the unit root, where 1 - sum(alpha) >= 1e-8 counts as active):
+  # the projection spreads the contradiction over the component rates; the point of the method is kept then
+  ra <- setdiff(which(rowSums(con$A[, ia, drop = FALSE] != 0) > 0), sumrow)
+  low <- function(x) min(drop(con$A[ra, , drop = FALSE] %*% x + con$b[ra]))
+  inside <- function(x) {   # (the active-set steps can leave 1e-9: a step of that order towards an interior point)
+    if (low(x) >= -1e-12) return(x)
+    mid <- replace(x, ia, coco_ho_z_to_nat(rep(0.5, length(x)), p, gp, cov, box = TRUE)[ia])
+    x + low(x) / (low(x) - low(mid)) * (mid - x)
+  }
+  pars <- inside(if (low(pars) < min(-1e-12, low(nt$par))) nt$par else pars)
   if (sum(pars[ia]) > 1) pars[ia] <- pars[ia] / sum(pars[ia])   # rounding only (slack above -1e-12)
   fit_xi <- NULL
   if (nt$xi) {   # back to the natural parameters (sum(alpha) at most 1 - 1e-8 away from the unit root)
@@ -747,9 +825,15 @@ cocoReg_ho <- function(type, order, data, xreg = NULL, start = NULL, b.beta = -1
     # at the start of the method (cost > 5000) the final projection changes it by rounding only)
     if (is.null(fit_nat) || any(abs(pars - nt$par) > (if (cost > 5000) 1e-14 else 0) * pmax(1, abs(nt$par)))) {
       fit_nat <- tryCatch(eval_nat(pars, "hessian"), error = function(e) NULL)
-      if (is.null(fit_nat) || !is.finite(fit_nat$value)) {   # keep the Newton point
-        pars <- nt$par
-        fit_nat <- if (is.null(nt$derivs)) eval_nat(pars, "hessian") else nt$derivs
+      if (!isTRUE(fit_nat$value <= nt$value + 1e-6 * max(1, abs(nt$value)))) {
+        # next to the unit root the projection can cost likelihood: keep the Newton point if it is better
+        keep <- inside(bounds(nt$par, integer(0)))
+        none <- !isTRUE(is.finite(fit_nat$value))
+        d <- if (is.null(nt$derivs) || any(keep != nt$par)) tryCatch(eval_nat(keep, "hessian"), error = function(e) if (none) stop(e)) else nt$derivs
+        if (none || isTRUE(d$value < fit_nat$value)) {
+          pars <- keep
+          fit_nat <- d
+        }
       }
     }
   }
@@ -772,8 +856,10 @@ cocoReg_ho <- function(type, order, data, xreg = NULL, start = NULL, b.beta = -1
     vc <- coco_ho_face_vcov(fit_xi$hessian, con$A[act, , drop = FALSE])
     Jn <- diag(length(pars))
     d1 <- 1 - sum(xi[ia])
-    Jn[ib, ia] <- -matrix(xi[ib], length(ib), length(ia))
-    Jn[cbind(ib, ib)] <- d1
+    if (!any(sumrow %in% act)) {   # (else the sum of the coefficients is fixed)
+      Jn[ib, ia] <- -matrix(if (is.null(one)) xi[ib] else one / d1, length(ib), length(ia))
+    }
+    Jn[cbind(ib, ib)] <- if (is.null(one)) d1 else 1
     V0 <- vc$vcov
     if (!anyNA(V0[!vc$pinned, !vc$pinned])) {
       V0[is.na(V0)] <- 0

@@ -26,8 +26,12 @@
 // Poisson or the GP variant). Orders 1 and 2 have direct forms without tables
 // (order12.h), used for the likelihood (except Poisson with a constant rate,
 // where the shared table is faster) and for the predictive pmf of order 2.
-// Gradient: adjoint of the recursion, a template over the scalar type; with
-// coco_ad::Dual tangents it gives exact Hessian columns (forward over adjoint).
+// Gradient and Hessian: with b_k = w_k / k,
+//   dP(x)/d theta_S = sum_k b_k P(x - k 1_S),
+//   dP(x)/d eta = sum_S theta_S sum_k (d b_k/d eta) P(x - k 1_S),
+// and the second derivatives by the same formulas applied twice, so all of them are read off the
+// table of the value (ho_unit); its closure then holds all cells below a window that these sums use.
+// The direct forms of orders 1 and 2 have their own derivatives (coco_ad::Dual tangents for the Hessian).
 
 # include <memory>
 # include "coco_common.h"
@@ -56,7 +60,10 @@ const double HO_MEM_CAP = 2e9;     // bytes allowed for everything one evaluatio
 const int HO_MAX_D = 5;            // window length p + 1 <= 5
 const double HO_CHUNK_WORK = 2e4;  // inner-loop terms per work item of a wavefront level (see ho_run_work)
 const double HO_LEVEL_CHUNKS = 128; // chunks per level at most (about)
-const double HO_COV_THREAD_CELLS = 1e4;  // covariate path: cells of the windows per thread at least (about 0.3 ms of work)
+const double HO_COV_THREAD_CELLS = 1e4;  // orders 1 and 2 with covariates: cells of the units per thread at least
+const double HO_WIN_THREAD_CELLS = 5e4;  // tables of single windows: cells per thread at least (about 0.1 ms of work)
+const double HO_UNIT_THREAD_WORK = 2e4;  // derivatives from a shared table: windows x sets^2 per thread at least
+const int HO_BLOCKS = 64;          // blocks of terms summed on their own (results independent of the thread count)
 const double HO_THREAD_WORK = 2e6; // terms of a pass per thread at least (smaller passes use fewer threads)
 // Simulators (simHOmulti, simHOcovmulti): the box, the per-history cache and the workspace of the tables
 // together stay within HO_SIM_BUDGET (default HO_MEM_CAP, settable for tests with ho_sim_budget). One window
@@ -65,8 +72,6 @@ const double HO_THREAD_WORK = 2e6; // terms of a pass per thread at least (small
 // warning), and the workspace is released after the draw if it is larger than HO_SIM_KEEP.
 double HO_SIM_BUDGET = 2e9;
 const double HO_SIM_KEEP = 5.12e8;
-const double HO_HESS_VEC_MEM = 6e8; // bytes of the tables of one pass with blocks of tangents (else one tangent per pass)
-const double HO_HESS_MEM = 2.56e8;  // bytes of the tables of the Hessian columns evaluated at the same time
 const long HO_SPIN_NS = 50000;      // barrier: spin this long (ns), then sleep
 const int HO_DENSE_INDEX = 1 << 24; // prefix offset spaces up to this size get a dense index (else hashed)
 const int HO_PAR_CELLS = 20000;     // tables of ho_cond with fewer cells are filled by the calling thread whatever the cores
@@ -97,6 +102,13 @@ inline double xd_ratio(const XD& a, const XD& b) {
 }
 
 inline int ho_ctz(unsigned x) { return __builtin_ctz(x); }
+
+// first of n items in block k of nblk
+inline int ho_block(int k, int n, int nblk) { return static_cast<int>(static_cast<double>(n) * k / nblk); }
+// threads for n items of the total cost `work`, each with at least `per` of it
+inline int ho_term_threads(int n, double work, double per, int cores) {
+  return resolve_threads(static_cast<int>(std::min<double>(n, std::max(1.0, work / per))), cores);
+}
 
 inline void ho_cpu_relax() {   // spin-wait hint (lets an SMT sibling run)
 #if defined(__x86_64__) || defined(__i386__)
@@ -213,9 +225,11 @@ struct HoDenseLen {
 // rule 1 has K = 1. The set and the run lengths are those of all steps k = 1..min(mn, K).
 // base >= 0: stop with the memory error as soon as base plus the prefixes and cells finished so far (12 and 8
 // bytes each) exceed the limit; the run length of a prefix is final when its level is reached.
+// all: every prefix below an observed one instead (steps y -> y - e_i).
 template <class M>
 void ho_close(int pd, const int* ext, const int* pstr, int K, int rule, const int32_t* opo, const int* olen,
-              std::size_t n, M& plen, std::vector<std::vector<int32_t> >& lv, double base = -1.0, int ord = 0) {
+              std::size_t n, M& plen, std::vector<std::vector<int32_t> >& lv, double base = -1.0, int ord = 0,
+              bool all = false) {
   int maxlev = 0;
   for (int j = 0; j < pd; ++j) maxlev += ext[j] - 1;
   lv.resize(maxlev + 1);   // (capacity of the inner vectors is kept for the reuse of a layout)
@@ -241,6 +255,15 @@ void ho_close(int pd, const int* ext, const int* pstr, int K, int rule, const in
       if (base >= 0.0 && base + bytes > HO_MEM_LIMIT) ho_check_mem(base + bytes, ord);
       int r = po;
       for (int i = 0; i < pd; ++i) { c[i] = r / pstr[i]; r %= pstr[i]; }
+      if (all) {
+        for (int i = 0; i < pd; ++i) {
+          if (!c[i]) continue;
+          uint8_t& lq = plen.at(po - pstr[i]);
+          if (!lq) lv[l - 1].push_back(po - pstr[i]);
+          if (lq < len) lq = len;
+        }
+        continue;
+      }
       const int j = ho_rule(c, pd, rule);
       int oth[HO_MAX_D], no = 0;
       for (int i = 0; i < pd; ++i) if (i != j) oth[no++] = i;
@@ -257,6 +280,18 @@ void ho_close(int pd, const int* ext, const int* pstr, int K, int rule, const in
     }
   }
   for (int l = 0; l <= maxlev; ++l) std::sort(lv[l].begin(), lv[l].end());
+}
+
+// Prefixes y - 1_S - 1_R (S <= R sets of prefix coordinates, possibly empty) that value and derivatives of a Poisson
+// window with the prefix c (offset po) read (ho_unit), with the run length len, behind those in v and l.
+inline void ho_deriv_prefixes(const int* c, int pd, const int* pstr, int32_t po, int len, std::vector<int32_t>& v,
+                              std::vector<int>& l) {
+  int off[1 << (HO_MAX_D - 1)] = {0}, one = 0, two = 0;   // coordinates with counts of at least 1, 2
+  for (int i = 0; i < pd; ++i) { if (c[i] > 0) one |= 1 << i; if (c[i] > 1) two |= 1 << i; }
+  for (int S = 1; S < (1 << pd); ++S) off[S] = off[S & (S - 1)] + pstr[ho_ctz(S)];
+  for (int S = 0; S < (1 << pd); ++S)
+    for (int R = S; R < (1 << pd); ++R)
+      if (!((S | R) & ~one) && !(S & R & ~two)) { v.push_back(po - off[S] - off[R]); l.push_back(len); }
 }
 
 // Lower bounds of the number of prefixes of the closure of the window prefix c (K >= 1; for K > 1 the steps k > 1
@@ -325,15 +360,16 @@ struct Layout {
   std::vector<int> cpos, clev;        // chunk c = prefix positions cpos[c]..cpos[c+1]-1; level l = chunks clev[l]..
                                       // (a chunk is a work item: about HO_CHUNK_WORK terms, whatever the thread count)
   std::vector<int32_t> wcell, wcnt;   // distinct windows (cell, multiplicity), ascending
+  std::vector<int32_t> wpo;           // their prefix offsets (build)
   std::vector<std::vector<int32_t> > lvs;   // scratch of build (prefixes by level), kept for reuse
   std::vector<double> wks;                  // scratch of build (work per prefix)
-  std::vector<int32_t> kscr, cscr;          // scratch of build (window prefix offsets, cells)
-  std::vector<int> oscr;                    // scratch of build (run lengths of the windows)
+  std::vector<int32_t> kscr;                // scratch of build (prefix offsets of the windows)
+  std::vector<int> oscr;                    // scratch of build (their run lengths)
 
   // bytes held by the vectors of the layout (capacity, scratch included)
   double cap_bytes() const {
-    double b = 4.0 * (pstart.capacity() + pref.capacity() + wcell.capacity() + wcnt.capacity() + cpos.capacity() +
-                      clev.capacity()) + plen.capacity() + 8.0 * wks.capacity() + sizeof(HoIndex::Slot) * static_cast<double>(hx.s.capacity());
+    double b = 4.0 * (pstart.capacity() + pref.capacity() + wcell.capacity() + wcnt.capacity() + wpo.capacity() +
+                      cpos.capacity() + clev.capacity()) + plen.capacity() + 8.0 * wks.capacity() + sizeof(HoIndex::Slot) * static_cast<double>(hx.s.capacity());
     for (std::size_t l = 0; l < lvs.size(); ++l) b += 4.0 * lvs[l].capacity();
     return b;
   }
@@ -341,8 +377,9 @@ struct Layout {
   // drop the scratch of build (a layout kept for later use)
   void trim() {
     lvs = std::vector<std::vector<int32_t> >(); wks = std::vector<double>();
-    kscr = std::vector<int32_t>(); cscr = std::vector<int32_t>(); oscr = std::vector<int>();
+    kscr = std::vector<int32_t>(); oscr = std::vector<int>();
     pref.shrink_to_fit(); pstart.shrink_to_fit(); plen.shrink_to_fit(); wcell.shrink_to_fit(); wcnt.shrink_to_fit();
+    wpo.shrink_to_fit();
     cpos.shrink_to_fit(); clev.shrink_to_fit();
   }
 
@@ -363,7 +400,7 @@ struct Layout {
     for (int j = 0; j < pd; ++j) { c[j] = po / pstr[j]; po -= c[j] * pstr[j]; }
   }
   double bytes() const {
-    return 4.0 * (pstart.size() + pref.size() + wcell.size() + wcnt.size() + cpos.size() + clev.size()) +
+    return 4.0 * (pstart.size() + pref.size() + wcell.size() + wcnt.size() + wpo.size() + cpos.size() + clev.size()) +
       plen.size() + hx.bytes();
   }
   int nchunks() const { return static_cast<int>(cpos.size()) - 1; }
@@ -394,36 +431,16 @@ struct Layout {
     wcnt.assign(1, 1);
   }
 
-  // the tables of one window of the covariate path: needed prefixes po[0..n) (by level) with
-  // run lengths len; the scratch arrays pstart/plen are reused (plen is zero between windows)
-  void set_window(int d_, const int* win, const int32_t* po, const uint8_t* len, std::size_t n, int maxnpref, int K) {
-    d = d_; dense = false; hashed = false; rule = ho_rule_for(K, true);
-    for (int j = 0; j < d; ++j) ext[j] = win[j] + 1;
-    strides();
-    if (static_cast<int>(plen.size()) < maxnpref) { plen.assign(maxnpref, 0); pstart.assign(maxnpref, 0); }
-    pref.assign(po, po + n);
-    int32_t at = 0;
-    maxlen = 0;
-    for (std::size_t k = 0; k < n; ++k) {
-      plen[po[k]] = len[k]; pstart[po[k]] = at; at += len[k];
-      maxlen = std::max<int>(maxlen, len[k]);
-    }
-    ncells = at;
-    cpos.assign(2, 0); cpos[1] = static_cast<int>(n);
-    clev.assign(2, 0); clev[1] = 1;
-    int key = 0;
-    for (int j = 0; j < pd; ++j) key += win[j] * pstr[j];
-    wcell.assign(1, pstart[key] + win[pd]);
-    wcnt.assign(1, 1);
-  }
-  void clear_window() { for (std::size_t k = 0; k < pref.size(); ++k) plen[pref[k]] = 0; }
-
   // closure of nw observed windows of length d_ (row-major) of the order-ord
   // model; K as in ho_close; single: rule of the single windows (simulators). The prefix index is dense
   // while that is small, else hashed (size proportional to the closure). extra:
   // bytes already held by the caller, counted against the memory cap.
-  void build(int d_, const int* win, std::size_t nw, int K, int ord, bool single = false, double extra = 0.0) {
-    d = d_; dense = false; rule = ho_rule_for(K, single);
+  // deriv: the closure also has the cells read by the derivatives (ho_unit). For K > 1 these need nearly all
+  // cells below a window, so all are taken, and the recursion can use the rule with the shortest sums.
+  void build(int d_, const int* win, std::size_t nw, int K, int ord, bool single = false, double extra = 0.0,
+             bool deriv = false) {
+    d = d_; dense = false; rule = ho_rule_for(K, single || deriv);
+    const bool all = deriv && K > 1;
     for (int j = 0; j < d; ++j) ext[j] = 1;
     for (std::size_t i = 0; i < nw; ++i)
       for (int j = 0; j < d; ++j) {
@@ -454,23 +471,27 @@ struct Layout {
       for (std::size_t i = 0; i < nw; ++i) {
         int r = key[i];
         for (int j = 0; j < pd; ++j) { c[j] = r / pstr[j]; r %= pstr[j]; }
-        const double n = ho_prefix_lower(c, pd, rule);
+        double n = 1.0;
+        if (all) for (int j = 0; j < pd; ++j) n *= c[j] + 1.0;
+        else n = ho_prefix_lower(c, pd, rule);
         lp = std::max(lp, n);
         lc = std::max(lc, n * olen[i]);
       }
       chk_lower = fixed + 12.0 * lp + 8.0 * lc;
       if (!stats) ho_check_mem(chk_lower, ord, true);
     }
+    if (deriv && !all)
+      for (std::size_t i = 0; i < nw; ++i) ho_deriv_prefixes(&win[i * d], pd, pstr, key[i], olen[i], key, olen);
     std::vector<std::vector<int32_t> >& lv = lvs;
     if (hashed) {
       plen.clear(); pstart.clear();
       hx.reset(10);
-      ho_close(pd, ext, pstr, K, rule, key.data(), olen.data(), nw, hx, lv, stats ? -1.0 : fixed, ord);
+      ho_close(pd, ext, pstr, K, rule, key.data(), olen.data(), key.size(), hx, lv, stats ? -1.0 : fixed, ord, all);
     } else {
       hx = HoIndex();
       plen.assign(npref, 0);
       HoDenseLen m{plen};
-      ho_close(pd, ext, pstr, K, rule, key.data(), olen.data(), nw, m, lv, stats ? -1.0 : fixed, ord);
+      ho_close(pd, ext, pstr, K, rule, key.data(), olen.data(), key.size(), m, lv, stats ? -1.0 : fixed, ord, all);
     }
     pref.clear();
     double cells = 0;
@@ -529,77 +550,28 @@ struct Layout {
       }
     }
     // distinct windows with multiplicities
-    std::vector<int32_t>& cell = cscr;
-    cell.resize(nw);
+    std::vector<std::pair<int32_t, int32_t> > cell(nw);   // (cell, prefix offset)
     for (std::size_t i = 0; i < nw; ++i) {
       int32_t st; int len;
       run(key[i], st, len);
-      cell[i] = st + win[i * d + pd];
+      cell[i] = std::make_pair(st + win[i * d + pd], key[i]);
     }
     std::sort(cell.begin(), cell.end());
-    wcell.clear(); wcnt.clear();
+    wcell.clear(); wcnt.clear(); wpo.clear();
     for (std::size_t i = 0; i < nw; ) {
       std::size_t j = i + 1;
-      while (j < nw && cell[j] == cell[i]) ++j;
-      wcell.push_back(cell[i]);
+      while (j < nw && cell[j].first == cell[i].first) ++j;
+      wcell.push_back(cell[i].first);
+      wpo.push_back(cell[i].second);
       wcnt.push_back(static_cast<int32_t>(j - i));
       i = j;
     }
   }
 };
 
-// Closures of the single windows of the covariate path, built once per problem:
-// needed prefixes (by level) and run lengths of window i at off[i]..off[i+1]-1.
-struct WinSet {
-  std::vector<int32_t> po;
-  std::vector<uint8_t> len;
-  std::vector<std::size_t> off;
-  int maxcells = 0, maxnpref = 0;
-  double totcells = 0.0;                 // cells of all windows together
-  double bytes() const { return 5.0 * po.size() + 8.0 * off.size(); }
-
-  void build(int d, const int* win, int nw, int K) {
-    const int pd = d - 1;
-    po.clear(); len.clear();
-    off.assign(1, 0);
-    maxcells = 0; maxnpref = 0; totcells = 0.0;
-    for (int i = 0; i < nw; ++i) {
-      double np = 1.0;
-      for (int j = 0; j < pd; ++j) np *= win[i * d + j] + 1.0;
-      if (np * 5.0 > HO_MEM_LIMIT) ho_error("the index map of one window exceeds the memory cap");
-      maxnpref = std::max(maxnpref, static_cast<int>(np));
-    }
-    std::vector<uint8_t> plen(maxnpref, 0);
-    HoDenseLen pm{plen};
-    std::vector<std::vector<int32_t> > lv;
-    int ext[HO_MAX_D], pstr[HO_MAX_D];
-    for (int i = 0; i < nw; ++i) {
-      const int* w = win + static_cast<std::size_t>(i) * d;
-      for (int j = 0; j < d; ++j) ext[j] = w[j] + 1;
-      if (pd > 0) { pstr[pd - 1] = 1; for (int j = pd - 2; j >= 0; --j) pstr[j] = pstr[j + 1] * ext[j + 1]; }
-      int key = 0;
-      for (int j = 0; j < pd; ++j) key += w[j] * pstr[j];
-      const int olen = w[pd] + 1;
-      ho_close(pd, ext, pstr, K, ho_rule_for(K, true), &key, &olen, 1, pm, lv);
-      double cells = 0;
-      for (std::size_t l = 0; l < lv.size(); ++l)
-        for (std::size_t k = 0; k < lv[l].size(); ++k) {
-          po.push_back(lv[l][k]); len.push_back(plen[lv[l][k]]);
-          cells += plen[lv[l][k]];
-          plen[lv[l][k]] = 0;
-        }
-      if (cells * 8.0 > HO_MEM_LIMIT) ho_error("the table of one window exceeds the memory cap");
-      maxcells = std::max(maxcells, static_cast<int>(cells));
-      totcells += cells;
-      if (static_cast<double>(po.size()) * 5.0 > HO_MEM_LIMIT) ho_error("the index structure of the windows exceeds the memory cap");
-      off.push_back(po.size());
-    }
-  }
-};
-
 // ------------------------------------------------------- wavefront driver
-// body(chunk) for all chunks of level 0, then level 1, ... (reverse: from the
-// top level down); the chunks of one level are independent. A level with
+// body(chunk) for all chunks of level 0, then level 1, ...; the chunks of one
+// level are independent. A level with
 // several chunks is shared by the threads; a run of levels with at most one
 // chunk each is one item for one thread (no barrier inside). Threads: at most
 // the largest number of chunks of a level and one per HO_THREAD_WORK terms of
@@ -609,19 +581,18 @@ struct WinSet {
 // the processors of working ones when there are more threads than free
 // processors); errors are re-raised on the caller.
 template <class F>
-void ho_waves_c(const std::vector<int>& clev, double wwork, bool dense, bool rev, int cores, F body) {
+void ho_waves_c(const std::vector<int>& clev, double wwork, bool dense, int cores, F body) {
   const int nlev = static_cast<int>(clev.size()) - 1;
-  auto lev = [&](int s) { return rev ? nlev - 1 - s : s; };
-  auto nch = [&](int s) { return clev[lev(s) + 1] - clev[lev(s)]; };
+  auto nch = [&](int s) { return clev[s + 1] - clev[s]; };
   int maxch = 1;
   for (int s = 0; s < nlev; ++s) maxch = std::max(maxch, nch(s));
   const int nthreads = dense ? 1 : resolve_threads(static_cast<int>(std::min<double>(maxch, wwork / HO_THREAD_WORK)), cores);
   if (nthreads <= 1) {
     for (int s = 0; s < nlev; ++s)
-      for (int ch = clev[lev(s)]; ch < clev[lev(s) + 1]; ++ch) body(ch);
+      for (int ch = clev[s]; ch < clev[s + 1]; ++ch) body(ch);
     return;
   }
-  std::vector<int> stp;   // step k: levels (in pass order) stp[k]..stp[k+1]-1
+  std::vector<int> stp;   // step k: levels stp[k]..stp[k+1]-1
   for (int s = 0; s < nlev; ++s) if (s == 0 || nch(s) > 1 || nch(s - 1) > 1) stp.push_back(s);
   stp.push_back(nlev);
   const int nst = static_cast<int>(stp.size()) - 1;
@@ -638,9 +609,9 @@ void ho_waves_c(const std::vector<int>& clev, double wwork, bool dense, bool rev
       try {
         int i;
         while (!failed.load() && (i = nxt[k].fetch_add(1)) < n) {
-          if (n > 1) body(clev[lev(s0)] + i);
+          if (n > 1) body(clev[s0] + i);
           else for (int s = s0; s < stp[k + 1]; ++s)
-            for (int ch = clev[lev(s)]; ch < clev[lev(s) + 1]; ++ch) body(ch);
+            for (int ch = clev[s]; ch < clev[s + 1]; ++ch) body(ch);
         }
       } catch (const std::exception& e) {
         std::lock_guard<std::mutex> lock(mtx);
@@ -676,9 +647,6 @@ void ho_waves_c(const std::vector<int>& clev, double wwork, bool dense, bool rev
   for (std::size_t k = 0; k < pool.size(); ++k) pool[k].join();
   if (failed.load()) ho_error(msg.empty() ? "a worker thread failed" : msg);
 }
-
-template <class F>
-void ho_waves(const Layout& L, bool rev, int cores, F body) { ho_waves_c(L.clev, L.work, L.dense, rev, cores, body); }
 
 #if defined(__GNUC__)
 # define HO_NOINLINE __attribute__((noinline))
@@ -798,217 +766,14 @@ void ho_fwd_run(const Layout& L, int po, const S* th, const S* w, int K, S* P, S
   }
 }
 
-// One child (S, k) of a run in the backward pass: its table, coefficients and the lengths of the two sums.
-const int HO_BWD_BLOCK = 4;
-template <class S>
-struct BwdChild {
-  const S* B;
-  int k, mask0, mask1, n0, n1;
-  double inv;
-  S a0, a1, D0, D1;
-};
-
-// bar[x] += a0 B[x] + a1 B[x + k] and the sums D0 = sum B[x] Py[x] (x < n0), D1 = sum B[x + k] Py[x] (x < n1)
-// for the NB children q[0..NB): over the common range of x with all NB terms, then the rest.
-template <class S, int NB>
-void ho_bwd_block_n(BwdChild<S>* q, int len, const S* Py, S* bar) {
-  const S* B[NB]; S a0[NB], a1[NB], D0[NB], D1[NB]; int k[NB], n0[NB], n1[NB];
-  int nc = len, nm = 0;
-  for (int j = 0; j < NB; ++j) {
-    B[j] = q[j].B; a0[j] = q[j].a0; a1[j] = q[j].a1; k[j] = q[j].k; n0[j] = q[j].n0; n1[j] = q[j].n1;
-    D0[j] = S(0.0); D1[j] = S(0.0);
-    nc = std::min(nc, std::min(n0[j], n1[j]));
-    nm = std::max(nm, std::max(n0[j], n1[j]));
-  }
-  int x = 0;
-  for (; x < nc; ++x) {
-    S b = bar[x];
-    const S py = Py[x];
-    for (int j = 0; j < NB; ++j) {
-      b = b + a0[j] * B[j][x]; D0[j] = D0[j] + B[j][x] * py;
-      b = b + a1[j] * B[j][x + k[j]]; D1[j] = D1[j] + B[j][x + k[j]] * py;
-    }
-    bar[x] = b;
-  }
-  for (; x < nm; ++x) {
-    S b = bar[x];
-    const S py = Py[x];
-    for (int j = 0; j < NB; ++j) {
-      if (x < n0[j]) { b = b + a0[j] * B[j][x]; D0[j] = D0[j] + B[j][x] * py; }
-      if (x < n1[j]) { b = b + a1[j] * B[j][x + k[j]]; D1[j] = D1[j] + B[j][x + k[j]] * py; }
-    }
-    bar[x] = b;
-  }
-  for (int j = 0; j < NB; ++j) { q[j].D0 = D0[j]; q[j].D1 = D1[j]; }
-}
-// Plain doubles: one child at a time, the loops as they were before blocks (the compiler vectorizes them with
-// ordered sums; blocks would change which products are fused with the sums, in the last digits).
-inline void ho_bwd_block_double(BwdChild<double>* q, int n, const double* Py, double* bar) {
-  for (int j = 0; j < n; ++j) {
-    const double* B = q[j].B;
-    const double a0 = q[j].a0, a1 = q[j].a1;
-    const int k = q[j].k, n0 = q[j].n0, n1 = q[j].n1;
-    double D0 = 0.0, D1 = 0.0;
-    for (int x = 0; x < n0; ++x) { bar[x] = bar[x] + a0 * B[x]; D0 = D0 + B[x] * Py[x]; }
-    for (int x = 0; x < n1; ++x) { bar[x] = bar[x] + a1 * B[x + k]; D1 = D1 + B[x + k] * Py[x]; }
-    q[j].D0 = D0; q[j].D1 = D1;
-  }
-}
-template <class S>
-void ho_bwd_block(BwdChild<S>* q, int n, int len, const S* Py, S* bar) {
-  switch (n) {
-  case 4: ho_bwd_block_n<S, 4>(q, len, Py, bar); break;
-  case 3: ho_bwd_block_n<S, 3>(q, len, Py, bar); break;
-  case 2: ho_bwd_block_n<S, 2>(q, len, Py, bar); break;
-  case 1: ho_bwd_block_n<S, 1>(q, len, Py, bar); break;
-  default: break;
-  }
-}
-template <>
-inline void ho_bwd_block<double>(BwdChild<double>* q, int n, int, const double* Py, double* bar) {
-  ho_bwd_block_double(q, n, Py, bar);
-}
-
-// Backward: adjoint of the run of prefix po, pulled from the runs above it: the
-// children x = y + k 1_S (S a set of prefix coordinates) that are in the closure
-// and whose rule coordinate lies in S. P holds forward values and is overwritten
-// by the adjoints (children are final). acc = [d/d theta_mask (2^d) | d/d w_k
-// (k = 0..K)]; sign weights the seed (+1 numerator table, -1 denominator table).
-template <class S, bool H>
-void ho_bwd_run(const Layout& L, int po, const S* th, const S* w, int K, S* P, S* bar, S* acc,
-                double sign) {
-  const int pd = L.pd, nth = 1 << L.d;
-  int c[HO_MAX_D];
-  L.decode(po, c);
-  int32_t st; int len;
-  L.template runh<H>(po, st, len);
-  S* Py = P + st;
-  for (int x = 0; x < len; ++x) bar[x] = S(0.0);
-  std::size_t wi = std::lower_bound(L.wcell.begin(), L.wcell.end(), st) - L.wcell.begin();
-  while (wi < L.wcell.size() && L.wcell[wi] < st + len) {
-    const int x = L.wcell[wi] - st;
-    bar[x] = bar[x] + (sign * L.wcnt[wi]) / Py[x];
-    ++wi;
-  }
-  const int jy = ho_rule(c, pd, L.rule);
-  // The children (S, k), in the order of the loops over S and k, are handled in blocks of HO_BWD_BLOCK: the
-  // sums D0, D1 of the members are independent chains (each keeps its order of terms) and bar[x] receives the
-  // terms of the members in the same order as without blocks, so the results are those of one child at a time
-  // (for the tangent types of the Hessian; plain doubles go through one child at a time, ho_bwd_block_double).
-  BwdChild<S> blk[HO_BWD_BLOCK];
-  int nbk = 0;
-  auto flush = [&]() {
-    ho_bwd_block<S>(blk, nbk, len, Py, bar);
-    for (int j = 0; j < nbk; ++j) {
-      const BwdChild<S>& q = blk[j];
-      acc[q.mask0] = acc[q.mask0] + (w[q.k] * q.inv) * q.D0;
-      acc[q.mask1] = acc[q.mask1] + (w[q.k] * q.inv) * q.D1;
-      acc[nth + q.k] = acc[nth + q.k] + (th[q.mask0] * q.inv) * q.D0 + (th[q.mask1] * q.inv) * q.D1;
-    }
-    nbk = 0;
-  };
-  for (int sm = 1; sm < (1 << pd); ++sm) {
-    if (L.rule == 0 && !(sm & ((2 << jy) - 1))) continue;   // first-nonzero rule: min S <= j(y)
-    int rm = K, ss = 0;
-    for (int i = 0; i < pd; ++i)
-      if ((sm >> i) & 1) { rm = std::min(rm, L.ext[i] - 1 - c[i]); ss += L.pstr[i]; }
-    const int mask0 = sm, mask1 = sm | (1 << pd);
-    for (int k = 1; k <= rm; ++k) {
-      int32_t ys; int ylen;
-      L.template runh<H>(po + k * ss, ys, ylen);
-      if (ylen == 0) continue;           // child prefix not in the closure
-      int xc[HO_MAX_D];
-      for (int i = 0; i < pd; ++i) xc[i] = c[i] + (((sm >> i) & 1) ? k : 0);
-      const int js = ho_rule(xc, pd, L.rule);
-      if (!((sm >> js) & 1)) continue;   // the child recurses on a coordinate outside S
-      BwdChild<S>& q = blk[nbk++];
-      q.B = P + ys; q.k = k; q.mask0 = mask0; q.mask1 = mask1;
-      q.inv = 1.0 / xc[js];
-      q.a0 = th[mask0] * w[k] * q.inv; q.a1 = th[mask1] * w[k] * q.inv;
-      q.n0 = std::min(len, ylen); q.n1 = std::min(len, ylen - k);
-      if (nbk == HO_BWD_BLOCK) flush();
-    }
-  }
-  flush();
-  if (jy == pd) {                      // children inside the run (set {last}): top-down
-    const int m5 = 1 << pd;
-    for (int x = len - 1; x >= 0; --x) {
-      S a = S(0.0);
-      const int m = std::min(K, len - 1 - x);
-      for (int k = 1; k <= m; ++k) {
-        const S f = bar[x + k] * (1.0 / (x + k));
-        a = a + w[k] * f;
-        acc[nth + k] = acc[nth + k] + th[m5] * f * Py[x];
-      }
-      bar[x] = bar[x] + th[m5] * a;
-      acc[m5] = acc[m5] + Py[x] * a;
-    }
-  }
-  for (int x = 0; x < len; ++x) Py[x] = bar[x];
-}
-
 template <class S>
 void ho_fill(const Layout& L, const S* th, const S* w, int K, S* P, int nthreads) {
-  ho_waves(L, false, nthreads, [&](int ch) {
+  ho_waves_c(L.clev, L.work, L.dense, nthreads, [&](int ch) {
     std::vector<S> acc(L.maxlen);
     for (int k = L.cpos[ch]; k < L.cpos[ch + 1]; ++k)
       if (L.hashed) ho_fwd_run<S, true>(L, L.poff(k), th, w, K, P, acc.data());
       else ho_fwd_run<S, false>(L, L.poff(k), th, w, K, P, acc.data());
   });
-}
-
-// On entry P holds the forward values; on exit the adjoints. g = [d/d theta |
-// d/d w], accumulated per chunk and summed in chunk order (independent of the
-// number of threads).
-template <class S>
-void ho_backward(const Layout& L, const S* th, const S* w, int K, S* P, double sign, int nthreads,
-                 std::vector<S>& g) {
-  const int nacc = (1 << L.d) + K + 1;
-  std::vector<S> part(static_cast<std::size_t>(L.nchunks()) * nacc);
-  ho_waves(L, true, nthreads, [&](int ch) {
-    std::vector<S> bar(L.maxlen), acc(nacc, S(0.0));   // acc local: no false sharing between chunks
-    for (int k = L.cpos[ch + 1] - 1; k >= L.cpos[ch]; --k)   // children (larger offsets) first
-      if (L.hashed) ho_bwd_run<S, true>(L, L.poff(k), th, w, K, P, bar.data(), acc.data(), sign);
-      else ho_bwd_run<S, false>(L, L.poff(k), th, w, K, P, bar.data(), acc.data(), sign);
-    std::copy(acc.begin(), acc.end(), part.begin() + static_cast<std::ptrdiff_t>(ch) * nacc);
-  });
-  g.assign(nacc, S(0.0));
-  for (int ch = 0; ch < L.nchunks(); ++ch)
-    for (int i = 0; i < nacc; ++i) g[i] = g[i] + part[static_cast<std::size_t>(ch) * nacc + i];
-}
-
-template <class S>
-S ho_logsum(const Layout& L, const S* P) {
-  S s = S(0.0);
-  for (std::size_t i = 0; i < L.wcell.size(); ++i) s = s + static_cast<double>(L.wcnt[i]) * log(P[L.wcell[i]]);
-  return s;
-}
-
-// Log-likelihood sum log q over the windows of (L1, L0); with gth (size
-// 2^{p+1}) and gw (size K+1) also its gradient with respect to the component
-// rates theta (by mask) and the weights w.
-template <class S>
-S ho_pair(const Layout& L1, const Layout& L0, int p, const S* theta, const S* w, int K, S* P1, S* P0,
-          int nt, bool wantg, std::vector<S>* gth, std::vector<S>* gw) {
-  const int top = 1 << p;
-  std::vector<S> m(top, S(0.0));
-  for (int T = 1; T < top; ++T) m[T] = theta[T] + theta[T | top];
-  ho_fill<S>(L1, theta, w, K, P1, nt);
-  ho_fill<S>(L0, m.data(), w, K, P0, nt);
-  double N = 0.0;
-  for (std::size_t i = 0; i < L1.wcnt.size(); ++i) N += L1.wcnt[i];
-  const S val = ho_logsum<S>(L1, P1) - ho_logsum<S>(L0, P0) - N * theta[top];
-  if (!wantg) return val;
-  std::vector<S> g1, g0;
-  ho_backward<S>(L1, theta, w, K, P1, 1.0, nt, g1);
-  ho_backward<S>(L0, m.data(), w, K, P0, -1.0, nt, g0);
-  gth->assign(2 * top, S(0.0));
-  for (int s = 0; s < 2 * top; ++s) (*gth)[s] = g1[s];
-  for (int T = 1; T < top; ++T) { (*gth)[T] = (*gth)[T] + g0[T]; (*gth)[T | top] = (*gth)[T | top] + g0[T]; }
-  (*gth)[top] = (*gth)[top] - N;
-  gw->assign(K + 1, S(0.0));
-  for (int k = 1; k <= K; ++k) (*gw)[k] = g1[2 * top + k] + g0[top + k];
-  return val;
 }
 
 // Scaled one-dimensional table of the rate th by the Panjer recursion (order-1 branch of ho_pmf).
@@ -1020,6 +785,338 @@ void ho_pan1(const S& th, const S* w, int K, int n, S* out) {
     const int m = std::min(x, K);
     for (int k = 1; k <= m; ++k) a = a + w[k] * out[x - k];
     out[x] = th * a * (1.0 / x);
+  }
+}
+
+// ------------------------------------------------------- tables of the likelihood
+// Two columns at once: gcc -O2 neither vectorises the loop over the columns nor unrolls that over the sets.
+typedef double HoTwo __attribute__((vector_size(16)));
+template <class V> inline V ho_load(const double* p) { V v; std::memcpy(&v, p, sizeof(V)); return v; }
+
+// The sum over N sets of a r[x] + b r[x - k] (B false: without the second terms); V: double, or HoTwo for x and x + 1.
+template <int N> struct HoTerms {
+  const double* r;
+  double a, b;
+  HoTerms<N - 1> rest;
+  HoTerms(const double* const* r_, const double* a_, const double* b_) : r(*r_), a(*a_), b(*b_), rest(r_ + 1, a_ + 1, b_ + 1) {}
+  template <bool B, class V> V add(V v, int x, int k) const {
+    v += B ? a * ho_load<V>(r + x) + b * ho_load<V>(r + x - k) : a * ho_load<V>(r + x);
+    return rest.template add<B>(v, x, k);
+  }
+};
+template <> struct HoTerms<0> {
+  HoTerms(const double* const*, const double*, const double*) {}
+  template <bool, class V> V add(V v, int, int) const { return v; }
+};
+
+// out[x] = the sum, from <= x < to; added to out if add. Without add (the first step, k = 1) column by column: the runs
+// it reads were just written, and a load of two columns across two of these stores has to wait.
+template <bool B, int N>
+inline void ho_columns(const HoTerms<N>& t, int from, int to, int k, bool add, double* __restrict out) {
+  int x = from;
+  if (!add) { for (; x < to; ++x) out[x] = t.template add<B>(0.0, x, k); return; }
+  for (; x + 2 <= to; x += 2) {
+    const HoTwo v = t.template add<B>(ho_load<HoTwo>(out + x), x, k);
+    std::memcpy(out + x, &v, sizeof v);
+  }
+  if (x < to) out[x] = t.template add<B>(out[x], x, k);
+}
+// out[x] = sum over the N sets s of a[s] R[s][x] + b[s] R[s][x - k] (the second terms for x >= k), x < n
+template <int N>
+inline void ho_terms(const double* const* R, const double* a, const double* b, int k, int n, bool add, double* out) {
+  const HoTerms<N> t(R, a, b);
+  const int m = std::min(k, n);
+  ho_columns<false>(t, 0, m, k, add, out);
+  ho_columns<true>(t, m, n, k, add, out);
+}
+
+// The run (n columns, to out) of the prefix with the counts c, not all zero, and the offset po, by the recursion of
+// ho_fwd_run with the rules 1 (K = 1) and 2: there the sets with the leader and any other positive coordinates all
+// have the steps k = 1..min(c_leader, K). off: offsets by prefix set; start(q): the run with the offset q.
+template <class F>
+inline void ho_run(const int* c, int pd, int rule, const double* th, const double* w, int K, const int* off, int po,
+                   int n, F start, double* out) {
+  const int j = ho_rule(c, pd, rule), half = 1 << pd, m = std::min(c[j], K);
+  int S[1 << (HO_MAX_D - 2)], ns = 1;
+  S[0] = 1 << j;
+  for (int i = 0; i < pd; ++i)
+    if (i != j && c[i]) { for (int s = 0; s < ns; ++s) S[ns + s] = S[s] | (1 << i); ns *= 2; }
+  const double inv = 1.0 / c[j];
+  for (int k = 1; k <= m; ++k) {
+    const double* R[1 << (HO_MAX_D - 2)];
+    double a[1 << (HO_MAX_D - 2)], b[1 << (HO_MAX_D - 2)];
+    const double f = w[k] * inv;
+    for (int s = 0; s < ns; ++s) { R[s] = start(po - k * off[S[s]]); a[s] = f * th[S[s]]; b[s] = f * th[S[s] | half]; }
+    if (ns == 1) ho_terms<1>(R, a, b, k, n, k > 1, out);
+    else if (ns == 2) ho_terms<2>(R, a, b, k, n, k > 1, out);
+    else if (ns == 4) ho_terms<4>(R, a, b, k, n, k > 1, out);
+    else ho_terms<8>(R, a, b, k, n, k > 1, out);
+  }
+}
+
+// offsets of the prefix sets
+inline void ho_set_offsets(const int* pstr, int pd, int* off) {
+  off[0] = 0;
+  for (int A = 1; A < (1 << pd); ++A) off[A] = off[A & (A - 1)] + pstr[ho_ctz(A)];
+}
+
+// Shared table of a layout built with deriv.
+void ho_fill_shared(const Layout& L, const double* th, const double* w, int K, double* P, int cores) {
+  int off[1 << (HO_MAX_D - 1)];
+  ho_set_offsets(L.pstr, L.pd, off);
+  auto start = [&](int q) { int32_t st; int len; L.run(q, st, len); return static_cast<const double*>(P + st); };
+  ho_waves_c(L.clev, L.work, false, cores, [&](int ch) {
+    for (int k = L.cpos[ch]; k < L.cpos[ch + 1]; ++k) {
+      int32_t st; int len, c[HO_MAX_D];
+      L.run(L.pref[k], st, len);
+      if (!L.pref[k]) { ho_pan1<double>(th[1 << L.pd], w, K, len - 1, P + st); continue; }
+      L.decode(L.pref[k], c);
+      ho_run(c, L.pd, L.rule, th, w, K, off, L.pref[k], len, start, P + st);
+    }
+  });
+}
+
+// Tables of single windows (covariates: every term has its own rates), described once per problem. The coordinate with the
+// largest count changes places with the last one, so that the runs are long. K > 1: the box of the window, nearly all
+// cells of which value and derivatives need. K = 1: the closure, for window i the entries off[i]..off[i+1]-1 of runs
+// (by level): the counts of the prefix and the length of the run.
+struct WinSet {
+  int d = 0;
+  std::vector<int> y;                      // the windows, d counts each
+  std::vector<uint8_t> from, runs;         // place of the largest count; runs (d bytes each)
+  std::vector<std::size_t> off;
+  double maxcells = 0.0, totcells = 0.0;   // cells of the largest table and of all together
+  int maxnpref = 0;
+  double bytes() const { return 4.0 * y.size() + from.size() + runs.size() + 8.0 * off.size(); }
+
+  void build(int d_, const int* win, int nw, int K) {
+    d = d_;
+    const int pd = d - 1;
+    y.assign(win, win + static_cast<std::size_t>(nw) * d);
+    from.assign(nw, 0); runs.clear(); off.assign(1, 0);
+    maxcells = totcells = 0.0; maxnpref = 0;
+    for (int i = 0; i < nw; ++i) {
+      int* w = &y[static_cast<std::size_t>(i) * d];
+      int a = pd;
+      for (int j = 0; j < pd; ++j) if (w[j] > w[a]) a = j;
+      from[i] = static_cast<uint8_t>(a);
+      std::swap(w[a], w[pd]);
+      double np = 1.0;
+      for (int j = 0; j < pd; ++j) np *= w[j] + 1.0;
+      if (np * (K > 1 ? 8.0 * (w[pd] + 1.0) : 5.0) > HO_MEM_LIMIT) ho_error("the table of one window exceeds the memory cap");
+      maxnpref = std::max(maxnpref, static_cast<int>(np));
+      if (K > 1) { maxcells = std::max(maxcells, np * (w[pd] + 1.0)); totcells += np * (w[pd] + 1.0); }
+    }
+    if (K > 1) return;
+    std::vector<uint8_t> plen(maxnpref, 0);
+    HoDenseLen pm{plen};
+    std::vector<std::vector<int32_t> > lv;
+    std::vector<int32_t> key;
+    std::vector<int> olen;
+    int ext[HO_MAX_D], pstr[HO_MAX_D];
+    for (int i = 0; i < nw; ++i) {
+      const int* w = &y[static_cast<std::size_t>(i) * d];
+      int at = 0;
+      for (int j = pd - 1; j >= 0; --j) { ext[j] = w[j] + 1; pstr[j] = j == pd - 1 ? 1 : pstr[j + 1] * ext[j + 1]; at += w[j] * pstr[j]; }
+      key.clear(); olen.clear();
+      ho_deriv_prefixes(w, pd, pstr, at, w[pd] + 1, key, olen);
+      ho_close(pd, ext, pstr, K, ho_rule_for(K, true), key.data(), olen.data(), key.size(), pm, lv);
+      double cells = 0.0;
+      for (std::size_t l = 0; l < lv.size(); ++l)
+        for (std::size_t k = 0; k < lv[l].size(); ++k) {
+          int r = lv[l][k];
+          for (int j = 0; j < pd; ++j) { runs.push_back(static_cast<uint8_t>(r / pstr[j])); r %= pstr[j]; }
+          uint8_t& len = plen[lv[l][k]];
+          runs.push_back(len);
+          cells += len;
+          len = 0;
+        }
+      if (cells * 8.0 > HO_MEM_LIMIT) ho_error("the table of one window exceeds the memory cap");
+      if (static_cast<double>(runs.size()) > HO_MEM_LIMIT) ho_error("the index structure of the windows exceeds the memory cap");
+      maxcells = std::max(maxcells, cells);
+      totcells += cells;
+      off.push_back(runs.size());
+    }
+  }
+
+  // the table of window i for the component rates th (by mask, in the order of places of y) in P; L: its layout
+  void fill(int i, int K, const double* th, const double* w, Layout& L, double* P) const {
+    const int *yi = &y[static_cast<std::size_t>(i) * d], pd = d - 1;
+    int e[HO_MAX_D], set[1 << (HO_MAX_D - 1)], c[HO_MAX_D] = {0};
+    for (int j = 0; j < d; ++j) e[j] = yi[j] + 1;
+    L.set_box(d, e);
+    ho_set_offsets(L.pstr, pd, set);
+    ho_pan1<double>(th[1 << pd], w, K, L.rl - 1, P);
+    if (K > 1) {
+      auto start = [&](int q) { return static_cast<const double*>(P + static_cast<std::ptrdiff_t>(q) * L.rl); };
+      for (int q = 1; q < L.npref; ++q) {
+        for (int j = pd - 1; ++c[j] == e[j]; --j) c[j] = 0;
+        ho_run(c, pd, 2, th, w, K, set, q, L.rl, start, P + static_cast<std::ptrdiff_t>(q) * L.rl);
+      }
+      return;
+    }
+    L.dense = false;
+    if (static_cast<int>(L.pstart.size()) < maxnpref) { L.pstart.resize(maxnpref); L.plen.resize(maxnpref); }
+    int32_t at = L.rl;   // (the first run is that of the zero prefix)
+    L.pstart[0] = 0;
+    auto start = [&](int q) { return static_cast<const double*>(P + L.pstart[q]); };
+    for (const uint8_t *r = &runs[off[i]] + d, *end = &runs[0] + off[i + 1]; r < end; r += d) {
+      int q = 0;
+      for (int j = 0; j < pd; ++j) { c[j] = r[j]; q += c[j] * L.pstr[j]; }
+      ho_run(c, pd, 1, th, w, K, set, q, r[pd], start, P + at);
+      L.pstart[q] = at;
+      at += r[pd];
+    }
+  }
+};
+
+// ------------------------------------------------------- derivatives from the table
+// b_k = exp(-k eta) (k eta)^(k-1) / k!, k = 1..K: the derivative of the scaled component probability of the count k in
+// its rate, at rate 0 (Poisson, eta = 0: 1, 0, 0, ...); b1, b2: its derivatives in eta; w_k = k b_k: the weights of
+// the recursion. Written in powers of eta, so eta = 0 is not special.
+struct HoWeights {
+  std::vector<double> w, b, b1, b2;
+  HoWeights(double eta, int K) : w(K + 1), b(K + 1), b1(K + 1), b2(K + 1) {
+    double e1 = 1.0, e2 = 0.0, e3 = 0.0;   // eta^(k-1), eta^(k-2), eta^(k-3) (0 where their factor is 0)
+    for (int i = 1; i <= K; ++i) {
+      const double k = i, f = std::exp((k - 1.0) * std::log(k) - std::lgamma(k + 1.0) - k * eta);
+      b[i] = f * e1;
+      b1[i] = f * ((k - 1.0) * e2 - k * e1);
+      b2[i] = f * ((k - 1.0) * (k - 2.0) * e3 - 2.0 * k * (k - 1.0) * e2 + k * k * e1);
+      w[i] = k * b[i];
+      e3 = e2; e2 = e1; e1 *= eta;
+    }
+  }
+};
+
+// log P(y) of the window y with the prefix offset po and the last count r, from the filled table P; deriv >= 1: its
+// gradient g, deriv = 2: and Hessian G (n x n, n = 2^d) in eta (index 0; GP only) and the rates theta_S (index S). With
+//   dP(y)/d theta_S = sum_k b_k P(y - k 1_S),   dP(y)/d eta = sum_S theta_S sum_k b'_k P(y - k 1_S)
+// (k from 1 to the smallest count of y in S) the derivatives are sums over cells below y, the second ones by the same
+// formulas applied to the terms of the first: one table without tangents gives all of them. id[S]: index in g and G
+// of the set S (the coordinates of the table can be in another order than those of the caller).
+template <bool H, bool GP>
+double ho_unit(const Layout& L, int po, int r, int K, const double* th, const HoWeights& wt, const double* P,
+               const int* id, int deriv, double* __restrict g, double* __restrict G)
+{
+  const int pd = L.pd, half = 1 << pd, n = 2 * half;
+  const double *b = wt.b.data(), *b1 = wt.b1.data(), *b2 = wt.b2.data();
+  auto cell = [&](int q) {   // column r of the run of the prefix q
+    int32_t st; int len;
+    L.template runh<H>(q, st, len);
+    return P + st + r;
+  };
+  const double* Y = cell(po);
+  const double lv = std::log(*Y);
+  if (!deriv) return lv;
+  std::fill(g, g + n, 0.0);
+  if (deriv > 1) std::fill(G, G + n * n, 0.0);
+  if (!(*Y > 0.0)) return lv;   // (not finite: the caller rejects the point)
+  int c[HO_MAX_D], mn[1 << (HO_MAX_D - 1)], off[1 << (HO_MAX_D - 1)];   // by prefix set: smallest count, offset of 1_S
+  L.decode(po, c);
+  ho_set_offsets(L.pstr, pd, off);
+  mn[0] = MAX_COUNT + 1;
+  for (int A = 1; A < half; ++A) mn[A] = std::min(mn[A & (A - 1)], c[ho_ctz(A)]);
+  const int mr = std::min(r, K);
+  double g0 = 0.0, h00 = 0.0, e[1 << HO_MAX_D] = {};   // the entries of eta: d/d eta, d2/d eta2, d2/d eta d theta_S
+  auto one = [&](int S, int l, double v) {
+    g[id[S]] += b[l] * v;
+    if (GP) { g0 += th[S] * b1[l] * v; e[S] += b1[l] * v; h00 += th[S] * b2[l] * v; }
+  };
+  for (int l = 1; l <= mr; ++l) one(half, l, Y[-l]);
+  for (int A = 1; A < half; ++A)
+    for (int l = 1; l <= std::min(mn[A], K); ++l) {
+      const double* Q = cell(po - l * off[A]);
+      one(A, l, Q[0]);
+      if (l <= r) one(A | half, l, Q[-l]);
+    }
+  if (deriv > 1) {
+    // sums over the steps l of S and k of R of P(y - l 1_S - k 1_R) times b_l b_k, b_l b'_k, b'_l b_k, b'_l b'_k
+    auto two = [&](int S, int R, double bb, double bd, double db, double dd) {
+      G[id[S] * n + id[R]] = G[id[R] * n + id[S]] = bb;
+      if (!GP) return;
+      e[S] += th[R] * bd;
+      if (S != R) e[R] += th[S] * db;
+      h00 += (S != R ? 2.0 : 1.0) * th[S] * th[R] * dd;
+    };
+    // S = {last}; R = {last}, or R = A and A + last
+    double m[4] = {};
+    for (int k = 1; k <= std::min(r - 1, K); ++k) {
+      double u = 0.0, v = 0.0;
+      for (int l = 1; l <= std::min(r - k, K); ++l) { u += b[l] * Y[-k - l]; if (GP) v += b1[l] * Y[-k - l]; }
+      m[0] += b[k] * u;
+      if (GP) { m[1] += b1[k] * u; m[2] += b[k] * v; m[3] += b1[k] * v; }
+    }
+    two(half, half, m[0], m[1], m[2], m[3]);
+    for (int A = 1; A < half; ++A) {
+      double m0[4] = {}, m1[4] = {};
+      for (int k = 1; k <= std::min(mn[A], K); ++k) {
+        const double *Q = cell(po - k * off[A]), *R = Q - k;
+        double u0 = 0.0, v0 = 0.0, u1 = 0.0, v1 = 0.0;
+        int l = 1;
+        for (; l <= std::min(r - k, K); ++l) {
+          u0 += b[l] * Q[-l]; u1 += b[l] * R[-l];
+          if (GP) { v0 += b1[l] * Q[-l]; v1 += b1[l] * R[-l]; }
+        }
+        for (; l <= mr; ++l) { u0 += b[l] * Q[-l]; if (GP) v0 += b1[l] * Q[-l]; }
+        m0[0] += b[k] * u0; m1[0] += b[k] * u1;
+        if (GP) {
+          m0[1] += b1[k] * u0; m0[2] += b[k] * v0; m0[3] += b1[k] * v0;
+          m1[1] += b1[k] * u1; m1[2] += b[k] * v1; m1[3] += b1[k] * v1;
+        }
+      }
+      two(half, A, m0[0], m0[1], m0[2], m0[3]);
+      two(half, A | half, m1[0], m1[1], m1[2], m1[3]);
+    }
+    // (S, R) = (A, B), (A, B + last), (A + last, B), (A + last, B + last): the entries 0..3 below
+    for (int A = 1; A < half; ++A) {
+      for (int B = A; B < half; ++B) {
+        const int free = std::min(K, mn[B & ~A]), both = mn[A & B];
+        if (!mn[A] || free < 1 || both < 2) continue;
+        double bb[4] = {}, bd[4] = {}, db[4] = {}, dd[4] = {};
+        for (int l = 1; l <= std::min(K, std::min(mn[A], both - 1)); ++l) {
+          const int q = po - l * off[A];
+          double u[4] = {}, v[4] = {};
+          for (int k = 1; k <= std::min(free, both - l); ++k) {
+            const double* Q = cell(q - k * off[B]);
+            double x[4] = {Q[0], 0.0, 0.0, 0.0};
+            if (k + l <= r) { x[1] = Q[-k]; x[2] = Q[-l]; x[3] = Q[-k - l]; }
+            else { if (k <= r) x[1] = Q[-k]; if (l <= r) x[2] = Q[-l]; }
+            for (int i = 0; i < 4; ++i) u[i] += b[k] * x[i];
+            if (GP) for (int i = 0; i < 4; ++i) v[i] += b1[k] * x[i];
+          }
+          for (int i = 0; i < 4; ++i) bb[i] += b[l] * u[i];
+          if (GP) for (int i = 0; i < 4; ++i) { bd[i] += b[l] * v[i]; db[i] += b1[l] * u[i]; dd[i] += b1[l] * v[i]; }
+        }
+        const int S[4] = {A, A, A | half, A | half}, R[4] = {B, B | half, B, B | half};
+        for (int i = 0; i < 4; ++i) if (i != 2 || A != B) two(S[i], R[i], bb[i], bd[i], db[i], dd[i]);
+      }
+    }
+  }
+  const double iv = 1.0 / *Y;
+  g[0] = g0;
+  for (int S = 0; S < n; ++S) g[S] *= iv;
+  if (deriv > 1) {
+    G[0] = h00;
+    for (int S = 1; S < n; ++S) G[id[S]] = G[id[S] * n] = e[S];
+    for (int S = 0; S < n; ++S) for (int R = 0; R < n; ++R) G[S * n + R] = G[S * n + R] * iv - g[S] * g[R];
+  }
+  return lv;
+}
+
+// Derivatives of log P(y; theta) - log P0(lags; m) - N theta_top, m_T = theta_T + theta_{T + top}, in eta and theta:
+// (g, G) holds those of the first term and receives the result, (g0, G0) those of the second one in eta and m.
+inline void ho_minus_lags(int top, double N, int deriv, const double* g0, const double* G0, double* g, double* __restrict G) {
+  const int n = 2 * top;
+  for (int S = 0; S < n; ++S) {
+    if (S == top) { g[top] -= N; continue; }   // (the rate that no lag has)
+    const int s = S & (top - 1);
+    g[S] -= g0[s];
+    if (deriv < 2) continue;
+    double* a = G + S * n;
+    const double* a0 = G0 + s * top;
+    for (int t = 0; t < top; ++t) a[t] -= a0[t];
+    for (int t = 1; t < top; ++t) a[top + t] -= a0[t];
   }
 }
 
@@ -1164,10 +1261,10 @@ struct HOProblem {
   int p, nterms, K;
   std::vector<int> win, lag;           // nterms windows (p+1) and lag windows (p), row-major
   Layout L1, L0;                       // constant-rate closures (built at the first use)
-  WinSet W1, W0;                       // covariate path: closure of every window (built at the first use)
+  WinSet W1, W0;                       // covariate path: tables of the single windows (built at the first use)
   O12Units units;                      // orders 1 and 2: windows with the same rates (order12.h; built at the first use)
   int built, builtw;                   // weight index K of the structures built (-1: not built)
-  std::vector<std::vector<double> > dbuf;   // value buffers reused between double evaluations
+  std::vector<std::vector<double> > dbuf;   // tables, kept between evaluations
 
   HOProblem(const std::vector<int>& data, int p_) : p(p_), built(-1), builtw(-1) {
     const int T = static_cast<int>(data.size());
@@ -1189,8 +1286,8 @@ struct HOProblem {
   void ensure_shared(int Ke) {
     if (built == Ke) return;
     built = -1;
-    L1.build(p + 1, win.data(), nterms, Ke, p);
-    L0.build(p, lag.data(), nterms, Ke, p, false, L1.bytes() + 8.0 * L1.ncells);
+    L1.build(p + 1, win.data(), nterms, Ke, p, false, 0.0, true);
+    L0.build(p, lag.data(), nterms, Ke, p, false, L1.bytes() + 8.0 * L1.ncells, true);
     built = Ke;
   }
   void ensure_windows(int Ke) {
@@ -1202,18 +1299,6 @@ struct HOProblem {
   }
 };
 
-// Value buffers: persistent in the problem for double, local for tangents.
-template <class S> struct HOBufs {
-  std::vector<std::vector<S> > own;
-  std::vector<std::vector<S> >& get(HOProblem&, std::size_t n) { own.resize(n); return own; }
-};
-template <> struct HOBufs<double> {
-  std::vector<std::vector<double> >& get(HOProblem& pr, std::size_t n) {
-    if (pr.dbuf.size() < n) pr.dbuf.resize(n);
-    return pr.dbuf;
-  }
-};
-
 struct HOSpec {
   int p;
   bool gp, cov;
@@ -1221,39 +1306,47 @@ struct HOSpec {
   LinkFunction link;
   const NumericMatrix* X;
   int cores;
-  bool check_only = false;          // return after the memory check of the tables (ho_eval(..., grad = "hessian_check"))
   // orders 1 and 2 without tables (order12.h; Poisson with a constant rate: the shared table is faster)
   bool direct() const { return p <= 2 && (gp || cov); }
 };
 
-// Jacobian of the unit rates with respect to the 2^p - 1 block coordinates
+// Jacobian of the unit rates with respect to the N = 2^p - 1 block coordinates
 // (forward mode on top of the scalar type S).
+template <int N, class S>
+void ho_small_map_n(int p, int mode, const S* blk, std::vector<S>& c, std::vector<S>& J) {
+  typedef coco_ad::Dual<S, N> D;
+  const int nth = 1 << (p + 1);
+  c.assign(nth, S(0.0));
+  J.assign(static_cast<std::size_t>(nth) * N, S(0.0));
+  std::vector<D> x(N), cd;
+  for (int i = 0; i < N; ++i) { x[i].v = blk[i]; x[i].d[i] = S(1.0); }
+  if (mode == 0) ho_rates_alpha<D>(p, x.data(), cd);
+  else if (mode == 3) ho_rates_alpha_mu<D>(p, x.data(), cd);
+  else ho_rates_flow<D>(p, x.data(), cd, mode == 1);
+  for (int m = 0; m < nth; ++m) {
+    c[m] = cd[m].v;
+    for (int i = 0; i < N; ++i) J[static_cast<std::size_t>(m) * N + i] = cd[m].d[i];
+  }
+}
 template <class S>
 void ho_small_map(int p, int mode, const S* blk, std::vector<S>& c, std::vector<S>& J) {
-  const int nU = (1 << p) - 1, nth = 1 << (p + 1);
-  c.assign(nth, S(0.0));
-  J.assign(static_cast<std::size_t>(nth) * nU, S(0.0));
-#define HO_SMALL_MAP(N) { \
-    typedef coco_ad::Dual<S, N> D; \
-    std::vector<D> x(nU), cd; \
-    for (int i = 0; i < nU; ++i) { x[i].v = blk[i]; x[i].d[i] = S(1.0); } \
-    if (mode == 0) ho_rates_alpha<D>(p, x.data(), cd); else if (mode == 3) ho_rates_alpha_mu<D>(p, x.data(), cd); else ho_rates_flow<D>(p, x.data(), cd, mode == 1); \
-    for (int m = 0; m < nth; ++m) { \
-      c[m] = cd[m].v; \
-      for (int i = 0; i < nU; ++i) J[static_cast<std::size_t>(m) * nU + i] = cd[m].d[i]; \
-    } }
-  switch (p) {
-  case 1: HO_SMALL_MAP(1) break;
-  case 2: HO_SMALL_MAP(3) break;
-  case 3: HO_SMALL_MAP(7) break;
-  default: HO_SMALL_MAP(15) break;
-  }
-#undef HO_SMALL_MAP
+  if (p == 1) ho_small_map_n<1>(p, mode, blk, c, J);
+  else if (p == 2) ho_small_map_n<3>(p, mode, blk, c, J);
+  else if (p == 3) ho_small_map_n<7>(p, mode, blk, c, J);
+  else ho_small_map_n<15>(p, mode, blk, c, J);
+}
+// C (N x N) = sum_m g[m] d^2 c_m / d blk d blk'
+template <int N>
+void ho_map_curvature(int p, int mode, const double* blk, const double* g, std::vector<double>& C) {
+  typedef coco_ad::Dual<double, N> D;
+  std::vector<D> x(N), c, J;
+  for (int i = 0; i < N; ++i) { x[i].v = blk[i]; x[i].d[i] = 1.0; }
+  ho_small_map_n<N>(p, mode, x.data(), c, J);
+  C.assign(N * N, 0.0);
+  for (int m = 1; m < (1 << (p + 1)); ++m)
+    for (int i = 0; i < N; ++i) for (int j = 0; j < N; ++j) C[i * N + j] += g[m] * J[m * N + i].d[j];
 }
 
-// Negative log-likelihood and, if grad != 0, its gradient by the adjoint of
-// the recursion, for the scalar type S (S = double: plain evaluation;
-// S = Dual<double, 1>: the tangent gives a column of the exact Hessian).
 // Parameter layout of q (all parametrisations):
 //   [lambda | zeta (no covariates)] [alpha | u (2^p - 1)] [eta | xi (GP)] [beta (covariates)]
 // mode 0: natural parameters (alpha); mode 1: zeta = log lambda, u = expit(z_u), eta = expit(xi);
@@ -1261,9 +1354,13 @@ void ho_small_map(int p, int mode, const S* blk, std::vector<S>& c, std::vector<
 // mode 3: natural coefficients with the stationary mean mu = lambda / (1 - sum(alpha)) in place of lambda
 // (no covariates), or the coefficients beta / (1 - sum(alpha)) of a positively homogeneous link
 // (covariates; the caller's choice): the rates are the scaled ones of ho_rates_alpha_mu.
+
+// Negative log-likelihood of orders 1 and 2 by the direct forms (order12.h; HOSpec::direct) and, if grad != 0, its
+// gradient, for the scalar type S (S = double: plain evaluation; S = Dual<double, N>: the tangents give N columns
+// of the exact Hessian).
 // With covariates q may have one more entry, a shift added to every linear predictor x_t' beta: the gradient
 // then has the derivatives with respect to the linear predictors, one per term, behind the parameters. The terms are
-// the windows, or at orders 1 and 2 (order12.h) the units of windows with the same covariate row.
+// the units of windows with the same covariate row.
 template <class S>
 S ho_negloglik(HOProblem& pr, const HOSpec& sp, const std::vector<S>& q, std::vector<S>* grad) {
   const int p = sp.p, nU = (1 << p) - 1, nth = 1 << (p + 1);
@@ -1279,22 +1376,8 @@ S ho_negloglik(HOProblem& pr, const HOSpec& sp, const std::vector<S>& q, std::ve
   const int o_eta = o;
   if (sp.gp) { eta = sp.mode == 1 ? 1.0 / (1.0 + exp(-q[o])) : q[o]; ++o; }
   const int o_beta = o;
-  const int Ke = sp.gp ? std::max(pr.K, 1) : 1;   // weight range (>= 1: an all-zero series has K = 0)
-  const bool direct = sp.direct();   // no tables and weights
-  if (direct) {
-    if (sp.check_only) return S(0.0);
-    pr.units.build(p, pr.win.data(), pr.nterms, sp.cov ? &(*sp.X)[0] : 0, sp.cov ? sp.X->nrow() : 0, sp.cov ? sp.X->ncol() : 0);
-  }
-  const int nterms = direct ? pr.units.size() : pr.nterms;
-  std::vector<S> w(Ke + 1, S(0.0)), dw(Ke + 1, S(0.0));
-  if (!direct) {
-    typedef coco_ad::Dual<S, 1> D;
-    D ed;
-    ed.v = eta; ed.d[0] = S(1.0);
-    std::vector<D> wd;
-    ho_borel<D>(ed, Ke, sp.gp, wd);
-    for (int k = 1; k <= Ke; ++k) { w[k] = wd[k].v; dw[k] = wd[k].d[0]; }
-  }
+  pr.units.build(p, pr.win.data(), pr.nterms, sp.cov ? &(*sp.X)[0] : 0, sp.cov ? sp.X->nrow() : 0, sp.cov ? sp.X->ncol() : 0);
+  const int nterms = pr.units.size();
 
   std::vector<S> gc(nth, S(0.0));   // d loglik / d c_m
   S glam = S(0.0), geta = S(0.0), val = S(0.0);
@@ -1302,60 +1385,23 @@ S ho_negloglik(HOProblem& pr, const HOSpec& sp, const std::vector<S>& q, std::ve
   const bool shift = sp.cov && q.size() > o_beta + nb;
   const std::size_t ng = shift ? o_beta + nb + nterms : q.size();
   std::vector<S> gbeta(nb, S(0.0)), gp_t(shift ? nterms : 0);
-  HOBufs<S> bufs;
-  const double sz = sizeof(S);
-  if (direct && !sp.cov) {
+  if (!sp.cov) {
     std::vector<S> theta(nth, S(0.0)), gth(nth);
     for (int m = 1; m < nth; ++m) theta[m] = lam * c[m];
     O12Work<S> wk;
     val = o12_loglik<S>(p, sp.gp, pr.units, 0, theta.data(), eta, wk, wantg, gth.data(), geta);
     if (wantg) for (int m = 1; m < nth; ++m) { gc[m] = lam * gth[m]; glam = glam + c[m] * gth[m]; }
-  } else if (!sp.cov) {
-    pr.ensure_shared(Ke);
-    const int nch = pr.L1.nchunks() + pr.L0.nchunks(), nacc = nth + Ke + 1;
-    ho_check_mem(pr.L1.bytes() + pr.L0.bytes() + sz * (static_cast<double>(pr.L1.ncells) + pr.L0.ncells) +
-                   sz * nch * nacc * 1.0 + 1e6, p);
-    if (sp.check_only) return S(0.0);
-    std::vector<std::vector<S> >& b = bufs.get(pr, 2);
-    b[0].resize(pr.L1.ncells);
-    b[1].resize(pr.L0.ncells);
-    std::vector<S> theta(nth, S(0.0)), gth, gw;
-    for (int m = 1; m < nth; ++m) theta[m] = lam * c[m];
-    val = ho_pair<S>(pr.L1, pr.L0, p, theta.data(), w.data(), Ke, b[0].data(), b[1].data(), sp.cores,
-                     wantg, &gth, &gw);
-    if (wantg) {
-      for (int m = 1; m < nth; ++m) { gc[m] = lam * gth[m]; glam = glam + c[m] * gth[m]; }
-      if (sp.gp) for (int k = 1; k <= Ke; ++k) geta = geta + gw[k] * dw[k];
-    }
   } else {
-    // every thread holds the tables of one window; fewer threads if they do not fit under the cap
-    if (!direct) pr.ensure_windows(Ke);
-    const double fixed = sz * static_cast<double>(nterms) * (nth + 6) + pr.W1.bytes() + pr.W0.bytes() + 1e6,
-      per_thread = sz * (pr.W1.maxcells + pr.W0.maxcells + 4.0 * (Ke + 1) * nth) +
-                   5.0 * (pr.W1.maxnpref + pr.W0.maxnpref);
-    // threads: one per HO_COV_THREAD_CELLS cells of the windows at least (about 30 ns per cell, a thread start about 25 us)
-    const double wcells = direct ? pr.units.cells(p, sp.gp) : pr.W1.totcells + pr.W0.totcells;
-    const int nwork = static_cast<int>(std::min<double>(nterms, std::max(1.0, wcells / HO_COV_THREAD_CELLS)));
-    const int nthreads = std::max(1, std::min(resolve_threads(nwork, sp.cores),
-                                              static_cast<int>((HO_MEM_LIMIT - fixed) / per_thread)));
-    ho_check_mem(fixed + nthreads * per_thread, p);
-    if (sp.check_only) return S(0.0);
-    std::vector<std::vector<S> >& b = bufs.get(pr, 2 * nthreads);
-    for (int t = 0; t < nthreads; ++t) {
-      b[2 * t].resize(pr.W1.maxcells);
-      b[2 * t + 1].resize(pr.W0.maxcells);
-    }
+    const int nthreads = ho_term_threads(nterms, pr.units.cells(p, sp.gp), HO_COV_THREAD_CELLS, sp.cores);
     std::vector<S> beta(q.begin() + o_beta, q.end());
     std::vector<S> lt(nterms), dl(nterms), vt(nterms), et(nterms, S(0.0));
     std::vector<S> gt(static_cast<std::size_t>(nterms) * nth);
-    std::vector<Layout> l1(nthreads), l0(nthreads);
     std::vector<std::vector<S> > th(nthreads, std::vector<S>(nth, S(0.0)));
-    std::vector<O12Work<S> > wk(direct ? nthreads : 0);
-    auto xrow = [&](int i) { return direct ? pr.units.row[i] : p + i; };   // covariate row of term i
+    std::vector<O12Work<S> > wk(nthreads);
     std::atomic<bool> bad_lambda(false);   // some lambda_t <= 0 or not finite (identity link): not in the model
     parallel_for(nterms, nthreads, [&](int tid, int i) {
       S mh = shift ? q.back() : S(0.0);
-      for (std::size_t j = 0; j < nb; ++j) mh = mh + (*sp.X)(xrow(i), static_cast<int>(j)) * beta[j];
+      for (std::size_t j = 0; j < nb; ++j) mh = mh + (*sp.X)(pr.units.row[i], static_cast<int>(j)) * beta[j];
       coco_ad::Dual<S, 1> d1;
       d1.v = mh; d1.d[0] = S(1.0);
       const coco_ad::Dual<S, 1> r = applyLink(d1, sp.link);
@@ -1363,24 +1409,8 @@ S ho_negloglik(HOProblem& pr, const HOSpec& sp, const std::vector<S>& q, std::ve
       const double lv = coco_ad::value_of(lt[i]);
       if (!(lv > 0.0) || !std::isfinite(lv)) { bad_lambda = true; vt[i] = S(0.0); return; }
       for (int m = 1; m < nth; ++m) th[tid][m] = lt[i] * c[m];
-      if (direct) {
-        vt[i] = o12_loglik<S>(p, sp.gp, pr.units, i, th[tid].data(), eta, wk[tid], wantg,
-                              &gt[static_cast<std::size_t>(i) * nth], et[i]);
-        return;
-      }
-      l1[tid].set_window(p + 1, &pr.win[static_cast<std::size_t>(i) * (p + 1)], &pr.W1.po[pr.W1.off[i]],
-                         &pr.W1.len[pr.W1.off[i]], pr.W1.off[i + 1] - pr.W1.off[i], pr.W1.maxnpref, Ke);
-      l0[tid].set_window(p, &pr.lag[static_cast<std::size_t>(i) * p], &pr.W0.po[pr.W0.off[i]],
-                         &pr.W0.len[pr.W0.off[i]], pr.W0.off[i + 1] - pr.W0.off[i], pr.W0.maxnpref, Ke);
-      std::vector<S> gth, gw;
-      vt[i] = ho_pair<S>(l1[tid], l0[tid], p, th[tid].data(), w.data(), Ke, b[2 * tid].data(),
-                         b[2 * tid + 1].data(), 1, wantg, &gth, &gw);
-      l1[tid].clear_window();
-      l0[tid].clear_window();
-      if (wantg) {
-        for (int m = 0; m < nth; ++m) gt[static_cast<std::size_t>(i) * nth + m] = gth[m];
-        if (sp.gp) for (int k = 1; k <= Ke; ++k) et[i] = et[i] + gw[k] * dw[k];
-      }
+      vt[i] = o12_loglik<S>(p, sp.gp, pr.units, i, th[tid].data(), eta, wk[tid], wantg,
+                            &gt[static_cast<std::size_t>(i) * nth], et[i]);
     });
     if (bad_lambda.load()) {   // infinite objective, zero gradient (the caller rejects the point)
       if (wantg) grad->assign(ng, S(0.0));
@@ -1398,7 +1428,7 @@ S ho_negloglik(HOProblem& pr, const HOSpec& sp, const std::vector<S>& q, std::ve
       }
       gl = gl * dl[i];   // derivative with respect to the linear predictor
       if (shift) gp_t[i] = gl;
-      for (std::size_t j = 0; j < nb; ++j) gbeta[j] = gbeta[j] + gl * (*sp.X)(xrow(i), static_cast<int>(j));
+      for (std::size_t j = 0; j < nb; ++j) gbeta[j] = gbeta[j] + gl * (*sp.X)(pr.units.row[i], static_cast<int>(j));
     }
   }
   if (wantg) {
@@ -1414,6 +1444,207 @@ S ho_negloglik(HOProblem& pr, const HOSpec& sp, const std::vector<S>& q, std::ve
     for (std::size_t i = 0; i < gp_t.size(); ++i) (*grad)[o_beta + nb + i] = -gp_t[i];
   }
   return -val;
+}
+
+// Sums over terms (a window with its rate lambda_t = link(m_t), m_t = x_t' beta, or the whole series with a constant
+// rate) of the log-likelihood and its derivatives in eta (index 0), the unit rates c_S (index S) and beta; the
+// component rates of a term are theta_S = lambda c_S.
+struct HoSums {
+  int n, nb, deriv;
+  double val = 0.0;
+  std::vector<double> g, H, gb, Hb, Hc;   // n, n x n, nb, nb x nb, nb x n
+  HoSums(int n_, int nb_, int deriv_) : n(n_), nb(nb_), deriv(deriv_) {
+    if (deriv > 0) { g.assign(n, 0.0); gb.assign(nb, 0.0); }
+    if (deriv > 1) { H.assign(n * n, 0.0); Hb.assign(nb * nb, 0.0); Hc.assign(nb * n, 0.0); }
+  }
+  // the term with the derivatives (gt, Gt) in (eta, theta); l1, l2: lambda', lambda'' in m; x[j * dx]: covariate row
+  void add(double lam, double l1, double l2, const double* c, const double* gt, const double* Gt, const double* x, int dx) {
+    double s = 0.0, r = 0.0, t[1 << HO_MAX_D], q[1 << HO_MAX_D] = {};
+    g[0] += gt[0];
+    for (int S = 1; S < n; ++S) { g[S] += lam * gt[S]; s += c[S] * gt[S]; }
+    for (int j = 0; j < nb; ++j) gb[j] += x[static_cast<std::size_t>(j) * dx] * l1 * s;
+    if (deriv < 2) return;
+    double* __restrict Hs = H.data();
+    H[0] += Gt[0];
+    for (int S = 1; S < n; ++S) {   // q = Gt c (Gt is symmetric)
+      const double *a = Gt + S * n, cs = c[S], l2S = lam * lam;
+      Hs[S] += lam * a[0];
+      for (int R = 0; R < n; ++R) q[R] += cs * a[R];
+      for (int R = 1; R < n; ++R) Hs[S * n + R] += l2S * a[R];
+    }
+    for (int S = 1; S < n; ++S) { r += c[S] * q[S]; t[S] = l1 * (gt[S] + lam * q[S]); }
+    t[0] = l1 * q[0];
+    for (int j = 0; j < nb; ++j) {
+      const double xj = x[static_cast<std::size_t>(j) * dx];
+      for (int S = 0; S < n; ++S) Hc[j * n + S] += xj * t[S];
+      for (int k = 0; k < nb; ++k) Hb[j * nb + k] += xj * x[static_cast<std::size_t>(k) * dx] * (l1 * l1 * r + l2 * s);
+    }
+  }
+  void add(const HoSums& a) {
+    val += a.val;
+    auto sum = [](std::vector<double>& x, const std::vector<double>& y) { for (std::size_t i = 0; i < x.size(); ++i) x[i] += y[i]; };
+    sum(g, a.g); sum(H, a.H); sum(gb, a.gb); sum(Hb, a.Hb); sum(Hc, a.Hc);
+  }
+};
+
+// Negative log-likelihood from the tables of the recursion; deriv >= 1: its gradient, deriv = 2: and Hessian (column-major).
+// One pass over the tables gives all of them (ho_unit). The terms are summed in blocks that do not depend on the
+// number of threads, and so does the result.
+double ho_table_nll(HOProblem& pr, const HOSpec& sp, const std::vector<double>& q, int deriv, double* grad, double* hess) {
+  const int p = sp.p, nU = (1 << p) - 1, top = 1 << p, nth = 2 * top, np = static_cast<int>(q.size()),
+    o_blk = sp.cov ? 0 : 1, o_eta = o_blk + nU, o_b = sp.cov ? o_eta + sp.gp : 0, nb = sp.cov ? np - o_b : 1,   // (beta or the constant rate)
+    K = sp.gp ? std::max(pr.K, 1) : 1;   // weight range (>= 1: an all-zero series has K = 0)
+  std::vector<double> c, J;
+  ho_small_map<double>(p, sp.mode, &q[o_blk], c, J);
+  const double eta = !sp.gp ? 0.0 : (sp.mode == 1 ? 1.0 / (1.0 + std::exp(-q[o_eta])) : q[o_eta]);
+  const HoWeights wt(eta, K);
+  auto rates = [&](double lam, double* th, double* m) {
+    th[0] = m[0] = 0.0;
+    for (int S = 1; S < nth; ++S) th[S] = lam * c[S];
+    for (int T = 1; T < top; ++T) m[T] = th[T] + th[T | top];
+  };
+  int id[1 << HO_MAX_D];
+  for (int S = 0; S < nth; ++S) id[S] = S;
+  HoSums tot(nth, nb, deriv);
+  if (!sp.cov) {
+    pr.ensure_shared(K);
+    const Layout* L[2] = {&pr.L1, &pr.L0};
+    ho_check_mem(pr.L1.bytes() + pr.L0.bytes() + 8.0 * (static_cast<double>(pr.L1.ncells) + pr.L0.ncells) + 1e7, p);
+    pr.dbuf.resize(std::max<std::size_t>(pr.dbuf.size(), 2));
+    const double lam = sp.mode == 1 ? std::exp(q[0]) : q[0], one = 1.0;
+    double th[2][1 << HO_MAX_D], v[2] = {0.0, 0.0};
+    rates(lam, th[0], th[1]);
+    std::vector<double> g[2], G[2];
+    for (int t = 0; t < 2; ++t) {   // the windows, the lag windows
+      const Layout& Lt = *L[t];
+      const int n = 1 << Lt.d, nw = static_cast<int>(Lt.wcell.size()), nblk = std::min(nw, HO_BLOCKS);
+      std::vector<double>& P = pr.dbuf[t];
+      P.resize(Lt.ncells);
+      ho_fill_shared(Lt, th[t], wt.w.data(), K, P.data(), sp.cores);
+      std::vector<double> vb(nblk), gb(deriv > 0 ? nblk * n : 0), Gb(deriv > 1 ? static_cast<std::size_t>(nblk) * n * n : 0);
+      const int nt = deriv > 1 ? ho_term_threads(nblk, static_cast<double>(nw) * n * n, HO_UNIT_THREAD_WORK, sp.cores) : 1;
+      parallel_for(nblk, nt, [&](int, int k) {
+        std::vector<double> gu(n), Gu(deriv > 1 ? n * n : 0);
+        for (int i = ho_block(k, nw, nblk); i < ho_block(k + 1, nw, nblk); ++i) {
+          int32_t st; int len;
+          Lt.run(Lt.wpo[i], st, len);
+          const auto unit = Lt.hashed ? (sp.gp ? ho_unit<true, true> : ho_unit<true, false>)
+                                      : (sp.gp ? ho_unit<false, true> : ho_unit<false, false>);
+          const double u = unit(Lt, Lt.wpo[i], Lt.wcell[i] - st, K, th[t], wt, P.data(), id, deriv, gu.data(), Gu.data());
+          const double cnt = Lt.wcnt[i];
+          vb[k] += cnt * u;
+          if (deriv > 0) for (int S = 0; S < n; ++S) gb[k * n + S] += cnt * gu[S];
+          if (deriv > 1) for (int S = 0; S < n * n; ++S) Gb[static_cast<std::size_t>(k) * n * n + S] += cnt * Gu[S];
+        }
+      });
+      g[t].assign(n, 0.0); G[t].assign(n * n, 0.0);
+      for (int k = 0; k < nblk; ++k) {
+        v[t] += vb[k];
+        if (deriv > 0) for (int S = 0; S < n; ++S) g[t][S] += gb[k * n + S];
+        if (deriv > 1) for (int S = 0; S < n * n; ++S) G[t][S] += Gb[static_cast<std::size_t>(k) * n * n + S];
+      }
+    }
+    tot.val = v[0] - v[1] - pr.nterms * th[0][top];
+    if (deriv > 0) {
+      ho_minus_lags(top, pr.nterms, deriv, g[1].data(), G[1].data(), g[0].data(), G[0].data());
+      tot.add(lam, sp.mode == 1 ? lam : 1.0, sp.mode == 1 ? lam : 0.0, c.data(), g[0].data(), G[0].data(), &one, 1);
+    }
+  } else {
+    pr.ensure_windows(K);
+    // every thread holds the tables of one window; fewer threads if they do not fit under the cap
+    const double fixed = pr.W1.bytes() + pr.W0.bytes() + 1e7 + 8.0 * HO_BLOCKS * (nth + nb) * (nth + nb + 1.0),
+      per_thread = 8.0 * (pr.W1.maxcells + pr.W0.maxcells) + 5.0 * (pr.W1.maxnpref + pr.W0.maxnpref);
+    const int nblk = std::min(pr.nterms, HO_BLOCKS),
+      nthreads = std::max(1, std::min(ho_term_threads(nblk, pr.W1.totcells + pr.W0.totcells, HO_WIN_THREAD_CELLS, sp.cores),
+                                      static_cast<int>(std::min(1e4, (HO_MEM_LIMIT - fixed) / per_thread))));
+    ho_check_mem(fixed + nthreads * per_thread, p);
+    pr.dbuf.resize(std::max<std::size_t>(pr.dbuf.size(), 2 * nthreads));
+    for (int t = 0; t < nthreads; ++t) {
+      pr.dbuf[2 * t].resize(static_cast<std::size_t>(pr.W1.maxcells));
+      pr.dbuf[2 * t + 1].resize(static_cast<std::size_t>(pr.W0.maxcells));
+    }
+    std::vector<Layout> l1(nthreads), l0(nthreads);
+    std::vector<HoSums> blk(nblk, HoSums(nth, nb, deriv));
+    std::atomic<bool> bad_lambda(false);   // some lambda_t <= 0 or not finite (identity link): not in the model
+    const double* X = &(*sp.X)[0];
+    const int nx = sp.X->nrow();
+    // log P of the window i of W for the component rates th, with its derivatives
+    auto unit = [&](const WinSet& W, int i, const double* th, Layout& L, std::vector<double>& P, double* g, double* G) {
+      const int d = W.d, a = W.from[i], n = 1 << d;
+      int is[1 << HO_MAX_D];
+      double ts[1 << HO_MAX_D];
+      for (int S = 0; S < n; ++S) {   // the places a and d - 1 changed
+        is[S] = ((S >> a) ^ (S >> (d - 1))) & 1 ? S ^ (1 << a) ^ (1 << (d - 1)) : S;
+        ts[S] = th[is[S]];
+      }
+      W.fill(i, K, ts, wt.w.data(), L, P.data());
+      return (sp.gp ? ho_unit<false, true> : ho_unit<false, false>)(L, L.npref - 1, L.rl - 1, K, ts, wt, P.data(), is, deriv, g, G);
+    };
+    parallel_for(nblk, nthreads, [&](int tid, int k) {
+      HoSums& B = blk[k];
+      double th[1 << HO_MAX_D], m[1 << (HO_MAX_D - 1)];
+      std::vector<double> g(deriv ? nth : 0), g0(deriv ? top : 0), G(deriv > 1 ? nth * nth : 0), G0(deriv > 1 ? top * top : 0);
+      for (int i = ho_block(k, pr.nterms, nblk); i < ho_block(k + 1, pr.nterms, nblk); ++i) {
+        typedef coco_ad::Dual<double, 1> D1;
+        coco_ad::Dual<D1, 1> mt;   // linear predictor with two derivatives
+        double lin = 0.0;
+        for (int j = 0; j < nb; ++j) lin += X[p + i + static_cast<std::size_t>(j) * nx] * q[o_b + j];
+        mt.v.v = lin; mt.v.d[0] = 1.0; mt.d[0].v = 1.0;
+        mt = applyLink(mt, sp.link);
+        const double lam = mt.v.v;
+        if (!(lam > 0.0) || !std::isfinite(lam)) { bad_lambda = true; return; }
+        rates(lam, th, m);
+        B.val += unit(pr.W1, i, th, l1[tid], pr.dbuf[2 * tid], g.data(), G.data()) -
+          unit(pr.W0, i, m, l0[tid], pr.dbuf[2 * tid + 1], g0.data(), G0.data()) - th[top];
+        if (!deriv) continue;
+        ho_minus_lags(top, 1.0, deriv, g0.data(), G0.data(), g.data(), G.data());
+        B.add(lam, mt.v.d[0], mt.d[0].d[0], c.data(), g.data(), G.data(), X + p + i, nx);
+      }
+    });
+    if (bad_lambda.load()) {   // infinite objective, zero derivatives (the caller rejects the point)
+      if (deriv > 0) std::fill(grad, grad + np, 0.0);
+      if (deriv > 1) std::fill(hess, hess + static_cast<std::size_t>(np) * np, 0.0);
+      return std::numeric_limits<double>::infinity();
+    }
+    for (int k = 0; k < nblk; ++k) tot.add(blk[k]);
+  }
+  if (!deriv) return -tot.val;
+  // from (eta, c, beta) to q: c = c(blk), and in mode 1 eta = expit(xi)
+  const double e1 = sp.mode == 1 ? eta * (1.0 - eta) : 1.0, e2 = sp.mode == 1 ? e1 * (1.0 - 2.0 * eta) : 0.0;
+  for (int i = 0; i < nU; ++i) {
+    double a = 0.0;
+    for (int S = 1; S < nth; ++S) a += tot.g[S] * J[S * nU + i];
+    grad[o_blk + i] = -a;
+  }
+  if (sp.gp) grad[o_eta] = -tot.g[0] * e1;
+  for (int j = 0; j < nb; ++j) grad[o_b + j] = -tot.gb[j];
+  if (deriv < 2) return -tot.val;
+  auto put = [&](int i, int j, double x) { hess[static_cast<std::size_t>(i) * np + j] = hess[static_cast<std::size_t>(j) * np + i] = -x; };
+  std::vector<double> C, HJ(nth * nU, 0.0);
+  if (p == 1) ho_map_curvature<1>(p, sp.mode, &q[o_blk], tot.g.data(), C);
+  else if (p == 2) ho_map_curvature<3>(p, sp.mode, &q[o_blk], tot.g.data(), C);
+  else if (p == 3) ho_map_curvature<7>(p, sp.mode, &q[o_blk], tot.g.data(), C);
+  else ho_map_curvature<15>(p, sp.mode, &q[o_blk], tot.g.data(), C);
+  for (int S = 0; S < nth; ++S) for (int R = 1; R < nth; ++R) for (int i = 0; i < nU; ++i) HJ[S * nU + i] += tot.H[S * nth + R] * J[R * nU + i];
+  for (int i = 0; i < nU; ++i) {
+    for (int j = 0; j <= i; ++j) {
+      double a = C[i * nU + j];
+      for (int S = 1; S < nth; ++S) a += J[S * nU + i] * HJ[S * nU + j];
+      put(o_blk + i, o_blk + j, a);
+    }
+    if (sp.gp) put(o_eta, o_blk + i, e1 * HJ[i]);
+    for (int j = 0; j < nb; ++j) {
+      double a = 0.0;
+      for (int S = 1; S < nth; ++S) a += tot.Hc[j * nth + S] * J[S * nU + i];
+      put(o_b + j, o_blk + i, a);
+    }
+  }
+  if (sp.gp) put(o_eta, o_eta, e1 * e1 * tot.H[0] + e2 * tot.g[0]);
+  for (int j = 0; j < nb; ++j) {
+    if (sp.gp) put(o_b + j, o_eta, e1 * tot.Hc[j * nth]);
+    for (int k = 0; k <= j; ++k) put(o_b + j, o_b + k, tot.Hb[j * nb + k]);
+  }
+  return -tot.val;
 }
 
 // ------------------------------------------------------------- simulation
@@ -1707,7 +1938,7 @@ double ho_cond(int p, const double* th, const double* w, int Ke, const int* h, i
       HoPlan& pl = &L == &l0 ? plan0 : plan1;
       if (!pl.built) ho_plan(L, Ke, pl);
       const double cols = std::max(0, std::min(xb, L.maxlen) - xa);
-      ho_waves_c(pl.clev, pl.work * cols / std::max(1, L.maxlen), false, false, cores, [&](int ch) {
+      ho_waves_c(pl.clev, pl.work * cols / std::max(1, L.maxlen), false, cores, [&](int ch) {
         std::vector<double> a(L.maxlen);
         for (int k = pl.cpos[ch]; k < pl.cpos[ch + 1]; ++k) one(k, a.data());
       });
@@ -2761,29 +2992,21 @@ NumericMatrix ho_assess(int p, bool gp, NumericVector lambda, NumericVector alph
 }
 
 
-// Columns of the Hessian (row b of Hc holds column b): the tangents e_b, NT at a time, through the adjoint
-// (one pass carries NT tangents, so the index work of the recursion is shared and the NT chains of every
-// sum are independent; each component is computed with the operations of a pass with a single tangent).
-// Without covariates the passes run in parallel while their tables fit in HO_HESS_MEM (each on its own
-// tables; the threads left over work inside a pass), so small problems, whose levels are too small to
-// share, use the threads too.
+// Hessian of the direct forms (orders 1 and 2; row b of Hc holds column b): the tangents e_b, NT at a time, through
+// ho_negloglik. Without covariates the passes run in parallel.
 // With covariates beta enters q_t only through the linear predictor m_t = x_t' beta: one tangent, the common shift
 // of all m_t, gives the derivatives h_t of the scores d(-log q_t)/d m_t, so that H_beta,beta = sum_t h_t x_t x_t'.
 // The columns of beta are rows of the other columns: the number of tangents does not depend on ncol(X).
 template <int NT>
-void ho_hessian_cols(HOProblem& pr, const HOSpec& sp, const std::vector<double>& qv, bool cov, std::vector<double>& Hc) {
+void ho_hessian_cols(HOProblem& pr, const HOSpec& sp, const std::vector<double>& qv, bool cov, double* Hc) {
   typedef coco_ad::Dual<double, NT> D;
   const int n = static_cast<int>(qv.size()), nb = cov ? sp.X->ncol() : 0, o = n - nb, nd = o + (cov ? 1 : 0),
-    nblk = (nd + NT - 1) / NT, cores = sp.cores;   // directions 0..o-1: the parameters before beta; o: the shift
-  const double colb = sizeof(D) * (static_cast<double>(pr.L1.ncells) + pr.L0.ncells);
-  const int tc = cov ? 1 : resolve_threads(nblk, static_cast<int>(std::min<double>(cores, HO_HESS_MEM / colb)));
-  parallel_for(nblk, tc, [&](int tid, int blk) {
-    HOSpec spc = sp;   // the cores split over the pass threads
-    spc.cores = std::max(1, cores / tc + (tid < cores % tc ? 1 : 0));
+    nblk = (nd + NT - 1) / NT;   // directions 0..o-1: the parameters before beta; o: the shift
+  parallel_for(nblk, cov ? 1 : resolve_threads(nblk, sp.cores), [&](int, int blk) {
     std::vector<D> qd(qv.begin(), qv.end()), gd;
     if (cov) qd.push_back(D(0.0));
     for (int j = 0; j < NT && blk * NT + j < nd; ++j) qd[blk * NT + j < o ? blk * NT + j : n].d[j] = 1.0;
-    ho_negloglik<D>(pr, spc, qd, &gd);
+    ho_negloglik<D>(pr, sp, qd, &gd);
     for (int j = 0; j < NT && blk * NT + j < nd; ++j) {
       const std::size_t a = blk * NT + j;
       if (static_cast<int>(a) < o) {
@@ -2791,7 +3014,7 @@ void ho_hessian_cols(HOProblem& pr, const HOSpec& sp, const std::vector<double>&
         for (int k = o; k < n; ++k) Hc[static_cast<std::size_t>(k) * n + a] = gd[k].d[j];
       } else {
         for (std::size_t t = n; t < gd.size(); ++t) {
-          const int i = static_cast<int>(t) - n, row = pr.p <= 2 ? pr.units.row[i] : pr.p + i;
+          const int row = pr.units.row[t - n];
           for (int k = 0; k < nb; ++k) {
             const double hx = gd[t].d[j] * (*sp.X)(row, k);
             for (int l = 0; l < nb; ++l) Hc[static_cast<std::size_t>(o + k) * n + o + l] += hx * (*sp.X)(row, l);
@@ -2815,11 +3038,10 @@ SEXP ho_new(std::vector<int> data, int p)
 
 // Negative log-likelihood (and gradient with respect to q) of the order-p
 // model. q is laid out as: [lambda | zeta] [alpha | z_u] [eta | xi] [beta]
-// (see ho_negloglik; nat = TRUE: natural parameters, FALSE: unconstrained
+// (see HOSpec; nat = TRUE: natural parameters, FALSE: unconstrained
 // coordinates z, or the box coordinates (u, lambda, eta) if box = TRUE; nat = TRUE and mean = TRUE: the natural
-// coefficients with mu = lambda / (1 - sum(alpha)) in the place of lambda, see ho_rates_alpha_mu). grad: "adjoint" (value, gradient), "hessian" (value, gradient,
-// exact Hessian by forward-over-adjoint), "none" (value only) or "hessian_check" (only the memory check of
-// a Hessian pass, which stops with an error if the tables of a pass are above the cap).
+// coefficients with mu = lambda / (1 - sum(alpha)) in the place of lambda, see ho_rates_alpha_mu). grad: "none" (value
+// only), "adjoint" (value, gradient) or "hessian" (value, gradient, exact Hessian).
 // [[Rcpp::export]]
 List ho_eval(SEXP prob, NumericVector q, bool nat, bool gp, SEXP xreg = R_NilValue,
              std::string link_function = "log", std::string grad = "adjoint", int cores = 1,
@@ -2840,57 +3062,33 @@ List ho_eval(SEXP prob, NumericVector q, bool nat, bool gp, SEXP xreg = R_NilVal
   if (cov && X.nrow() < static_cast<int>(pr->nterms + pr->p))
     stop("ho_eval: xreg has fewer rows than data");
   const std::vector<double> qv(q.begin(), q.end());
-  if (grad == "hessian_check") {
-    // the memory check of a Hessian pass with one tangent (tables of dual numbers, twice the size of those of
-    // the gradient), without the evaluation: an error with the message of the pass if the tables are above the cap
-    typedef coco_ad::Dual<double, 1> D;
-    sp.check_only = true;
-    std::vector<D> qd(qv.size()), gd;
-    for (std::size_t k = 0; k < qv.size(); ++k) qd[k] = D(qv[k]);
-    ho_negloglik<D>(*pr, sp, qd, &gd);
-    return List::create(_["checked"] = true);
+  const int n = static_cast<int>(qv.size()), deriv = grad == "none" ? 0 : (grad == "adjoint" ? 1 : 2);
+  if (deriv == 2 && grad != "hessian") stop("grad must be \"adjoint\", \"hessian\" or \"none\"");
+  NumericVector g(deriv > 0 ? n : 0);
+  NumericMatrix H(deriv > 1 ? n : 0, deriv > 1 ? n : 0);
+  double val;
+  if (!sp.direct()) {
+    val = ho_table_nll(*pr, sp, qv, deriv, g.begin(), H.begin());
+  } else {
+    std::vector<double> gv;
+    val = ho_negloglik<double>(*pr, sp, qv, deriv ? &gv : 0);
+    std::copy(gv.begin(), gv.end(), g.begin());
+    if (deriv > 1) {
+      // tangents per pass: the least estimated time (relative time per tangent, measured: 2.4 with one, 0.92 with
+      // 5, 0.8 with 9). 5 and 9: the models have 2^p (Poisson) or 2^p + 1 (GP) tangents, and a block of 4 or 8 takes
+      // as many vector registers.
+      const int nd = cov ? n - X.ncol() + 1 : n;   // tangents (see ho_hessian_cols)
+      const double t1 = 2.4 * nd, t5 = 0.92 * 5 * ((nd + 4) / 5), t9 = 0.8 * 9 * ((nd + 8) / 9);
+      if (nd >= 3 && t9 < std::min(t1, t5)) ho_hessian_cols<9>(*pr, sp, qv, cov, H.begin());
+      else if (nd >= 3 && t5 < t1) ho_hessian_cols<5>(*pr, sp, qv, cov, H.begin());
+      else ho_hessian_cols<1>(*pr, sp, qv, cov, H.begin());
+      for (int i = 0; i < n; ++i)
+        for (int j = 0; j < i; ++j) { const double s = 0.5 * (H(i, j) + H(j, i)); H(i, j) = H(j, i) = s; }
+    }
   }
-  if (grad == "none")
-    return List::create(_["value"] = ho_negloglik<double>(*pr, sp, qv, 0));
-  std::vector<double> g;
-  const double val = ho_negloglik<double>(*pr, sp, qv, &g);
-  if (grad == "adjoint")
-    return List::create(_["value"] = val, _["gradient"] = NumericVector(g.begin(), g.end()));
-  if (grad != "hessian") stop("grad must be \"adjoint\", \"hessian\" or \"none\"");
-  // columns of the Hessian: the tangents e_b through the adjoint, NT = 1, 5 or 9 per pass
-  // (ho_hessian_cols<NT>; values of the double evaluation are released first, the tangent
-  // tables are larger). Without covariates the passes run in parallel while their tables fit
-  // in HO_HESS_MEM (each on its own tables; the threads left over work inside a pass),
-  // so small problems, whose levels are too small to share, use the threads too.
-  pr->dbuf.clear();
-  pr->dbuf.shrink_to_fit();
-  const int n = static_cast<int>(qv.size());
-  std::vector<double> Hc(static_cast<std::size_t>(n) * n);
-  // tangents per pass: the least estimated time among those that fit in memory (relative time per tangent, measured:
-  // 2.4 with one, 0.92 with 5, 0.8 with 9). 5 and 9: the models have 2^p (Poisson) or 2^p + 1 (GP) tangents, and a
-  // block of 4 or 8 takes as many vector registers. A few tangents go one by one: blocks gain nothing there with gcc.
-  // (tables of the pass: the shared ones, or with covariates one per thread)
-  const double cells = cov ? (static_cast<double>(pr->W1.maxcells) + pr->W0.maxcells) * resolve_threads(pr->nterms, cores)
-                           : static_cast<double>(pr->L1.ncells) + pr->L0.ncells;
-  int nt = 1;
-  const int nd = cov ? n - X.ncol() + 1 : n;   // tangents (see ho_hessian_cols)
-  double best = 2.4 * nd;
-  const int cand[2] = {5, 9};
-  const double rel[2] = {0.92, 0.8};
-  for (int i = 0; i < 2 && nd >= (sp.direct() ? 3 : 5); ++i) {
-    const double t = rel[i] * cand[i] * ((nd + cand[i] - 1) / cand[i]);
-    if (8.0 * (cand[i] + 1) * cells <= HO_HESS_VEC_MEM && t < best) { nt = cand[i]; best = t; }
-  }
-  if (nt == 9) ho_hessian_cols<9>(*pr, sp, qv, cov, Hc);
-  else if (nt == 5) ho_hessian_cols<5>(*pr, sp, qv, cov, Hc);
-  else ho_hessian_cols<1>(*pr, sp, qv, cov, Hc);
-  NumericMatrix H(n, n);
-  for (int b = 0; b < n; ++b)
-    for (int k = 0; k < n; ++k) H(k, b) = Hc[static_cast<std::size_t>(b) * n + k];
-  for (int i = 0; i < n; ++i)
-    for (int j = 0; j < i; ++j) { const double s = 0.5 * (H(i, j) + H(j, i)); H(i, j) = H(j, i) = s; }
-  return List::create(_["value"] = val, _["gradient"] = NumericVector(g.begin(), g.end()),
-                      _["hessian"] = H);
+  if (deriv == 0) return List::create(_["value"] = val);
+  if (deriv == 1) return List::create(_["value"] = val, _["gradient"] = g);
+  return List::create(_["value"] = val, _["gradient"] = g, _["hessian"] = H);
 }
 
 // Sample autocorrelations (lags 1..nlags, as stats::acf) of every row of y, as a nlags x nrow(y) matrix.

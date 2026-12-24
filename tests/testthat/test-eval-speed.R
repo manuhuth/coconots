@@ -47,8 +47,9 @@ test_that("the gradient of an order-4 model with a rate pattern that has many ch
 })
 
 test_that("the cost note appears only for expensive fits", {
-  expect_silent(coconots:::coco_ho_cost_note(0.01, 3))
-  expect_message(coconots:::coco_ho_cost_note(0.3, 4), "order-4")
-  expect_equal(suppressMessages(coconots:::coco_ho_cost_note(0.2, 3)), 0.2 * 3 * 300 / 60)
+  expect_silent(coconots:::coco_ho_cost_note(1, 3))
+  expect_message(coconots:::coco_ho_cost_note(10, 4), "order-4")
+  expect_equal(suppressMessages(coconots:::coco_ho_cost_note(12, 3)), 12 * 20 / 60)
+  expect_equal(suppressMessages(coconots:::coco_ho_cost_note(0.2, 2)), 0.2 * 3 * 300 / 60)
   expect_no_message(suppressWarnings(cocoReg("Poisson", 3, as.integer(rpois(40, 2)), cores = 1L)))
 })

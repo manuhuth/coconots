@@ -49,6 +49,23 @@ test_that("order 1 GP with the relu link: no stop on the plateau where lambda_t 
   expect_true(all(drop(X %*% f$gen$par[length(f$gen$par)]) > 0))
 })
 
+test_that("relu link with lambda_t at its floor: the certificate and the last projection", {
+  n <- 80
+  relu_fit <- function(type, p, y, X, ...) cocoReg(type, p, y, xreg = X, link_function = "relu", ...)
+  # the coordinates of the stationary mean scale x_t' beta, not the floor 1e-10 of lambda_t: a run that ended in them was
+  # certified for another likelihood, and a second fit from the estimate gained 0.016
+  y <- c(1, rep(3, 6), rep(4, 3), 3, rep(4, 10), 3, rep(4, 3), 3, 2, 2, 3, 1, rep(3, 17), 2, 2, rep(2, 15), 1, 2, 1, 0,
+         rep(1, 9), 2, 1, 2)
+  X <- cbind(1, 3 * sin(seq_len(n) / 4))
+  expect_false(cert_warned(f <- relu_fit("GP", 2, y, X)))
+  g <- suppressWarnings(relu_fit("GP", 2, y, X, start = f$par))
+  expect_lt(g$likelihood - f$likelihood, 1e-4)
+  # an estimate next to the unit root: the projection onto the active rows cost 48 units of the log-likelihood
+  y <- c(3, 0, 2, 2, rep(0, 42), 1, 1, 0, rep(1, 8), rep(2, 4), 3, 2, 3, 2, 2, 3, 2, rep(3, 6), rep(4, 6))
+  f <- suppressWarnings(relu_fit("Poisson", 3, y, cbind(1, (seq_len(n) - 40) / 10)))
+  expect_gt(f$likelihood, -30)
+})
+
 test_that("identity link: the estimate has lambda_t > 0 at every t and passes the optimality check", {
   n <- 100
   al <- 0.95 * c(1, 2, 1.2) / 4.2

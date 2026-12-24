@@ -19,9 +19,21 @@
 ## Speed of orders 1 and 2 and of models with covariates
 
 * The likelihood of the generic fit at orders 1 and 2, its gradient and its Hessian are computed by direct sums (`src/order12.h`) instead of the tables of the recursion: for Generalized Poisson models, and for Poisson models with covariates (Poisson models without covariates keep the shared table, which is faster there). The number of operations per window grows with the third power of the counts (Generalized Poisson) or the second (Poisson) instead of the fourth and third at order 2, and time points with the same covariate values up to rounding (e.g. seasonal dummies, or sine and cosine terms with an integer period) share their work. The results agree with those of the tables up to rounding.
-* With covariates the exact Hessian needs 2^p (Poisson) or 2^p + 1 (Generalized Poisson) tangents of the gradient at order p, whatever the number of covariates (before: one per parameter), at all orders.
+* With covariates the exact Hessian needs 2^p (Poisson) or 2^p + 1 (Generalized Poisson) tangents of the gradient at order p, whatever the number of covariates (before: one per parameter).
 * Order 2: the scores, the PIT, the residuals, `predict()`, `dGP()`/`pGP()` and the simulation with covariates use a direct form of the law of the part of the count that is carried over from the past instead of the tables (many paths: outside the table that the paths share). Seeded simulations give the same series as before.
 * The Hessian of the generic fit was `NaN` when the probability of some window was below about 1e-154 (e.g. two counts of 170 in a series with mean 12); it is now finite.
+
+## Speed of orders 3 and 4
+
+* The gradient and the exact Hessian of the likelihood are read off the table of the value: the derivative of a window probability with respect to a component rate is a weighted sum of the probabilities of smaller windows, and the second derivatives apply the same formula twice. Before, the gradient needed a second pass through the table and every column of the Hessian two passes with dual numbers. With covariates the gradient now costs about as much as the value and the Hessian one to three times as much (before: 3 to 5 and 10 to 75 times, depending on the compiler); the results agree with the previous ones up to rounding, and one evaluation needs a single table in memory.
+* The fit uses Newton's method from the start values instead of L-BFGS-B followed by Newton's method, in the coordinates of the stationary mean where they exist (new: also for the log link with a constant among the covariates). A typical fit takes 20 to 40 evaluations of the likelihood instead of about 60 to 300.
+* The second run from a start next to the unit root is made for every fit with moderate counts (before: only if the fitted autoregressive coefficients summed to 0.75 or more). It finds a higher maximum for some series, so estimates can change there.
+* Two errors for nearly deterministic series are gone: "The alpha parameters imply a negative component rate" (rounding of an estimate at the unit root with further active constraints; the estimate now moves back into the parameter space by a step of that size), and, with the identity link, "The estimate has an innovation rate lambda_t = link(x_t' beta) that is not positive at some t" (the constraint on `x_t' beta` left out the first `order` rows of `xreg`, which the check at the end includes).
+
+## Fit with the relu link and next to the unit root, all orders
+
+* Relu link: a fit with some `lambda_t` at the floor of the link could pass the optimality check at a point that is not a maximum. The coordinates of the stationary mean, in which the fit runs next to the unit root and after a failed check, scale `x_t' beta` but not the floor, so that the run maximised another likelihood. Such a run is now finished in the natural parameters, and the estimate can change.
+* The estimate is projected onto the active constraints at the end of the fit. Next to the unit root this step could cost likelihood (48 units in one simulated series); the point before the projection is now kept if its likelihood is higher.
 
 # coconots 2.0.6
 
