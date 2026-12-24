@@ -311,7 +311,7 @@ test_that("fit with alphas at zero ends on the bound, passes the check and beats
 })
 
 test_that("fits at a singular corner of the box coordinates are finished in the natural parameters", {
-  # two smoke-run series (Poisson, order 3, T = 1000) on which L-BFGS-B stops near the
+  # two smoke-run series (Poisson, order 3, T = 1000) on which L-BFGS-B, formerly the first stage, stopped near the
   # corner u_6 = 0, u_7 = 1 of the box (the face alpha_12 = 0, where alpha_123 is the
   # ratio u_6 / (1 - u_7)); the former check in the box coordinates failed on both and
   # the estimate was 0.84 and 0.57 log-likelihood units below the maximum

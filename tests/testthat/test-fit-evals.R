@@ -78,7 +78,7 @@ test_that("no Hessian is evaluated twice at a point, also for a nearly determini
   f <- suppressWarnings(cocoReg("Poisson", 2, y, cores = 1))
   expect_equal(dim(f$hessian), rep(length(f$par), 2))
   expect_false(anyDuplicated(at) > 0)
-  expect_lte(length(at), 10L)
+  expect_lte(length(at), 20L)   # (two finished runs)
 })
 
 test_that("a fit whose tables are above the memory limit (8 GB or 40 percent of the RAM) stops before the first derivatives", {

@@ -80,7 +80,7 @@ values of the covariate coefficients; the coefficients are not bounded. The argu
 
 \item{iteration.start.val}{numeric value indicating the proportion of the interval to use as the new starting value, used only with \code{legacy = TRUE}}
 
-\item{method.hessian}{deprecated and ignored. On both backends the gradient and the Hessian of the log-likelihood are exact: from formulas in the generic implementation (at orders 1 and 2 the Hessian is the forward-mode automatic derivative of the gradient), by forward-mode automatic differentiation with \code{legacy = TRUE}.}
+\item{method.hessian}{deprecated and ignored. On both backends the gradient and the Hessian of the log-likelihood are exact: from formulas in the generic implementation (at orders 1 and 2 the Hessian is the forward-mode automatic derivative of the gradient, except for Poisson models without covariates), by forward-mode automatic differentiation with \code{legacy = TRUE}.}
 
 \item{cores}{numeric indicating the number of threads used to evaluate the likelihood of order-2, order-3 and order-4 models on the RCPP backend. Defaults to the number of physical cores minus one, at most the CPUs allocated to the process (\code{SLURM_CPUS_PER_TASK}, \code{NSLOTS}, affinity mask on Linux) (capped at 2 while \code{_R_CHECK_LIMIT_CORES_} is set, e.g. during CRAN checks). On the generic implementation (default) the value is passed to the likelihood evaluations of all orders, but threads are used only for tables of sufficient size, which in practice occur at orders 2 to 4. With \code{legacy = TRUE} only the order-2 kernels use it, and it has no effect on order-1 models. It has no effect on the Julia backend. Results are identical for any number of threads.}
 
