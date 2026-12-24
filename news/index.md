@@ -42,10 +42,12 @@
   higher): `cocoReg`, `cocoSim`, `cocoScore`, `cocoPit`, `cocoResid`
   (new argument `julia`), `cocoBoot`, `predict` and `cocoSoc`. The
   generic Julia implementation runs the same algorithm as the default
-  RCPP implementation (box-constrained L-BFGS-B, active-set Newton
-  method with certificate, unit-root continuation, standard errors on
-  the active face with `NA`, extra runs) and agrees with it to numerical
-  precision (cross-backend tests in `test-julia-parity.R`).
+  RCPP implementation (box-constrained L-BFGS-B at orders 1 and 2,
+  Newton’s method from the start values at orders 3 and 4, then an
+  active-set Newton method with certificate, unit-root continuation,
+  standard errors on the active face with `NA`, extra runs) and agrees
+  with it to numerical precision (cross-backend tests in
+  `test-julia-parity.R`).
 
 - `cocoReg(julia = TRUE, legacy = )` passes `legacy` to Coconots.jl
   (`legacy = TRUE`: the frozen order 1 and 2 code); `$legacy` of the fit
@@ -94,9 +96,10 @@
   (e.g. seasonal dummies, or sine and cosine terms with an integer
   period) share their work. The results agree with those of the tables
   up to rounding.
-- With covariates the exact Hessian needs 2^p (Poisson) or 2^p + 1
-  (Generalized Poisson) tangents of the gradient at order p, whatever
-  the number of covariates (before: one per parameter).
+- With covariates the exact Hessian at orders 1 and 2 needs 2^p
+  (Poisson) or 2^p + 1 (Generalized Poisson) tangents of the gradient at
+  order p, whatever the number of covariates (before: one per
+  parameter).
 - Order 2: the scores, the PIT, the residuals,
   [`predict()`](https://rdrr.io/r/stats/predict.html),
   [`dGP()`](https://manuhuth.github.io/coconots/reference/dGP.md)/[`pGP()`](https://manuhuth.github.io/coconots/reference/dGP.md)
@@ -119,24 +122,29 @@
   covariates the gradient now costs about as much as the value and the
   Hessian one to three times as much (before: 3 to 5 and 10 to 75 times,
   depending on the compiler); the results agree with the previous ones
-  up to rounding, and one evaluation needs a single table in memory.
+  up to rounding, and an evaluation holds no tables besides those of the
+  value.
 - The fit uses Newton’s method from the start values instead of L-BFGS-B
   followed by Newton’s method, in the coordinates of the stationary mean
   where they exist (new: also for the log link with a constant among the
-  covariates). A typical fit takes 20 to 40 evaluations of the
-  likelihood instead of about 60 to 300.
-- The second run from a start next to the unit root is made for every
-  fit with moderate counts (before: only if the fitted autoregressive
-  coefficients summed to 0.75 or more). It finds a higher maximum for
-  some series, so estimates can change there.
-- Two errors for nearly deterministic series are gone: “The alpha
-  parameters imply a negative component rate” (rounding of an estimate
-  at the unit root with further active constraints; the estimate now
-  moves back into the parameter space by a step of that size), and, with
-  the identity link, “The estimate has an innovation rate lambda_t =
-  link(x_t’ beta) that is not positive at some t” (the constraint on
-  `x_t' beta` left out the first `order` rows of `xreg`, which the check
-  at the end includes).
+  covariates). A run that ends without a certificate is repeated with
+  L-BFGS-B. In simulated series with means up to 7 a fit, with all its
+  runs, took at the median 35 evaluations of the likelihood at order 3
+  and 41 (100 to 400 counts) or 73 (50 to 120 counts) at order 4;
+  before, about 40 and 110.
+- Every fit with moderate counts and without `start` makes two more
+  runs, from the centre of the parameter space and from a start next to
+  the unit root (before: only the latter, and only if the fitted
+  autoregressive coefficients summed to 0.75 or more). The likelihood
+  often has several local maxima, and the best end point of the runs is
+  kept, so estimates can change.
+- Nearly deterministic series could end the fit with an error (“The
+  alpha parameters imply a negative component rate”, “The estimate has
+  an innovation rate lambda_t = link(x_t’ beta) that is not positive at
+  some t”). The end point of every run is now moved to an admissible
+  estimate, a run that has none is dropped, and the fit stops only if no
+  run is left. With the identity link the constraint on `x_t' beta` also
+  includes the first `order` rows of `xreg`.
 
 ### Fit with the relu link and next to the unit root, all orders
 
@@ -150,6 +158,24 @@
   the fit. Next to the unit root this step could cost likelihood (48
   units in one simulated series); the point before the projection is now
   kept if its likelihood is higher.
+- Component rates that are 0 in exact arithmetic but came out as about
+  1e-17 are treated as 0 in the likelihood. Windows that are impossible
+  there had an arbitrary probability before.
+- Orders 1 and 2: the run from a persistent start is finished in any
+  case (before: dropped if its first stage ended above the value of the
+  fit), so that the RCPP and the Julia backend find the same maximum
+  more often. One more run starts from the centre of the parameter space
+  if the first one ends without a certificate, with a coefficient of 0
+  or with coefficients that sum to 0.75 or more: series that grow
+  steadily or repeat a pattern often have several local maxima there.
+- A run of the Newton method that ends below the likelihood of its start
+  is not taken.
+- Orders 1 and 2: the sums of the likelihood are evaluated with scaled
+  tables if they leave the range of double precision (means far above
+  the counts next to the unit root, innovation rates close to 0). Fits
+  of steadily growing series with large counts no longer stop there.
+- Softplus link: `log(1 + exp(x))` is evaluated with `log1p`; it was 0
+  for `x` below about -36.7.
 
 ## coconots 2.0.6
 

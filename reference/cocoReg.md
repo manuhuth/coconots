@@ -77,35 +77,37 @@ cocoReg(
   certificate, with the reason in the warning, if it reaches a
   stationary point whose reduced Hessian is singular (the likelihood is
   flat in some direction, e.g. for a series with too little variation;
-  the standard errors are `NA`), if the gradient grows to more than 1e6
-  times its value at the start of the run (the likelihood has no maximum
-  in the interior of the parameter set, as for a nearly deterministic
-  series), or after 40 iterations (15 in a first run in the natural
-  parameters if the coordinates with the stationary mean are available);
-  a fit never takes more than five runs of the optimiser, and a run
-  takes at most 60 steps before this check (a message announces fits
-  expected to take minutes). The Newton method continues next to the
-  unit root (`sum(alpha)` close to 1), where the natural parameters are
-  singular, in the coordinates with the stationary mean; with the
-  identity and relu link the rows `X %*% beta >= 1e-9` are constraints
-  (identity: all rows of the covariate matrix; relu: the rows after the
-  first `order`, and a run that ends on such a constraint continues
-  without them). The likelihood can have a second local maximum next to
-  the unit root: the fit is repeated from a start with `sum(alpha)`
-  close to 1, except for series with large counts (mean of the product
-  of `order` consecutive counts plus one above 5000), keeping the better
-  result. If constraints of the admissible set are active at the
-  estimate, the standard errors are those of the model restricted to the
-  active face; coefficients fixed by the face get `NA` standard errors,
-  and a warning is issued. With covariates, `b.beta` is used only for
-  the starting values of the covariate coefficients; the coefficients
-  are not bounded. The arguments `constrained.optim`, `method_optim`,
-  `start.val.adjust`, `replace.start.val`, `iteration.start.val` and
-  `method.hessian` are ignored for orders 3 and 4, and `julia = TRUE`
-  uses the same algorithm in Coconots.jl (version 0.3 or higher, all
-  orders). The assessment functions (`predict`, `cocoPit`, `cocoScore`,
-  `cocoResid`, `cocoBoot`, `cocoSoc`) work for orders 3 and 4 on both
-  backends.
+  standard errors are `NA` or very large), if the gradient grows to more
+  than 1e6 times its value at the start of the run (the likelihood has
+  no maximum in the interior of the parameter set, as for a nearly
+  deterministic series), or after 40 iterations (15 in a first run in
+  the natural parameters if the coordinates with the stationary mean are
+  available). A run that ends without a certificate is repeated with
+  box-constrained L-BFGS-B before the active-set method. The likelihood
+  often has several local maxima: the fit is repeated from the centre of
+  the parameter space and from a start with `sum(alpha)` close to 1,
+  without a certificate also from up to two starts with smaller
+  coefficients, and the best result is kept. These repetitions are left
+  out if `start` is given and for series with large counts (mean of the
+  product of `order` consecutive counts plus one above 5000); a message
+  announces fits expected to take minutes. The Newton method continues
+  next to the unit root (`sum(alpha)` close to 1), where the natural
+  parameters are singular, in the coordinates with the stationary mean;
+  with the identity and relu link the rows `X %*% beta >= 1e-9` are
+  constraints (identity: all rows of the covariate matrix; relu: the
+  rows after the first `order`, and a run that ends on such a constraint
+  continues without them). If constraints of the admissible set are
+  active at the estimate, the standard errors are those of the model
+  restricted to the active face; coefficients fixed by the face get `NA`
+  standard errors, and a warning is issued. With covariates, `b.beta` is
+  used only for the starting values of the covariate coefficients; the
+  coefficients are not bounded. The arguments `constrained.optim`,
+  `method_optim`, `start.val.adjust`, `replace.start.val`,
+  `iteration.start.val` and `method.hessian` are ignored for orders 3
+  and 4, and `julia = TRUE` uses the same algorithm in Coconots.jl
+  (version 0.3 or higher, all orders). The assessment functions
+  (`predict`, `cocoPit`, `cocoScore`, `cocoResid`, `cocoBoot`,
+  `cocoSoc`) work for orders 3 and 4 on both backends.
 
 - data:
 
@@ -134,10 +136,9 @@ cocoReg(
 
   numeric value indicating the lower bound for the parameters of the
   explanatory variables for the optimization, used as a bound only with
-  `legacy = TRUE` (orders 1 and 2) and in the julia implementation. With
-  the generic implementation (the default, and orders 3 and 4) the
-  covariate coefficients are not bounded and `b.beta` only enters the
-  starting values
+  `legacy = TRUE` (orders 1 and 2). With the generic implementation (the
+  default, and orders 3 and 4) the covariate coefficients are not
+  bounded and `b.beta` only enters the starting values
 
 - start:
 
@@ -146,7 +147,9 @@ cocoReg(
   `lambda, alpha1, alpha2, alpha3[, eta]` (order 2),
   `lambda, alpha_1, alpha_2, alpha_3, alpha_12, ...[, eta]` (orders 3
   and 4, natural parameters), or `alpha[s][, eta], beta1, ..., betak`
-  with covariates
+  with covariates. The generic implementation then makes a single fit
+  from these values; by default it also tries other starting values and
+  keeps the best result
 
 - start.val.adjust:
 
@@ -157,7 +160,7 @@ cocoReg(
 
   character string indicating the optimization method to be used, used
   only with `legacy = TRUE` (the generic implementation always uses
-  Newton's method, at orders 1 and 2 after L-BFGS-B). In the julia
+  L-BFGS-B and Newton's method, see `legacy`). In the julia
   implementation this is by default the LBFGS algorithm
 
 - replace.start.val:
@@ -175,8 +178,9 @@ cocoReg(
   deprecated and ignored. On both backends the gradient and the Hessian
   of the log-likelihood are exact: from formulas in the generic
   implementation (at orders 1 and 2 the Hessian is the forward-mode
-  automatic derivative of the gradient), by forward-mode automatic
-  differentiation with `legacy = TRUE`.
+  automatic derivative of the gradient, except for Poisson models
+  without covariates), by forward-mode automatic differentiation with
+  `legacy = TRUE`.
 
 - cores:
 
@@ -220,29 +224,29 @@ cocoReg(
   With the default implementation (`legacy = FALSE`) the rows
   \\x_t'\beta \ge 10^{-9}\\ are constraints of the fit for the identity
   and the relu link, and `b.beta` only enters the starting values. With
-  `legacy = TRUE` or `julia = TRUE`, the positivity of \\\lambda\\ can
-  be supported by ensuring that all covariates are positive and by
-  setting `b.beta` to a small positive value, which restricts \\\beta\\
-  to positive values.
+  `legacy = TRUE`, the positivity of \\\lambda\\ can be supported by
+  ensuring that all covariates are positive and by setting `b.beta` to a
+  small positive value, which restricts \\\beta\\ to positive values.
 
 - legacy:
 
   logical. If FALSE (default), models of all orders are fitted by the
   generic implementation: an active-set Newton method with the exact
-  Hessian, at orders 1 and 2 after box-constrained L-BFGS-B with the
-  exact gradient. If TRUE, models of order 1 and 2 are fitted by the
-  dedicated implementation of earlier versions (Nelder-Mead or BFGS via
-  `constrOptim`/`optim`, controlled by `method_optim`,
-  `constrained.optim`, `start.val.adjust`, `replace.start.val` and
-  `iteration.start.val`). `legacy = TRUE` is an error for orders 3
-  and 4. With `julia = TRUE` it selects the frozen order 1 and 2 code of
-  Coconots.jl. The fitted object stores the value in `$legacy`;
-  `cocoScore`, `cocoPit` and `predict` use the dedicated density code
-  for a legacy fit and the generic code otherwise (a fit without this
-  field is treated as a legacy fit at orders 1 and 2). The simulations
-  of `cocoBoot` and of the k-step forecasts use the generic simulator
-  for a non-legacy fit and the dedicated simulators (orders 1 and 2) for
-  a legacy fit; `cocoSim` has its own argument `legacy`.
+  Hessian, after box-constrained L-BFGS-B with the exact gradient at
+  orders 1 and 2, while orders 3 and 4 use L-BFGS-B only to repeat a run
+  that fails the optimality check. If TRUE, models of order 1 and 2 are
+  fitted by the dedicated implementation of earlier versions
+  (Nelder-Mead or BFGS via `constrOptim`/`optim`, controlled by
+  `method_optim`, `constrained.optim`, `start.val.adjust`,
+  `replace.start.val` and `iteration.start.val`). `legacy = TRUE` is an
+  error for orders 3 and 4. With `julia = TRUE` it selects the frozen
+  order 1 and 2 code of Coconots.jl. The fitted object stores the value
+  in `$legacy`; `cocoScore`, `cocoPit` and `predict` use the dedicated
+  density code for a legacy fit and the generic code otherwise (a fit
+  without this field is treated as a legacy fit at orders 1 and 2). The
+  simulations of `cocoBoot` and of the k-step forecasts use the generic
+  simulator for a non-legacy fit and the dedicated simulators (orders 1
+  and 2) for a legacy fit; `cocoSim` has its own argument `legacy`.
 
 ## Value
 
@@ -259,8 +263,8 @@ Memory at orders 3 and 4: the likelihood evaluations of the fit are
 limited to 8 GB or 40 percent of the physical memory, whichever is
 smaller, for all tables together, and use fewer threads when the tables
 of several threads would exceed it; a window that needs more stops with
-an error giving the size before the optimisation starts. The assessment
-functions keep the limit of 2 GB; simulation (also in
+an error before the optimisation starts. The assessment functions keep
+the limit of 2 GB; simulation (also in
 [`cocoBoot`](https://manuhuth.github.io/coconots/reference/cocoBoot.md))
 may exceed it for one table, see
 [`cocoSim`](https://manuhuth.github.io/coconots/reference/cocoSim.md).

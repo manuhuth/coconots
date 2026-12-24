@@ -92,19 +92,21 @@ natural parameters (the coefficients, lambda, eta and beta) then finishes the fi
 checks optimality (multipliers of the active constraints, positive definite reduced Hessian, Newton decrement);
 if this check fails, a warning is issued. The Newton method ends without a certificate, with the reason in the
 warning, if it reaches a stationary point whose reduced Hessian is singular (the likelihood is flat in some
-direction, e.g. for a series with too little variation; the standard errors are <code>NA</code>), if the gradient grows to
-more than 1e6 times its value at the start of the run (the likelihood has no maximum in the interior of the parameter
-set, as for a nearly deterministic series), or after 40 iterations (15 in a first run in the natural parameters if the
-coordinates with the stationary mean are available); a fit never takes more than five runs of the optimiser, and
-a run takes at most 60 steps before this check (a message announces fits expected to
-take minutes). The Newton method continues next to the unit root
+direction, e.g. for a series with too little variation; standard errors are <code>NA</code> or very large), if the gradient
+grows to more than 1e6 times its value at the start of the run (the likelihood has no maximum in the interior of the
+parameter set, as for a nearly deterministic series), or after 40 iterations (15 in a first run in the natural
+parameters if the coordinates with the stationary mean are available). A run that ends without a certificate is
+repeated with box-constrained L-BFGS-B before the active-set method. The likelihood often has several local maxima:
+the fit is repeated from the centre of the parameter space and from a start with <code>sum(alpha)</code> close to 1, without
+a certificate also from up to two starts with smaller coefficients, and the best result is kept. These repetitions are
+left out if <code>start</code> is given and for series with large counts (mean of the product of <code>order</code> consecutive
+counts plus one above 5000); a message announces fits expected to take minutes. The Newton method continues next to
+the unit root
 (<code>sum(alpha)</code> close to 1), where the natural parameters are singular, in the coordinates with the stationary
 mean; with the identity and relu link the rows
 <code>X %*% beta &gt;= 1e-9</code> are constraints (identity: all rows of the covariate matrix; relu: the rows after the first
-<code>order</code>, and a run that ends on such a constraint continues without them). The likelihood can have a second
-local maximum next to the unit root: the fit is repeated from a start with <code>sum(alpha)</code> close to 1, except for
-series with large counts (mean of the product of <code>order</code> consecutive counts plus one above 5000), keeping the better
-result. If constraints of the admissible set are active at the estimate, the
+<code>order</code>, and a run that ends on such a constraint continues without them). If constraints of the admissible set
+are active at the estimate, the
 standard errors are those of the model restricted to the active face; coefficients fixed by the face get
 <code>NA</code> standard errors, and a warning is issued. With covariates, <code>b.beta</code> is used only for the starting
 values of the covariate coefficients; the coefficients are not bounded. The arguments
@@ -127,11 +129,11 @@ values of the covariate coefficients; the coefficients are not bounded. The argu
 
 
 <dt id="arg-b-beta">b.beta<a class="anchor" aria-label="anchor" href="#arg-b-beta"></a></dt>
-<dd><p>numeric value indicating the lower bound for the parameters of the explanatory variables for the optimization, used as a bound only with <code>legacy = TRUE</code> (orders 1 and 2) and in the julia implementation. With the generic implementation (the default, and orders 3 and 4) the covariate coefficients are not bounded and <code>b.beta</code> only enters the starting values</p></dd>
+<dd><p>numeric value indicating the lower bound for the parameters of the explanatory variables for the optimization, used as a bound only with <code>legacy = TRUE</code> (orders 1 and 2). With the generic implementation (the default, and orders 3 and 4) the covariate coefficients are not bounded and <code>b.beta</code> only enters the starting values</p></dd>
 
 
 <dt id="arg-start">start<a class="anchor" aria-label="anchor" href="#arg-start"></a></dt>
-<dd><p>optional numeric vector of starting values for the optimization, in the order of the fitted parameters: <code>lambda, alpha[, eta]</code> (order 1), <code>lambda, alpha1, alpha2, alpha3[, eta]</code> (order 2), <code>lambda, alpha_1, alpha_2, alpha_3, alpha_12, ...[, eta]</code> (orders 3 and 4, natural parameters), or <code>alpha[s][, eta], beta1, ..., betak</code> with covariates</p></dd>
+<dd><p>optional numeric vector of starting values for the optimization, in the order of the fitted parameters: <code>lambda, alpha[, eta]</code> (order 1), <code>lambda, alpha1, alpha2, alpha3[, eta]</code> (order 2), <code>lambda, alpha_1, alpha_2, alpha_3, alpha_12, ...[, eta]</code> (orders 3 and 4, natural parameters), or <code>alpha[s][, eta], beta1, ..., betak</code> with covariates. The generic implementation then makes a single fit from these values; by default it also tries other starting values and keeps the best result</p></dd>
 
 
 <dt id="arg-start-val-adjust">start.val.adjust<a class="anchor" aria-label="anchor" href="#arg-start-val-adjust"></a></dt>
@@ -139,7 +141,7 @@ values of the covariate coefficients; the coefficients are not bounded. The argu
 
 
 <dt id="arg-method-optim">method_optim<a class="anchor" aria-label="anchor" href="#arg-method-optim"></a></dt>
-<dd><p>character string indicating the optimization method to be used, used only with <code>legacy = TRUE</code> (the generic implementation always uses Newton's method, at orders 1 and 2 after L-BFGS-B). In the julia implementation this is by default the LBFGS algorithm</p></dd>
+<dd><p>character string indicating the optimization method to be used, used only with <code>legacy = TRUE</code> (the generic implementation always uses L-BFGS-B and Newton's method, see <code>legacy</code>). In the julia implementation this is by default the LBFGS algorithm</p></dd>
 
 
 <dt id="arg-replace-start-val">replace.start.val<a class="anchor" aria-label="anchor" href="#arg-replace-start-val"></a></dt>
@@ -151,7 +153,7 @@ values of the covariate coefficients; the coefficients are not bounded. The argu
 
 
 <dt id="arg-method-hessian">method.hessian<a class="anchor" aria-label="anchor" href="#arg-method-hessian"></a></dt>
-<dd><p>deprecated and ignored. On both backends the gradient and the Hessian of the log-likelihood are exact: from formulas in the generic implementation (at orders 1 and 2 the Hessian is the forward-mode automatic derivative of the gradient), by forward-mode automatic differentiation with <code>legacy = TRUE</code>.</p></dd>
+<dd><p>deprecated and ignored. On both backends the gradient and the Hessian of the log-likelihood are exact: from formulas in the generic implementation (at orders 1 and 2 the Hessian is the forward-mode automatic derivative of the gradient, except for Poisson models without covariates), by forward-mode automatic differentiation with <code>legacy = TRUE</code>.</p></dd>
 
 
 <dt id="arg-cores">cores<a class="anchor" aria-label="anchor" href="#arg-cores"></a></dt>
@@ -167,11 +169,11 @@ values of the covariate coefficients; the coefficients are not bounded. The argu
 
 
 <dt id="arg-link-function">link_function<a class="anchor" aria-label="anchor" href="#arg-link-function"></a></dt>
-<dd><p>Specifies the link function for the conditional mean of the innovation (\(\lambda\)). The default is <code>log</code>, but other available options include <code>identity</code>, <code>relu</code>, and <code>softplus</code>. This parameter is applicable only when covariates are used. Note that using the <code>identity</code> link function may result in \(\lambda\) becoming negative. With the default implementation (<code>legacy = FALSE</code>) the rows \(x_t'\beta \ge 10^{-9}\) are constraints of the fit for the identity and the relu link, and <code>b.beta</code> only enters the starting values. With <code>legacy = TRUE</code> or <code>julia = TRUE</code>, the positivity of \(\lambda\) can be supported by ensuring that all covariates are positive and by setting <code>b.beta</code> to a small positive value, which restricts \(\beta\) to positive values.</p></dd>
+<dd><p>Specifies the link function for the conditional mean of the innovation (\(\lambda\)). The default is <code>log</code>, but other available options include <code>identity</code>, <code>relu</code>, and <code>softplus</code>. This parameter is applicable only when covariates are used. Note that using the <code>identity</code> link function may result in \(\lambda\) becoming negative. With the default implementation (<code>legacy = FALSE</code>) the rows \(x_t'\beta \ge 10^{-9}\) are constraints of the fit for the identity and the relu link, and <code>b.beta</code> only enters the starting values. With <code>legacy = TRUE</code>, the positivity of \(\lambda\) can be supported by ensuring that all covariates are positive and by setting <code>b.beta</code> to a small positive value, which restricts \(\beta\) to positive values.</p></dd>
 
 
 <dt id="arg-legacy">legacy<a class="anchor" aria-label="anchor" href="#arg-legacy"></a></dt>
-<dd><p>logical. If FALSE (default), models of all orders are fitted by the generic implementation: an active-set Newton method with the exact Hessian, at orders 1 and 2 after box-constrained L-BFGS-B with the exact gradient. If TRUE, models of order 1 and 2 are fitted by the dedicated implementation of earlier versions (Nelder-Mead or BFGS via <code>constrOptim</code>/<code>optim</code>, controlled by <code>method_optim</code>, <code>constrained.optim</code>, <code>start.val.adjust</code>, <code>replace.start.val</code> and <code>iteration.start.val</code>). <code>legacy = TRUE</code> is an error for orders 3 and 4. With <code>julia = TRUE</code> it selects the frozen order 1 and 2 code of Coconots.jl. The fitted object stores the value in <code>$legacy</code>; <code>cocoScore</code>, <code>cocoPit</code> and <code>predict</code> use the dedicated density code for a legacy fit and the generic code otherwise (a fit without this field is treated as a legacy fit at orders 1 and 2). The simulations of <code>cocoBoot</code> and of the k-step forecasts use the generic simulator for a non-legacy fit and the dedicated simulators (orders 1 and 2) for a legacy fit; <code>cocoSim</code> has its own argument <code>legacy</code>.</p></dd>
+<dd><p>logical. If FALSE (default), models of all orders are fitted by the generic implementation: an active-set Newton method with the exact Hessian, after box-constrained L-BFGS-B with the exact gradient at orders 1 and 2, while orders 3 and 4 use L-BFGS-B only to repeat a run that fails the optimality check. If TRUE, models of order 1 and 2 are fitted by the dedicated implementation of earlier versions (Nelder-Mead or BFGS via <code>constrOptim</code>/<code>optim</code>, controlled by <code>method_optim</code>, <code>constrained.optim</code>, <code>start.val.adjust</code>, <code>replace.start.val</code> and <code>iteration.start.val</code>). <code>legacy = TRUE</code> is an error for orders 3 and 4. With <code>julia = TRUE</code> it selects the frozen order 1 and 2 code of Coconots.jl. The fitted object stores the value in <code>$legacy</code>; <code>cocoScore</code>, <code>cocoPit</code> and <code>predict</code> use the dedicated density code for a legacy fit and the generic code otherwise (a fit without this field is treated as a legacy fit at orders 1 and 2). The simulations of <code>cocoBoot</code> and of the k-step forecasts use the generic simulator for a non-legacy fit and the dedicated simulators (orders 1 and 2) for a legacy fit; <code>cocoSim</code> has its own argument <code>legacy</code>.</p></dd>
 
 </dl></div>
     <div class="section level2">
@@ -183,7 +185,7 @@ assessment tools if they are run with the julia implementation.</p>
     </div>
     <div class="section level2">
     <h2 id="details">Details<a class="anchor" aria-label="anchor" href="#details"></a></h2>
-    <p>Memory at orders 3 and 4: the likelihood evaluations of the fit are limited to 8 GB or 40 percent of the physical memory, whichever is smaller, for all tables together, and use fewer threads when the tables of several threads would exceed it; a window that needs more stops with an error giving the size before the optimisation starts. The assessment functions keep the limit of 2 GB; simulation (also in <code><a href="cocoBoot.html">cocoBoot</a></code>) may exceed it for one table, see <code><a href="cocoSim.html">cocoSim</a></code>.</p>
+    <p>Memory at orders 3 and 4: the likelihood evaluations of the fit are limited to 8 GB or 40 percent of the physical memory, whichever is smaller, for all tables together, and use fewer threads when the tables of several threads would exceed it; a window that needs more stops with an error before the optimisation starts. The assessment functions keep the limit of 2 GB; simulation (also in <code><a href="cocoBoot.html">cocoBoot</a></code>) may exceed it for one table, see <code><a href="cocoSim.html">cocoSim</a></code>.</p>
 <p>A warning is issued if the fitted autoregressive coefficients sum to one (1 - sum(alpha) &lt;= 1e-7, the slack with which the generic fit treats a constraint as active): the implied stationary mean is then not finite and <code><a href="cocoSim.html">cocoSim</a></code>, <code><a href="cocoBoot.html">cocoBoot</a></code> and <code>predict</code> with <code>k &gt; 1</code> stop with an error for the fit.
 Let a time series of counts be \(\{X_t\}\) and be \(R(\cdot)\) a random operator that differs between model specifications.
 For more details on the random operator, see Jung and Tremayne (2011) and Joe (1996).
