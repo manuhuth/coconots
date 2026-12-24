@@ -5,7 +5,7 @@
 fit_v <- function(type, order, y, X = NULL, link = "log") {
   f <- suppressWarnings(cocoReg(type, order, y, xreg = X, link_function = link, cores = 1))
   v <- -ho_eval(ho_new(as.integer(y), as.integer(order)), f$par, TRUE, type == "GP", X, link, "none", 1L)$value
-  expect_equal(f$likelihood, v, tolerance = 1e-9)
+  expect_lt(abs(f$likelihood - v), 1e-9 * max(1, abs(v)))   # (absolute for a likelihood close to 0)
   expect_lte(v, 1e-8)
   f
 }
