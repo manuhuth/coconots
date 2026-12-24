@@ -125,8 +125,8 @@ ho_lagsets <- function(p) {
     .Call(`_coconots_ho_lagsets`, p)
 }
 
-ho_layout_stats <- function(d, win, K, ord, single) {
-    .Call(`_coconots_ho_layout_stats`, d, win, K, ord, single)
+ho_layout_stats <- function(d, win, K, ord, deriv) {
+    .Call(`_coconots_ho_layout_stats`, d, win, K, ord, deriv)
 }
 
 ho_mem_limit <- function(bytes) {

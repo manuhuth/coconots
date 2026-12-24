@@ -572,8 +572,8 @@ BEGIN_RCPP
 END_RCPP
 }
 // ho_layout_stats
-NumericVector ho_layout_stats(int d, IntegerMatrix win, int K, int ord, bool single);
-RcppExport SEXP _coconots_ho_layout_stats(SEXP dSEXP, SEXP winSEXP, SEXP KSEXP, SEXP ordSEXP, SEXP singleSEXP) {
+NumericVector ho_layout_stats(int d, IntegerMatrix win, int K, int ord, bool deriv);
+RcppExport SEXP _coconots_ho_layout_stats(SEXP dSEXP, SEXP winSEXP, SEXP KSEXP, SEXP ordSEXP, SEXP derivSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
@@ -581,8 +581,8 @@ BEGIN_RCPP
     Rcpp::traits::input_parameter< IntegerMatrix >::type win(winSEXP);
     Rcpp::traits::input_parameter< int >::type K(KSEXP);
     Rcpp::traits::input_parameter< int >::type ord(ordSEXP);
-    Rcpp::traits::input_parameter< bool >::type single(singleSEXP);
-    rcpp_result_gen = Rcpp::wrap(ho_layout_stats(d, win, K, ord, single));
+    Rcpp::traits::input_parameter< bool >::type deriv(derivSEXP);
+    rcpp_result_gen = Rcpp::wrap(ho_layout_stats(d, win, K, ord, deriv));
     return rcpp_result_gen;
 END_RCPP
 }

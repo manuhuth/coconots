@@ -11,7 +11,8 @@
 # regression coefficients beta are free. Box-constrained L-BFGS-B uses the exact
 # gradient. Orders 3 and 4, where the Hessian costs little more than the value: Newton's
 # method from the start values with the constraints of the natural parameters
-# (coco_ho_sqp()). The fit is finished and certified by an active-set Newton method in the
+# (coco_ho_sqp()); a run that ends without a certificate is repeated with L-BFGS-B on the
+# box coordinates. The fit is finished and certified by an active-set Newton method in the
 # natural parameters (coco_ho_newton(); ho_eval(..., grad = "hessian")). Standard errors
 # come from the exact Hessian in the natural parameters.
 #
@@ -24,12 +25,12 @@
 # constant x_t' v = 1 among the combinations of the covariates: beta - log(1 - sum(alpha)) v),
 # in which the likelihood is smooth
 # up to the unit root (ho_eval(..., mean = TRUE)); the constraint rows are the same,
-# with 1 - sum(alpha) >= 1e-8 and mu >= 1e-8, and standard errors are mapped back by the
+# with 1 - sum(alpha) >= 1e-8 and mu >= 1e-8 (natural parameters: lambda >= 1e-8), and standard errors are mapped back by the
 # delta method. With the identity and relu link the rows x_t' beta >= 1e-9 are constraints.
 #
-# Further runs from other starts (shrunk alphas after a failed certificate, a persistent start with
-# sum(alpha) close to 1, and for Generalized Poisson order 2 a start with mass on the lag set {1, 2})
-# are made by run_start(), which calls fit_from(); the lowest value is kept.
+# Further runs from other starts (the centre of the box, shrunk alphas after a failed certificate, a persistent start with
+# sum(alpha) close to 1, and at order 2 a start with mass on the lag set {1, 2}; see the end of the fit) are made by
+# run_start(), which calls fit_from(); the best end point is kept (pick()).
 
 # L-BFGS-B memory (optim's default is 5): the likelihood is flat towards the
 # boundary of the admissible set (coefficients near zero); a longer memory needs
@@ -117,9 +118,9 @@ coco_ho_z_to_nat <- function(z, p, gp, cov, box = FALSE) {
 #' sets from the sample autocorrelations at lags 1..p, 0.01 on all other sets
 #' (rescaled and halved until the derived rates are positive), and for
 #' covariates the GLM-based beta of cocoReg_cov (rescaled to the innovation
-#' rate). `top`: 0.3 on the largest lag set, eta 0.2.
+#' rate). `top`: 0.3 on the largest lag set, eta 0.2. `centre`: all fractions u_T = 1/2.
 #' @noRd
-coco_ho_start <- function(y, p, gp, X, link_function, b.beta, shrink = 1, persistent = FALSE, top = FALSE) {
+coco_ho_start <- function(y, p, gp, X, link_function, b.beta, shrink = 1, persistent = FALSE, top = FALSE, centre = FALSE) {
   ybar <- mean(y)
   v <- stats::var(y)
   eta <- 0
@@ -149,6 +150,8 @@ coco_ho_start <- function(y, p, gp, X, link_function, b.beta, shrink = 1, persis
       tot <- tot * 0.9
     }
     alpha <- alpha * tot
+  } else if (centre) {
+    alpha <- coco_ho_z_to_nat(rep(0.5, length(ls)), p, FALSE, TRUE, box = TRUE)
   } else {
     if (sum(alpha) > 0.9) alpha <- alpha * 0.9 / sum(alpha)
     alpha <- alpha * shrink
@@ -430,6 +433,9 @@ coco_ho_newton <- function(fgh, f, x, A, b, tol_act = 1e-7, tol_lam = 1e-6,
        status = status, active = W)
 }
 
+# Result of ho_eval() at which a fit can go on: all finite and not below 0 by more than rounding (a probability above 1)
+coco_ho_usable <- function(d) !is.null(d) && all(is.finite(unlist(d))) && d$value > -1e-8
+
 #' Newton's method for the constraints A %*% x + b >= 0 with all of them in the quadratic model: every step goes to (or
 #' towards) the minimum of the model over the polytope, found by coco_ho_newton() on the model, so that the active set
 #' can change by many rows per evaluation of `fgh` (value, gradient, Hessian). An indefinite Hessian is replaced by
@@ -438,10 +444,10 @@ coco_ho_newton <- function(fgh, f, x, A, b, tol_act = 1e-7, tol_lam = 1e-6,
 #' @noRd
 coco_ho_sqp <- function(fgh, x, A, b, tol = 1e-8, maxit = 60L) {
   d <- fgh(x)
+  if (!coco_ho_usable(d)) return(x)
   for (it in seq_len(maxit)) {
     g <- as.numeric(d$gradient)
     H <- as.matrix(d$hessian)
-    if (!all(is.finite(g)) || !all(is.finite(H))) break
     pd <- !is.null(tryCatch(chol(H), error = function(e) NULL))
     if (!pd) {
       e <- eigen(H, symmetric = TRUE)
@@ -456,8 +462,8 @@ coco_ho_sqp <- function(fgh, x, A, b, tol = 1e-8, maxit = 60L) {
     if (!(dec > tol)) return(if (pd) x + s else x)
     t <- 1
     repeat {
-      dn <- tryCatch(fgh(x + t * s), error = function(e) list(value = NA_real_))
-      if (is.finite(dn$value) && dn$value < d$value - 1e-4 * t * dec) break
+      dn <- tryCatch(fgh(x + t * s), error = function(e) NULL)
+      if (coco_ho_usable(dn) && dn$value < d$value - 1e-4 * t * dec) break
       t <- t / 2
       if (t < 1e-10) return(x)
     }
@@ -607,16 +613,20 @@ cocoReg_ho <- function(type, order, data, xreg = NULL, start = NULL, b.beta = -1
   ui <- ui[is.finite(ci), , drop = FALSE]
   ci <- ci[is.finite(ci)]
   con <- coco_ho_constraints(p, gp, cov, k)
-  # orders 3 and 4: the derivatives cost little more than the value and are asked for next at most points
-  lev_f <- if (p > 2L) "hessian" else "none"
-  f_nat <- function(par) {
-    v <- tryCatch(eval_nat(par, lev_f)$value, error = function(e) NA_real_)
-    if (is.finite(v)) v else Inf
+  sumrow <- which(con$b == 1 & rowSums(con$A[, ia, drop = FALSE] == -1) == length(ia) & rowSums(con$A != 0) == length(ia))
+  murow <- if (cov) integer(0) else which(con$A[, 1] == 1 & rowSums(con$A != 0) == 1)
+  # 1 - sum(alpha) >= 1e-8 and lambda >= 1e-8, as in the box coordinates (the likelihood is singular or not defined at 0)
+  con$b[sumrow] <- 1 - 1e-8
+  con$b[murow] <- -1e-8
+  # Values for the line searches: Inf where the likelihood is not defined, not finite or not possible (below 0 by more than
+  # rounding). Orders 3 and 4: the derivatives cost little more than the value, are asked for next at most points and
+  # have to be finite too.
+  val <- function(ev) function(x) {
+    r <- tryCatch(ev(x, if (p > 2L) "hessian" else "none"), error = function(e) NULL)
+    if (coco_ho_usable(r)) r$value else Inf
   }
-  f_xi <- function(xi) {
-    v <- tryCatch(eval_xi(xi, lev_f)$value, error = function(e) NA_real_)
-    if (is.finite(v)) v else Inf
-  }
+  f_nat <- val(eval_nat)
+  f_xi <- val(eval_xi)
   # Identity and relu link: lambda_t = x_t' beta is a linear function of beta and the model needs it positive
   # (identity: it is not defined otherwise; relu: below zero the likelihood is flat in beta where lambda_t is at
   # its floor, a plateau on which the optimiser stops). The rows x_t' beta >= 1e-9 (reduced to the distinct
@@ -634,8 +644,6 @@ cocoReg_ho <- function(type, order, data, xreg = NULL, start = NULL, b.beta = -1
     ord <- ord[!duplicated(key[ord])]
     kink_all <- list(A = cbind(matrix(0, length(ord), n_par - k), Ak[ord, , drop = FALSE]), b = bk[ord])
   }
-  sumrow <- which(con$b == 1 & rowSums(con$A[, ia, drop = FALSE] == -1) == length(ia) & rowSums(con$A != 0) == length(ia))
-  murow <- if (cov) integer(0) else which(con$A[, 1] == 1 & rowSums(con$A != 0) == 1)
   con_with <- function(nat) {   # constraint rows of a run started at `nat`
     if (is.null(kink_all)) return(c(con, list(kink = FALSE)))
     kp <- drop(kink_all$A %*% nat + kink_all$b) >= 0
@@ -646,20 +654,71 @@ cocoReg_ho <- function(type, order, data, xreg = NULL, start = NULL, b.beta = -1
   # to seconds) the Newton method starts on the face of the active rows, which saves the evaluation that the estimate
   # would need after its projection; the extra starts below are limited to the same cost.
   cost <- mean(Reduce(`*`, lapply(seq_len(p) - 1L, function(j) y[seq_len(length(y) - p) + j] + 1)))
-  # rows of the constraints in the coordinates xi: 1 - sum(alpha) >= 1e-8 and mu >= 1e-8 (lambda > 0), as the box coordinates
-  b_xi <- function(b) replace(b, c(sumrow, murow), b[c(sumrow, murow)] - 1e-8)
-  # one run: a first stage, then the active-set Newton method (coco_ho_newton) in the natural parameters, and, if that
-  # gives no certificate, in the coordinates xi. First stage at orders 1 and 2: L-BFGS-B on the box coordinates; at
-  # orders 3 and 4, where one table gives value, gradient and Hessian: Newton's method from the start (coco_ho_sqp),
-  # in xi if available, which takes fewer steps and misses fewer maxima than in the natural parameters
-  fit_from <- function(q0, maxit = 1000L, gate = Inf, xi_first = FALSE) {
+  # The better of two runs (NULL: failed): the one with the lower value, a certified one if the values agree to the
+  # accuracy of the certificate (Newton decrement 1e-6)
+  pick <- function(nt, nt1) {
+    if (is.null(nt) || is.null(nt1)) return(if (is.null(nt)) nt1 else nt)
+    tol <- max(1e-6, 1e-8 * abs(nt1$value))
+    if (isTRUE(nt1$value < nt$value - tol || (nt1$status == "ok" && nt$status != "ok" && nt1$value <= nt$value + tol))) nt1 else nt
+  }
+  # a step towards the coefficients at the centre of the box, an interior point: it raises every rate that is 0 or negative
+  centre <- coco_ho_z_to_nat(rep(0.5, n_par), p, gp, cov, box = TRUE)[ia]
+  inwards <- function(x, e) replace(x, ia, x[ia] + e * (centre - x[ia]))
+  # The end of a run as an estimate, an exactly admissible point in the natural parameters `pars` with its derivatives
+  # `fit` (value: that of this point); NULL if the likelihood cannot be evaluated there. First choice: the end point
+  # projected onto the face of the active rows and of the rows violated there (the active-set steps leave slacks of order
+  # 1e-9), with the coefficients at an active single-coordinate bound exactly on it.
+  finish <- function(nt) {
+    con <- nt$con
+    pars <- nt$par
+    act <- nt$active
+    for (it in 1:5) {
+      act <- union(act, which(drop(con$A %*% pars + con$b) < -1e-12))   # (check_par accepts -1e-12: projecting rows with rounding-level slack moves the point by O(1) in the likelihood near the unit root)
+      AW <- con$A[act, , drop = FALSE]
+      if (!nrow(AW)) break
+      qa <- qr(t(AW))
+      Q1 <- qr.Q(qa)[, seq_len(qa$rank), drop = FALSE]
+      pars <- pars + drop(Q1 %*% qr.solve(AW %*% Q1, -drop(AW %*% pars + con$b[act])))
+    }
+    bounds <- function(x, act) {   # simple bounds exactly (also those violated by rounding only)
+      for (j in intersect(union(act, which(drop(con$A %*% x + con$b) < 0)), which(rowSums(con$A != 0) == 1))) {
+        i <- which(con$A[j, ] != 0)
+        x[i] <- -con$b[j] / con$A[j, i]
+      }
+      x
+    }
+    ra <- setdiff(which(rowSums(con$A[, ia, drop = FALSE] != 0) > 0), sumrow)
+    inside <- function(x) {   # rates that are still negative: a step of that order towards an interior point
+      low <- function(x) min(drop(con$A[ra, , drop = FALSE] %*% x + con$b[ra]))
+      if (low(x) >= -1e-12) x else inwards(x, low(x) / (low(x) - low(inwards(x, 1))))
+    }
+    # Next to the unit root, and where active rows contradict each other (a vertex with 1 - sum(alpha) = 1e-8), the
+    # projection can cost likelihood: then the end point itself, if it is better.
+    tol <- 1e-6 * max(1, abs(nt$value))
+    best <- list(value = Inf)
+    for (x in list(inside(bounds(pars, act)), inside(bounds(nt$par, integer(0))))) {
+      if (nt$xi) x <- xi_to_nat(x)
+      # (cost > 5000: after the projection at the start of the method the one here changes the point by rounding only, and
+      # the derivatives of the end point are those of the estimate)
+      same <- cost > 5000 && !nt$xi && all(abs(x - nt$par) <= 1e-14 * pmax(1, abs(nt$par)))
+      d <- tryCatch(eval_nat(if (same) nt$par else x, "hessian"), error = function(e) NULL)
+      if (lambda_ok(x) && isTRUE(d$value > -1e-8 && d$value < best$value)) best <- list(pars = x, fit = d, value = d$value)
+      if (best$value <= nt$value + tol) break
+    }
+    if (is.infinite(best$value)) return(NULL)
+    if (nt$status == "ok" && best$value > nt$value + tol) nt$status <- "no_decrease"   # (the certificate is that of another point)
+    c(best, list(status = nt$status, act = act, con = con, xi = nt$xi))
+  }
+  # One run from the box coordinates q0: a first stage, then the active-set Newton method (coco_ho_newton) in the natural
+  # parameters, and, if that gives no certificate, in the coordinates xi. First stage: Newton's method from the start
+  # (coco_ho_sqp), in xi if available, or L-BFGS-B on the box coordinates. NULL if no point can be evaluated.
+  run_from <- function(q0, newton, maxit, xi_first) {
     nat_s <- coco_ho_z_to_nat(q0, p, gp, cov, box = TRUE)
     cn <- con_with(nat_s)
-    if (p > 2L) {
+    if (newton) {
       xi_s <- if (use_xi) nat_to_xi(nat_s)
       nat1 <- if (is.null(xi_s)) coco_ho_sqp(function(x) eval_nat(x, "hessian"), nat_s, cn$A, cn$b)
-              else xi_to_nat(coco_ho_sqp(function(x) eval_xi(x, "hessian"), xi_s, cn$A, b_xi(cn$b)))
-      if (!(f_nat(nat1) < gate)) return(NULL)
+              else xi_to_nat(coco_ho_sqp(function(x) eval_xi(x, "hessian"), xi_s, cn$A, cn$b))
     } else {
       pol <- function(ui1, ci1) {
         coco_polish_fit(list(par = q0, value = f(q0)), f, ui1, ci1,
@@ -676,95 +735,88 @@ cocoReg_ho <- function(type, order, data, xreg = NULL, start = NULL, b.beta = -1
           opt <- pol(rbind(ui, cn$A[kr, , drop = FALSE]), c(ci, -cn$b[kr]))
         }
       }
-      if (!(opt$value < gate)) return(NULL)   # (extra run that does not beat `gate` after L-BFGS-B: not finished)
       nat1 <- coco_ho_z_to_nat(as.numeric(opt$par), p, gp, cov, box = TRUE)
     }
+    # the Newton method from x0; `value` is that of the natural parameters also for a run in xi (NULL: not finite)
     run <- function(cn, x0, xi, maxit = if (!xi && use_xi) 15L else 40L) {
-      cn_nat <- cn
-      if (xi) cn$b <- b_xi(cn$b)
       eh <- if (xi) function(par) eval_xi(par, "hessian") else function(par) eval_nat(par, "hessian")
-      fv <- if (xi) f_xi else f_nat
-      r <- tryCatch(coco_ho_newton(eh, fv, x0, cn$A, cn$b, maxit = maxit, project0 = cost > 5000), error = function(e) NULL)
-      if (!is.null(r)) {
-        # relu: xi scale x_t' beta, not the floor 1e-10 of lambda_t: with a lambda_t at it the likelihood is another one,
-        # and the run is finished in the natural parameters
-        if (xi && link_function == "relu" && any(drop(X[(p + 1L):nrow(X), , drop = FALSE] %*% r$par[ib]) <= 0)) {
-          return(run(cn_nat, xi_to_nat(r$par), FALSE, 40L))
-        }
-        r$value <- fv(r$par)
-        r$xi <- xi
-        r$con <- cn
+      r <- tryCatch(coco_ho_newton(eh, if (xi) f_xi else f_nat, x0, cn$A, cn$b, maxit = maxit, project0 = cost > 5000), error = function(e) NULL)
+      if (is.null(r)) return(NULL)
+      # relu: xi scale x_t' beta, not the floor 1e-10 of lambda_t: with a lambda_t at it the likelihood is another one,
+      # and the run is finished in the natural parameters
+      if (xi && link_function == "relu" && any(drop(X[(p + 1L):nrow(X), , drop = FALSE] %*% r$par[ib]) <= 0)) {
+        return(run(cn, xi_to_nat(r$par), FALSE, 40L))
       }
-      r
+      r$value <- f_nat(if (xi) xi_to_nat(r$par) else r$par)
+      r$xi <- xi
+      r$con <- cn
+      if (is.finite(r$value)) r
     }
-    # the natural parameters are singular at the unit root: start in xi when the L-BFGS-B point is next to it
+    # where the likelihood is 0 in the natural parameters (rates that the differences of the coefficients do not resolve next to
+    # the unit root): steps towards the centre until it is not
+    for (e in 10^(-11:-6)) if (is.infinite(f_nat(nat1))) nat1 <- inwards(nat1, e)
+    # The natural parameters are singular at the unit root: start in xi when the first stage ends next to it. A run that
+    # ends above its start is not taken.
+    nt1 <- list(par = nat1, status = "no_decrease", active = integer(0), value = f_nat(nat1), xi = FALSE, con = cn)
     xi1 <- if (use_xi) nat_to_xi(nat1)
     near <- !is.null(xi1) && (xi_first || 1 - sum(nat1[ia]) < 1e-4)
-    xi_valid <- function(nx) !is.null(nx) && is.finite(nx$value) && (!nx$xi || is.finite(f_nat(xi_to_nat(nx$par))))   # evaluable as natural parameters
-    nt <- run(cn, if (near) xi1 else nat1, near)
-    if (near && !xi_valid(nt)) {
-      near <- FALSE
-      nt <- run(cn, nat1, FALSE)
-    }
-    if (is.null(nt)) nt <- list(par = nat1, status = "no_decrease", active = integer(0), value = f_nat(nat1), xi = FALSE, con = cn)
-    if (nt$status != "ok" && !near && !is.null(xi1)) {
-      nx <- run(cn, xi1, TRUE)
-      if (xi_valid(nx) && (nx$value < nt$value - 1e-10 * abs(nt$value) ||
-          (nx$status == "ok" && nx$value <= nt$value + 1e-8 * abs(nt$value)))) nt <- nx
-    }
+    nt <- pick(if (near) run(cn, xi1, TRUE), nt1)
+    if (identical(nt, nt1)) nt <- pick(run(cn, nat1, FALSE), nt1)
+    if (nt$status != "ok" && !near && !is.null(xi1)) nt <- pick(nt, run(cn, xi1, TRUE))
     # relu: the rows x_t' beta >= 0 restrict the fit to the region where the link is the identity; if some
     # of them are active, continue without them (the likelihood is continuous at the kink)
-    if (cn$kink && link_function == "relu" && length(nt$active) && any(nt$active > cn$nbase)) {
-      cn0 <- list(A = con$A, b = con$b, kink = FALSE)
-      x0 <- nt$par
-      n2 <- run(cn0, x0, nt$xi, 40L)
-      if (!is.null(n2) && is.finite(n2$value) && n2$value < nt$value - 1e-8 * abs(nt$value)) nt <- n2
+    if (cn$kink && link_function == "relu" && any(nt$active > cn$nbase)) {
+      n2 <- run(list(A = con$A, b = con$b, kink = FALSE), nt$par, nt$xi, 40L)
+      if (!is.null(n2) && n2$value < nt$value - 1e-8 * abs(nt$value)) nt <- n2
     }
-    nt
+    finish(nt)
+  }
+  # Orders 3 and 4: the Newton stage takes far fewer steps than L-BFGS-B, but works on the coefficients, which are
+  # singular where several component rates are 0 (series that hardly vary). Without a certificate the run is repeated with
+  # L-BFGS-B on the box coordinates, which are regular there (an extra run only if it ends below `gate`, the value so far).
+  fit_from <- function(q0, maxit = 1000L, gate = NULL, xi_first = FALSE) {
+    try_run <- function(newton) tryCatch(run_from(q0, newton, maxit, xi_first), error = function(e) NULL)
+    nt <- if (p > 2L) try_run(TRUE)
+    if (p > 2L && (identical(nt$status, "ok") || (!is.null(gate) && !isTRUE(nt$value < gate)))) return(nt)
+    pick(nt, try_run(FALSE))
   }
   nt <- fit_from(q0)
   # Further runs from other starting values (only when the tables are small: mean over t of prod(window + 1)
-  # at most 5000; a fit with large counts at order 3 or 4 costs minutes per run). The result with the lowest
-  # value is kept (a certified one if the values agree to 1e-8).
-  # (1) No certificate: near the unit root (sum of the alphas close to 1, innovation rate close to 0) the
+  # at most 5000; a fit with large counts at order 3 or 4 costs minutes per run). The best result is kept (pick()).
+  # (1) The likelihood can have several local maxima, often at orders 3 and 4 (one run finds the best of all runs in about 8
+  # of 10 series that vary little or are short) and in series that grow or fall steadily. A run from the centre of the box:
+  # always at orders 3 and 4, else unless the first run is certified, with all coefficients positive and sum(alpha) < 0.75.
+  # (2) No certificate: near the unit root (sum of the alphas close to 1, innovation rate close to 0) the
   # likelihood has plateaus where the first run can stop. Restart from starting values with the alphas
   # shrunk (at most two runs).
-  # (2) Persistent fit (sum(alpha) at least 0.75), and always at orders 3 and 4: the likelihood can have a second
+  # (3) Persistent fit (sum(alpha) at least 0.75), and always at orders 3 and 4: the likelihood can have a second
   # local maximum next to the unit root; one more run from a start with the mass on the single-lag sets and
-  # sum(alpha) = 0.98, finished only if its first stage already ends below the value of the fit.
-  better <- function(nt1, nt) {
-    tol <- 1e-8 * abs(nt$value)
-    nt1$value < nt$value - tol || (nt1$status == "ok" && nt$status != "ok" && nt1$value <= nt$value + tol)
-  }
-  run_start <- function(nat1, maxit = 1000L, gate = Inf) {   # (restarts continue in xi at once: they follow a failed or doubtful first run)
+  # sum(alpha) = 0.98.
+  run_start <- function(nat1, maxit = 1000L, gate = NULL) {   # (restarts continue in xi at once: they follow a failed or doubtful first run)
     if (is.null(nat1) || !lambda_ok(nat1)) return(NULL)
     q1 <- coco_ho_nat_to_z(nat1, p, gp, cov, box = TRUE)
-    if (!is.finite(f(q1))) return(NULL)
-    nt1 <- tryCatch(fit_from(q1, maxit, gate, xi_first = TRUE), error = function(e) NULL)
-    if (is.null(nt1) || !is.finite(nt1$value)) NULL else nt1
+    if (is.finite(f(q1))) tryCatch(fit_from(q1, maxit, gate, xi_first = TRUE), error = function(e) NULL)
   }
+  start_at <- function(...) tryCatch(coco_ho_start(y, p, gp, X, link_function, b.beta, ...), error = function(e) NULL)
   if (is.null(start) && cost <= 5000) {
-    if (nt$status != "ok") {
-      for (shrink in c(0.5, 0.1)) {
-        nt1 <- run_start(tryCatch(coco_ho_start(y, p, gp, X, link_function, b.beta, shrink), error = function(e) NULL))
-        if (!is.null(nt1) && better(nt1, nt)) nt <- nt1
-        if (nt$status == "ok") break
-      }
+    persistent <- function() p > 2L || sum(nt$pars[ia]) >= 0.75
+    if (persistent() || !identical(nt$status, "ok") || any(nt$pars[ia] <= 1e-8)) {
+      nt <- pick(nt, run_start(start_at(centre = TRUE), gate = nt$value))
     }
-    if (p > 2L || sum(nt$par[ia]) >= 0.75) {
-      nt1 <- run_start(tryCatch(coco_ho_start(y, p, gp, X, link_function, b.beta, persistent = TRUE), error = function(e) NULL),
-                       maxit = 200L, gate = nt$value - 1e-6 * abs(nt$value))
-      if (!is.null(nt1) && better(nt1, nt)) nt <- nt1
-    }
-    # (3) Order 2 (Generalized Poisson and Poisson) with the coefficient of the lag set {1, 2} at 0: for the Generalized
+    for (shrink in c(0.5, 0.1)) if (!identical(nt$status, "ok")) nt <- pick(nt, run_start(start_at(shrink)))
+    if (persistent()) nt <- pick(nt, run_start(start_at(persistent = TRUE), maxit = 200L, gate = nt$value))
+    # (4) Order 2 (Generalized Poisson and Poisson) with the coefficient of the lag set {1, 2} at 0: for the Generalized
     # Poisson model a second local maximum with that coefficient and eta positive occurred in 2 of 102 such fits of a
     # simulation experiment (and none in the other 456 fits); the run is made for the Poisson model too. One more run
-    # (full, not gated) from a start with 0.3 on that set, kept if it ends below the value of the fit
-    if (p == 2L && nt$par[ia[nU]] <= 1e-8) {
-      nt1 <- run_start(tryCatch(coco_ho_start(y, p, gp, X, link_function, b.beta, top = TRUE), error = function(e) NULL))
-      if (!is.null(nt1) && better(nt1, nt)) nt <- nt1
-    }
+    # from a start with 0.3 on that set, kept if it ends below the value of the fit
+    if (p == 2L && isTRUE(nt$pars[ia[nU]] <= 1e-8)) nt <- pick(nt, run_start(start_at(top = TRUE)))
   }
+  if (is.null(nt)) {
+    stop("No run of the fit ended at a finite likelihood", if (cov) " and innovation rates lambda_t = link(x_t' beta) that are positive at every t; the model may not be estimable with these covariates and link function")
+  }
+  pars <- nt$pars
+  fit_nat <- nt$fit
+  act <- nt$act
   con <- nt$con
   if (nt$status != "ok") {
     warning(paste("The optimality check (KKT conditions on the active constraints, positive definite",
@@ -778,75 +830,17 @@ cocoReg_ho <- function(type, order, data, xreg = NULL, start = NULL, b.beta = -1
                                                   "maximum in the interior of the parameter set for this series"),
                                  no_decrease = "no decrease of the likelihood along the step", nt$status))))
   }
-  # exactly admissible estimate: project onto the face of the active rows and of the rows
-  # violated at the Newton point (the active-set steps leave slacks of order 1e-9), then put
-  # coefficients with an active single-coordinate bound exactly on it
-  pars <- nt$par
-  act <- nt$active
-  for (it in 1:5) {
-    act <- union(act, which(drop(con$A %*% pars + con$b) < -1e-12))   # (check_par accepts -1e-12: projecting rows with rounding-level slack moves the point by O(1) in the likelihood near the unit root)
-    AW <- con$A[act, , drop = FALSE]
-    if (!nrow(AW)) break
-    qa <- qr(t(AW))
-    Q1 <- qr.Q(qa)[, seq_len(qa$rank), drop = FALSE]
-    pars <- pars + drop(Q1 %*% qr.solve(AW %*% Q1, -drop(AW %*% pars + con$b[act])))
-  }
-  bounds <- function(x, act) {   # simple bounds exactly (also those violated by rounding only)
-    for (j in intersect(union(act, which(drop(con$A %*% x + con$b) < 0)), which(rowSums(con$A != 0) == 1))) {
-      i <- which(con$A[j, ] != 0)
-      x[i] <- -con$b[j] / con$A[j, i]
-    }
-    x
-  }
-  pars <- bounds(pars, act)
-  # active rows that contradict each other (a vertex next to the unit root, where 1 - sum(alpha) >= 1e-8 counts as active):
-  # the projection spreads the contradiction over the component rates; the point of the method is kept then
-  ra <- setdiff(which(rowSums(con$A[, ia, drop = FALSE] != 0) > 0), sumrow)
-  low <- function(x) min(drop(con$A[ra, , drop = FALSE] %*% x + con$b[ra]))
-  inside <- function(x) {   # (the active-set steps can leave 1e-9: a step of that order towards an interior point)
-    if (low(x) >= -1e-12) return(x)
-    mid <- replace(x, ia, coco_ho_z_to_nat(rep(0.5, length(x)), p, gp, cov, box = TRUE)[ia])
-    x + low(x) / (low(x) - low(mid)) * (mid - x)
-  }
-  pars <- inside(if (low(pars) < min(-1e-12, low(nt$par))) nt$par else pars)
-  if (sum(pars[ia]) > 1) pars[ia] <- pars[ia] / sum(pars[ia])   # rounding only (slack above -1e-12)
   fit_xi <- NULL
-  if (nt$xi) {   # back to the natural parameters (sum(alpha) at most 1 - 1e-8 away from the unit root)
-    pars <- xi_to_nat(pars)
-    fit_nat <- tryCatch(eval_nat(pars, "hessian"), error = function(e) NULL)
+  if (nt$xi) {
     xi <- nat_to_xi(pars)
     fit_xi <- if (!is.null(xi)) tryCatch(eval_xi(xi, "hessian"), error = function(e) NULL)
-    if (is.null(fit_nat) || !is.finite(fit_nat$value) || is.null(fit_xi)) {
-      stop("The fit at the unit root could not be evaluated in the natural parameters")
-    }
-  } else {
-    fit_nat <- nt$derivs
-    # (the derivatives of the Newton method are those of the estimate if the point is the same; after the projection
-    # at the start of the method (cost > 5000) the final projection changes it by rounding only)
-    if (is.null(fit_nat) || any(abs(pars - nt$par) > (if (cost > 5000) 1e-14 else 0) * pmax(1, abs(nt$par)))) {
-      fit_nat <- tryCatch(eval_nat(pars, "hessian"), error = function(e) NULL)
-      if (!isTRUE(fit_nat$value <= nt$value + 1e-6 * max(1, abs(nt$value)))) {
-        # next to the unit root the projection can cost likelihood: keep the Newton point if it is better
-        keep <- inside(bounds(nt$par, integer(0)))
-        none <- !isTRUE(is.finite(fit_nat$value))
-        d <- if (is.null(nt$derivs) || any(keep != nt$par)) tryCatch(eval_nat(keep, "hessian"), error = function(e) if (none) stop(e)) else nt$derivs
-        if (none || isTRUE(d$value < fit_nat$value)) {
-          pars <- keep
-          fit_nat <- d
-        }
-      }
-    }
+    if (!coco_ho_usable(fit_xi)) fit_xi <- NULL
   }
-  pars[ia] <- pmin(pmax(pars[ia], 0), 1)   # (the Newton point kept above can have a coefficient at -1e-15)
-  if (sum(pars[ia]) > 1) pars[ia] <- pars[ia] / sum(pars[ia])
   names(pars) <- if (p <= 2L) coco_ho_par_names_12(p, gp, k) else coco_ho_par_names(p, gp, k)
   # the estimate lies in the admissible set that every consumer checks
   oo <- if (cov) 0L else 1L
   coco_ho_check_par(pars[oo + seq_len(nU)], if (gp) pars[oo + nU + 1L] else 0, gp, p,
                     if (!cov) pars[1])
-  if (!lambda_ok(pars)) {
-    stop("The estimate has an innovation rate lambda_t = link(x_t' beta) that is not positive at some t; the model is not estimable with these covariates and link function.")
-  }
 
   hes <- fit_nat$hessian
   if (is.null(fit_xi)) {

@@ -134,22 +134,21 @@ inline void ho_check_mem(double bytes, int p, bool atleast = false) {
 
 // --------------------------------------------------------------- layout
 // Coordinate of the prefix c (pd entries) that the recursion at the cells of its
-// run uses (pd if the prefix is zero): the first nonzero entry (rule 0), the
-// largest (rule 1: Poisson, one term per set) or the smallest positive entry
-// (rule 2); ties go to the first. P(x) does not depend on the choice (any
+// run uses (pd if the prefix is zero): the largest (rule 1: Poisson, one term
+// per set) or the smallest positive entry (rule 2: Generalized Poisson); ties
+// go to the first. P(x) does not depend on the choice (any
 // coordinate with x_j > 0 gives the same value), so only the cells reachable
 // under the rule are needed. Chosen by measured speed (see ho_rule_for).
 inline int ho_rule(const int* c, int pd, int rule) {
   int j = pd;
   for (int i = 0; i < pd; ++i) {
     if (!c[i]) continue;
-    if (j == pd || (rule == 1 ? c[i] > c[j] : rule == 2 && c[i] < c[j])) j = i;
+    if (j == pd || (rule == 1 ? c[i] > c[j] : c[i] < c[j])) j = i;
   }
   return j;
 }
-// Poisson (K = 1): largest; GP: smallest positive for the single windows of the
-// covariate path (shortest weight sums), first nonzero for the shared table.
-inline int ho_rule_for(int K, bool single) { return K == 1 ? 1 : (single ? 2 : 0); }
+// Poisson (K = 1): the largest (1); GP: the smallest positive (2: shortest weight sums).
+inline int ho_rule_for(int K) { return K == 1 ? 1 : 2; }
 
 // Inner-loop terms of the forward recursion (ho_fwd_run) at the run of length
 // len of prefix c: the work estimate by which the levels are cut into work items.
@@ -212,6 +211,18 @@ struct HoDenseLen {
   uint8_t& at(int32_t k) { return v[k]; }
 };
 
+// add(q) for the prefixes q = y - 1_S - 1_R (S <= R nonempty or empty sets of prefix coordinates) that value and
+// derivatives of a Poisson window with the prefix c (offset po) read (ho_unit).
+template <class F>
+void ho_deriv_prefixes(const int* c, int pd, const int* pstr, int32_t po, F add) {
+  int off[1 << (HO_MAX_D - 1)] = {0}, one = 0, two = 0;   // coordinates with counts of at least 1, 2
+  for (int i = 0; i < pd; ++i) { if (c[i] > 0) one |= 1 << i; if (c[i] > 1) two |= 1 << i; }
+  for (int S = 1; S < (1 << pd); ++S) off[S] = off[S & (S - 1)] + pstr[ho_ctz(S)];
+  for (int S = 0; S < (1 << pd); ++S)
+    for (int R = S; R < (1 << pd); ++R)
+      if (!((S | R) & ~one) && !(S & R & ~two)) add(po - off[S] - off[R]);
+}
+
 // Dependency closure of observed prefixes: the prefixes needed are those reachable
 // from the observed ones by y -> y - k 1_S', S' ⊆ prefix coordinates, j(y) ∈ S'.
 // The run of a parent is as long as the longest run of its children (the sets
@@ -219,31 +230,39 @@ struct HoDenseLen {
 // for absent prefixes on entry; HoDenseLen or HoIndex) gets the run lengths,
 // lv[l] the needed prefixes with coordinate sum l (ascending offsets). K:
 // largest weight index used (1 for Poisson).
-// Only the steps k = 1 are taken: for the rules 0 and 2 the leader j(y) of y - 1_S' is that of y whenever
-// y_j >= 2 (the coordinates in S' lose 1 each, those before j are zero, those outside S' are not smaller than
-// y_j), so the step k is the step k = 1 repeated k times (the run lengths are passed on along the chain);
+// Only the steps k = 1 are taken: for rule 2 the leader j(y) of y - 1_S' is that of y whenever y_j >= 2 (the
+// coordinates in S' lose 1 each, those outside S' are not smaller than y_j), so the step k is the step k = 1 repeated k times (the run lengths are passed on along the chain);
 // rule 1 has K = 1. The set and the run lengths are those of all steps k = 1..min(mn, K).
 // base >= 0: stop with the memory error as soon as base plus the prefixes and cells finished so far (12 and 8
 // bytes each) exceed the limit; the run length of a prefix is final when its level is reached.
 // all: every prefix below an observed one instead (steps y -> y - e_i).
+// deriv (K = 1): also the prefixes that the derivatives of an observed window read (ho_deriv_prefixes).
 template <class M>
 void ho_close(int pd, const int* ext, const int* pstr, int K, int rule, const int32_t* opo, const int* olen,
               std::size_t n, M& plen, std::vector<std::vector<int32_t> >& lv, double base = -1.0, int ord = 0,
-              bool all = false) {
+              bool all = false, bool deriv = false) {
   int maxlev = 0;
   for (int j = 0; j < pd; ++j) maxlev += ext[j] - 1;
   lv.resize(maxlev + 1);   // (capacity of the inner vectors is kept for the reuse of a layout)
   for (std::size_t l = 0; l < lv.size(); ++l) lv[l].clear();
   int c[HO_MAX_D];
-  for (std::size_t i = 0; i < n; ++i) {
-    const int po = opo[i];
+  auto decode = [&](int r) { for (int i = 0; i < pd; ++i) { c[i] = r / pstr[i]; r %= pstr[i]; } };
+  auto add = [&](int32_t po, int len) {
     uint8_t& lp = plen.at(po);
-    if (!lp) {
-      int r = po, s = 0;
-      for (int j = 0; j < pd; ++j) { s += r / pstr[j]; r %= pstr[j]; }
-      lv[s].push_back(po);
+    if (!lp) { decode(po); lv[std::accumulate(c, c + pd, 0)].push_back(po); }
+    lp = static_cast<uint8_t>(std::max<int>(lp, len));
+  };
+  for (std::size_t i = 0; i < n; ++i) add(opo[i], olen[i]);
+  if (deriv) {   // once per distinct prefix: a long series has far fewer of them than windows
+    std::vector<std::pair<int32_t, int> > own;
+    for (std::size_t l = 0; l < lv.size(); ++l)
+      for (std::size_t k = 0; k < lv[l].size(); ++k) own.push_back(std::make_pair(lv[l][k], static_cast<int>(plen.at(lv[l][k]))));
+    for (std::size_t i = 0; i < own.size(); ++i) {
+      decode(own[i].first);
+      int w[HO_MAX_D];
+      std::copy(c, c + HO_MAX_D, w);
+      ho_deriv_prefixes(w, pd, pstr, own[i].first, [&](int32_t po) { add(po, own[i].second); });
     }
-    lp = static_cast<uint8_t>(std::max<int>(lp, olen[i]));
   }
   double bytes = 0.0;
   for (int l = maxlev; l >= 1; --l) {
@@ -253,8 +272,7 @@ void ho_close(int pd, const int* ext, const int* pstr, int K, int rule, const in
       const uint8_t len = plen.at(po);
       bytes += 12.0 + 8.0 * len;
       if (base >= 0.0 && base + bytes > HO_MEM_LIMIT) ho_check_mem(base + bytes, ord);
-      int r = po;
-      for (int i = 0; i < pd; ++i) { c[i] = r / pstr[i]; r %= pstr[i]; }
+      decode(po);
       if (all) {
         for (int i = 0; i < pd; ++i) {
           if (!c[i]) continue;
@@ -282,25 +300,13 @@ void ho_close(int pd, const int* ext, const int* pstr, int K, int rule, const in
   for (int l = 0; l <= maxlev; ++l) std::sort(lv[l].begin(), lv[l].end());
 }
 
-// Prefixes y - 1_S - 1_R (S <= R sets of prefix coordinates, possibly empty) that value and derivatives of a Poisson
-// window with the prefix c (offset po) read (ho_unit), with the run length len, behind those in v and l.
-inline void ho_deriv_prefixes(const int* c, int pd, const int* pstr, int32_t po, int len, std::vector<int32_t>& v,
-                              std::vector<int>& l) {
-  int off[1 << (HO_MAX_D - 1)] = {0}, one = 0, two = 0;   // coordinates with counts of at least 1, 2
-  for (int i = 0; i < pd; ++i) { if (c[i] > 0) one |= 1 << i; if (c[i] > 1) two |= 1 << i; }
-  for (int S = 1; S < (1 << pd); ++S) off[S] = off[S & (S - 1)] + pstr[ho_ctz(S)];
-  for (int S = 0; S < (1 << pd); ++S)
-    for (int R = S; R < (1 << pd); ++R)
-      if (!((S | R) & ~one) && !(S & R & ~two)) { v.push_back(po - off[S] - off[R]); l.push_back(len); }
-}
-
 // Lower bounds of the number of prefixes of the closure of the window prefix c (K >= 1; for K > 1 the steps k > 1
 // are the step k = 1 repeated, see ho_close, so the closure is that of the steps k = 1). Everything counted is
 // reached by steps y -> y - 1_S' (S' contains the leader and only coordinates >= 1), and the states counted in
 // different terms are different.
-// Rules 0 and 2: let j = ho_rule(c) be the leader. Reduce it by 1 in r steps (r = 0..c_j), each step taking along
-// any of the other coordinates (they stay >= 0 and the leader stays the leader, since the coordinates that
-// precede it are zero or larger, rule 0, and the others are not below it, rule 2): the coordinate i ends at
+// Rule 2: let j = ho_rule(c) be the leader. Reduce it by 1 in r steps (r = 0..c_j), each step taking along
+// any of the other coordinates (they stay >= 0 and the leader stays the leader, since the others are not below it
+// or zero): the coordinate i ends at
 // c_i - t_i with 0 <= t_i <= min(r, c_i); different (r, t) are different states. The states with r < c_j have
 // y_j >= 1 and those of r = c_j (the layer) and of the closure of z0 (= c with c_j = 0, reached at t = 0) have
 // y_j = 0, so the count is  sum_{r < c_j} prod_i (min(r, c_i) + 1) + max(layer, bound(z0)).
@@ -348,7 +354,7 @@ struct Layout {
   int d = 0, pd = 0, rl = 0, maxlen = 0, npref = 0;
   bool dense = false;                 // box [0, ext): runs of equal length, no maps (simulators)
   bool hashed = false;                // general: prefix index in hx instead of pstart/plen
-  int rule = 0;                       // rule of ho_rule
+  int rule = 1;                       // rule of ho_rule
   int ext[HO_MAX_D] = {0}, pstr[HO_MAX_D] = {0};
   int32_t ncells = 0;
   bool stats = false;                 // tests: also compute the lower bound of the size check (chk_lower)
@@ -383,7 +389,6 @@ struct Layout {
     cpos.shrink_to_fit(); clev.shrink_to_fit();
   }
 
-  int poff(int pos) const { return dense ? pos : pref[pos]; }
   // run start and length of prefix po (length 0: not in the closure); H = hashed
   // (a template parameter of the recursions, so the dense lookup has no extra branch)
   template <bool H> void runh(int po, int32_t& st, int& len) const {
@@ -403,7 +408,6 @@ struct Layout {
     return 4.0 * (pstart.size() + pref.size() + wcell.size() + wcnt.size() + wpo.size() + cpos.size() + clev.size()) +
       plen.size() + hx.bytes();
   }
-  int nchunks() const { return static_cast<int>(cpos.size()) - 1; }
 
   void strides() {
     pd = d - 1;
@@ -425,21 +429,19 @@ struct Layout {
     dense = true; hashed = false;
     ncells = static_cast<int32_t>(cells);
     maxlen = rl;
-    cpos.assign(2, 0); cpos[1] = npref;
-    clev.assign(2, 0); clev[1] = 1;
     wcell.assign(1, ncells - 1);
     wcnt.assign(1, 1);
   }
 
   // closure of nw observed windows of length d_ (row-major) of the order-ord
-  // model; K as in ho_close; single: rule of the single windows (simulators). The prefix index is dense
-  // while that is small, else hashed (size proportional to the closure). extra:
+  // model; K as in ho_close; single: one window (simulators), filled in level order without chunks. The prefix index is
+  // dense while that is small, else hashed (size proportional to the closure). extra:
   // bytes already held by the caller, counted against the memory cap.
   // deriv: the closure also has the cells read by the derivatives (ho_unit). For K > 1 these need nearly all
-  // cells below a window, so all are taken, and the recursion can use the rule with the shortest sums.
+  // cells below a window, so all are taken.
   void build(int d_, const int* win, std::size_t nw, int K, int ord, bool single = false, double extra = 0.0,
              bool deriv = false) {
-    d = d_; dense = false; rule = ho_rule_for(K, single || deriv);
+    d = d_; dense = false; rule = ho_rule_for(K);
     const bool all = deriv && K > 1;
     for (int j = 0; j < d; ++j) ext[j] = 1;
     for (std::size_t i = 0; i < nw; ++i)
@@ -480,18 +482,16 @@ struct Layout {
       chk_lower = fixed + 12.0 * lp + 8.0 * lc;
       if (!stats) ho_check_mem(chk_lower, ord, true);
     }
-    if (deriv && !all)
-      for (std::size_t i = 0; i < nw; ++i) ho_deriv_prefixes(&win[i * d], pd, pstr, key[i], olen[i], key, olen);
     std::vector<std::vector<int32_t> >& lv = lvs;
     if (hashed) {
       plen.clear(); pstart.clear();
       hx.reset(10);
-      ho_close(pd, ext, pstr, K, rule, key.data(), olen.data(), key.size(), hx, lv, stats ? -1.0 : fixed, ord, all);
+      ho_close(pd, ext, pstr, K, rule, key.data(), olen.data(), nw, hx, lv, stats ? -1.0 : fixed, ord, all, deriv && !all);
     } else {
       hx = HoIndex();
       plen.assign(npref, 0);
       HoDenseLen m{plen};
-      ho_close(pd, ext, pstr, K, rule, key.data(), olen.data(), key.size(), m, lv, stats ? -1.0 : fixed, ord, all);
+      ho_close(pd, ext, pstr, K, rule, key.data(), olen.data(), nw, m, lv, stats ? -1.0 : fixed, ord, all, deriv && !all);
     }
     pref.clear();
     double cells = 0;
@@ -524,7 +524,7 @@ struct Layout {
       clev.assign(2, 0); clev[1] = 1;
     } else {
       // chunks of about HO_CHUNK_WORK terms inside every level, at most about
-      // HO_LEVEL_CHUNKS per level (the gradient keeps one accumulator per chunk)
+      // HO_LEVEL_CHUNKS per level
       std::vector<double>& wk = wks;
       wk.resize(pref.size());
       int c[HO_MAX_D];
@@ -575,18 +575,18 @@ struct Layout {
 // several chunks is shared by the threads; a run of levels with at most one
 // chunk each is one item for one thread (no barrier inside). Threads: at most
 // the largest number of chunks of a level and one per HO_THREAD_WORK terms of
-// the pass, so small problems run on the calling thread. Dense layouts run in order.
+// the pass, so small problems run on the calling thread.
 // The threads live for the whole pass and meet at a barrier after every step
 // (spinning about HO_SPIN_NS, then sleeping, so that waiting threads do not take
 // the processors of working ones when there are more threads than free
 // processors); errors are re-raised on the caller.
 template <class F>
-void ho_waves_c(const std::vector<int>& clev, double wwork, bool dense, int cores, F body) {
+void ho_waves_c(const std::vector<int>& clev, double wwork, int cores, F body) {
   const int nlev = static_cast<int>(clev.size()) - 1;
   auto nch = [&](int s) { return clev[s + 1] - clev[s]; };
   int maxch = 1;
   for (int s = 0; s < nlev; ++s) maxch = std::max(maxch, nch(s));
-  const int nthreads = dense ? 1 : resolve_threads(static_cast<int>(std::min<double>(maxch, wwork / HO_THREAD_WORK)), cores);
+  const int nthreads = resolve_threads(static_cast<int>(std::min<double>(maxch, wwork / HO_THREAD_WORK)), cores);
   if (nthreads <= 1) {
     for (int s = 0; s < nlev; ++s)
       for (int ch = clev[s]; ch < clev[s + 1]; ++ch) body(ch);
@@ -766,14 +766,10 @@ void ho_fwd_run(const Layout& L, int po, const S* th, const S* w, int K, S* P, S
   }
 }
 
-template <class S>
-void ho_fill(const Layout& L, const S* th, const S* w, int K, S* P, int nthreads) {
-  ho_waves_c(L.clev, L.work, L.dense, nthreads, [&](int ch) {
-    std::vector<S> acc(L.maxlen);
-    for (int k = L.cpos[ch]; k < L.cpos[ch + 1]; ++k)
-      if (L.hashed) ho_fwd_run<S, true>(L, L.poff(k), th, w, K, P, acc.data());
-      else ho_fwd_run<S, false>(L, L.poff(k), th, w, K, P, acc.data());
-  });
+// all cells of the dense box L
+void ho_fill(const Layout& L, const double* th, const double* w, int K, double* P) {
+  std::vector<double> acc(L.maxlen);
+  for (int po = 0; po < L.npref; ++po) ho_fwd_run<double, false>(L, po, th, w, K, P, acc.data());
 }
 
 // Scaled one-dimensional table of the rate th by the Panjer recursion (order-1 branch of ho_pmf).
@@ -865,7 +861,7 @@ void ho_fill_shared(const Layout& L, const double* th, const double* w, int K, d
   int off[1 << (HO_MAX_D - 1)];
   ho_set_offsets(L.pstr, L.pd, off);
   auto start = [&](int q) { int32_t st; int len; L.run(q, st, len); return static_cast<const double*>(P + st); };
-  ho_waves_c(L.clev, L.work, false, cores, [&](int ch) {
+  ho_waves_c(L.clev, L.work, cores, [&](int ch) {
     for (int k = L.cpos[ch]; k < L.cpos[ch + 1]; ++k) {
       int32_t st; int len, c[HO_MAX_D];
       L.run(L.pref[k], st, len);
@@ -911,16 +907,13 @@ struct WinSet {
     std::vector<uint8_t> plen(maxnpref, 0);
     HoDenseLen pm{plen};
     std::vector<std::vector<int32_t> > lv;
-    std::vector<int32_t> key;
-    std::vector<int> olen;
     int ext[HO_MAX_D], pstr[HO_MAX_D];
     for (int i = 0; i < nw; ++i) {
       const int* w = &y[static_cast<std::size_t>(i) * d];
-      int at = 0;
+      int32_t at = 0;
+      const int len = w[pd] + 1;
       for (int j = pd - 1; j >= 0; --j) { ext[j] = w[j] + 1; pstr[j] = j == pd - 1 ? 1 : pstr[j + 1] * ext[j + 1]; at += w[j] * pstr[j]; }
-      key.clear(); olen.clear();
-      ho_deriv_prefixes(w, pd, pstr, at, w[pd] + 1, key, olen);
-      ho_close(pd, ext, pstr, K, ho_rule_for(K, true), key.data(), olen.data(), key.size(), pm, lv);
+      ho_close(pd, ext, pstr, K, ho_rule_for(K), &at, &len, 1, pm, lv, -1.0, 0, false, true);
       double cells = 0.0;
       for (std::size_t l = 0; l < lv.size(); ++l)
         for (std::size_t k = 0; k < lv[l].size(); ++k) {
@@ -944,7 +937,8 @@ struct WinSet {
     const int *yi = &y[static_cast<std::size_t>(i) * d], pd = d - 1;
     int e[HO_MAX_D], set[1 << (HO_MAX_D - 1)], c[HO_MAX_D] = {0};
     for (int j = 0; j < d; ++j) e[j] = yi[j] + 1;
-    L.set_box(d, e);
+    if (K > 1) L.set_box(d, e);
+    else { L.d = d; std::copy(e, e + d, L.ext); L.strides(); L.dense = L.hashed = false; }   // (the box can be far larger than the closure)
     ho_set_offsets(L.pstr, pd, set);
     ho_pan1<double>(th[1 << pd], w, K, L.rl - 1, P);
     if (K > 1) {
@@ -955,7 +949,6 @@ struct WinSet {
       }
       return;
     }
-    L.dense = false;
     if (static_cast<int>(L.pstart.size()) < maxnpref) { L.pstart.resize(maxnpref); L.plen.resize(maxnpref); }
     int32_t at = L.rl;   // (the first run is that of the zero prefix)
     L.pstart[0] = 0;
@@ -973,18 +966,19 @@ struct WinSet {
 // ------------------------------------------------------- derivatives from the table
 // b_k = exp(-k eta) (k eta)^(k-1) / k!, k = 1..K: the derivative of the scaled component probability of the count k in
 // its rate, at rate 0 (Poisson, eta = 0: 1, 0, 0, ...); b1, b2: its derivatives in eta; w_k = k b_k: the weights of
-// the recursion. Written in powers of eta, so eta = 0 is not special.
+// the recursion. Written in powers of e eta: eta = 0 is not special, and a power underflows only if b_k does.
 struct HoWeights {
   std::vector<double> w, b, b1, b2;
   HoWeights(double eta, int K) : w(K + 1), b(K + 1), b1(K + 1), b2(K + 1) {
-    double e1 = 1.0, e2 = 0.0, e3 = 0.0;   // eta^(k-1), eta^(k-2), eta^(k-3) (0 where their factor is 0)
+    const double e = std::exp(1.0);
+    double e1 = 1.0, e2 = 0.0, e3 = 0.0;   // (e eta)^(k-1) and its derivatives' powers e (e eta)^(k-2), e^2 (e eta)^(k-3) (0 where their factor is 0)
     for (int i = 1; i <= K; ++i) {
-      const double k = i, f = std::exp((k - 1.0) * std::log(k) - std::lgamma(k + 1.0) - k * eta);
+      const double k = i, f = std::exp((k - 1.0) * (std::log(k) - 1.0) - std::lgamma(k + 1.0) - k * eta);
       b[i] = f * e1;
       b1[i] = f * ((k - 1.0) * e2 - k * e1);
       b2[i] = f * ((k - 1.0) * (k - 2.0) * e3 - 2.0 * k * (k - 1.0) * e2 + k * k * e1);
       w[i] = k * b[i];
-      e3 = e2; e2 = e1; e1 *= eta;
+      e3 = e * e2; e2 = e * e1; e1 *= e * eta;
     }
   }
 };
@@ -1015,7 +1009,7 @@ double ho_unit(const Layout& L, int po, int r, int K, const double* th, const Ho
   int c[HO_MAX_D], mn[1 << (HO_MAX_D - 1)], off[1 << (HO_MAX_D - 1)];   // by prefix set: smallest count, offset of 1_S
   L.decode(po, c);
   ho_set_offsets(L.pstr, pd, off);
-  mn[0] = MAX_COUNT + 1;
+  mn[0] = 2 * MAX_COUNT + 1;   // (disjoint sets: no bound on the sum of two steps)
   for (int A = 1; A < half; ++A) mn[A] = std::min(mn[A & (A - 1)], c[ho_ctz(A)]);
   const int mr = std::min(r, K);
   double g0 = 0.0, h00 = 0.0, e[1 << HO_MAX_D] = {};   // the entries of eta: d/d eta, d2/d eta2, d2/d eta d theta_S
@@ -1326,6 +1320,20 @@ void ho_small_map_n(int p, int mode, const S* blk, std::vector<S>& c, std::vecto
   for (int m = 0; m < nth; ++m) {
     c[m] = cd[m].v;
     for (int i = 0; i < N; ++i) J[static_cast<std::size_t>(m) * N + i] = cd[m].d[i];
+  }
+  double mu = 0.0;   // stationary mean (lambda = 1)
+  for (int m = nth / 2; m < nth; ++m) mu += coco_ad::value_of(c[m]);
+  // the box reaches beyond the bound 1 - sum(alpha) >= 1e-8 of all estimates: no value there
+  if (mode == 2 && mu > 1.000001e8) c[nth / 2] = S(std::numeric_limits<double>::quiet_NaN());
+  if (mode == 1 || mode == 2) return;
+  // Rates that are 0 in exact arithmetic come out of the differences as +-1e-17, and the ratio of a window and a lag
+  // probability that are both 0 as any number: rates below 1e-14 times the stationary mean count as 0 (in complete fits
+  // the rounding errors are below that, up to a few at orders 3 and 4), also negative ones down to -1e-8 times it (steps
+  // of the optimiser leave the bounds by up to 1e-9). Only their values, the derivatives are those of the face. The
+  // innovation rate (the masks 1 and 2^p) is not 0 next to the unit root, however small it is against the mean.
+  for (int m = 2; m < nth; ++m) {
+    const double v = coco_ad::value_of(c[m]);
+    if (m != nth / 2 && v < 1e-14 * mu && v > -1e-8 * mu) c[m] = c[m] - v;
   }
 }
 template <class S>
@@ -1667,14 +1675,14 @@ void ho_box_fill(BoxPair& B, int p, const double* th, const double* w, int Ke, c
   e1[p] = rmax + 1;
   B.l1.set_box(p + 1, e1);
   B.l0.set_box(p, e0);
-  B.l1.rule = B.l0.rule = ho_rule_for(Ke, true);
+  B.l1.rule = B.l0.rule = ho_rule_for(Ke);
   ho_check_mem(8.0 * (static_cast<double>(B.l1.ncells) + B.l0.ncells), p);
   std::vector<double> m(top, 0.0);
   for (int T = 1; T < top; ++T) m[T] = th[T] + th[T | top];
   B.p1.resize(B.l1.ncells);
   B.p0.resize(B.l0.ncells);
-  ho_fill<double>(B.l1, th, w, Ke, B.p1.data(), 1);
-  ho_fill<double>(B.l0, m.data(), w, Ke, B.p0.data(), 1);
+  ho_fill(B.l1, th, w, Ke, B.p1.data());
+  ho_fill(B.l0, m.data(), w, Ke, B.p0.data());
 }
 
 // Memory budget shared by the workers of ho_assess. A worker holds its workspace (HoWork) and has
@@ -1938,7 +1946,7 @@ double ho_cond(int p, const double* th, const double* w, int Ke, const int* h, i
       HoPlan& pl = &L == &l0 ? plan0 : plan1;
       if (!pl.built) ho_plan(L, Ke, pl);
       const double cols = std::max(0, std::min(xb, L.maxlen) - xa);
-      ho_waves_c(pl.clev, pl.work * cols / std::max(1, L.maxlen), false, cores, [&](int ch) {
+      ho_waves_c(pl.clev, pl.work * cols / std::max(1, L.maxlen), cores, [&](int ch) {
         std::vector<double> a(L.maxlen);
         for (int k = pl.cpos[ch]; k < pl.cpos[ch + 1]; ++k) one(k, a.data());
       });
@@ -2482,16 +2490,17 @@ std::vector<double> ho_g2(std::vector<double> theta, double eta, bool gp, std::v
 std::vector<int> ho_lagsets(int p) { return ho_lagsets_vec(p); }
 
 // Size of the layout of the windows (rows of win, d columns) for the tests: c(prefix offset space, prefixes of the
-// closure, cells, bytes the size check of Layout::build counts, lower bound of them that refuses early). K = 1: Poisson; single: the rule of the simulators. The limit is not applied.
+// closure, cells, bytes the size check of Layout::build counts, lower bound of them that refuses early). K = 1: Poisson;
+// deriv: the layout of the likelihood, else that of the simulators. The limit is not applied.
 // [[Rcpp::export]]
-NumericVector ho_layout_stats(int d, IntegerMatrix win, int K, int ord, bool single)
+NumericVector ho_layout_stats(int d, IntegerMatrix win, int K, int ord, bool deriv)
 {
   const int nw = win.nrow();
   std::vector<int> w(static_cast<std::size_t>(nw) * d);
   for (int i = 0; i < nw; ++i) for (int j = 0; j < d; ++j) w[static_cast<std::size_t>(i) * d + j] = win(i, j);
   Layout L;
   L.stats = true;
-  L.build(d, w.data(), nw, K, ord, single);
+  L.build(d, w.data(), nw, K, ord, !deriv, 0.0, deriv);
   NumericVector out(5);
   out[0] = L.npref; out[1] = static_cast<double>(L.pref.size()); out[2] = L.ncells; out[3] = L.chk; out[4] = L.chk_lower;
   return out;
@@ -2714,11 +2723,11 @@ struct LagBox {
 void ho_lagbox(LagBox& B, int p, const double* th, const double* w, int Ke, const int* ext) {
   const int top = 1 << p;
   B.l.set_box(p, ext);
-  B.l.rule = ho_rule_for(Ke, true);
+  B.l.rule = ho_rule_for(Ke);
   std::vector<double> m(top, 0.0);
   for (int T = 1; T < top; ++T) m[T] = th[T] + th[T | top];
   B.P.resize(B.l.ncells);
-  ho_fill<double>(B.l, m.data(), w, Ke, B.P.data(), 1);
+  ho_fill(B.l, m.data(), w, Ke, B.P.data());
 }
 
 void ho_rmoments_box(const LagBox& B, int p, const double* th, const double* w, int K, const int* y,

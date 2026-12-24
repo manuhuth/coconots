@@ -29,7 +29,7 @@ test_that("the generic fit never repeats an evaluation at a point already evalua
   expect_lte(sum(vapply(calls, function(cl) cl$lev == 3L, NA)), 3L)   # Hessians
   expect_lte(length(calls), 400L)
   expect_true(is.finite(f$likelihood))
-  # orders 3 and 4: Newton steps from both starts, every one with the Hessian
+  # orders 3 and 4: Newton steps from every start, each with the Hessian
   calls <- list()
   suppressWarnings(f <- cocoReg("GP", 3, y, cores = 1))
   expect_equal(repeated(), 0L)
@@ -78,7 +78,7 @@ test_that("no Hessian is evaluated twice at a point, also for a nearly determini
   f <- suppressWarnings(cocoReg("Poisson", 2, y, cores = 1))
   expect_equal(dim(f$hessian), rep(length(f$par), 2))
   expect_false(anyDuplicated(at) > 0)
-  expect_lte(length(at), 10L)
+  expect_lte(length(at), 20L)   # (two finished runs)
 })
 
 test_that("a fit whose tables are above the memory limit (8 GB or 40 percent of the RAM) stops before the first derivatives", {

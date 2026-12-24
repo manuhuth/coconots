@@ -75,8 +75,8 @@ inline S applyLink(const S& mathelp, LinkFunction link) {
   case LINK_IDENTITY: return mathelp;
   case LINK_RELU:     if (mathelp > 0) return mathelp;
                       return S(1e-10);
-  default:            if (mathelp > 0) return mathelp + log(1.0 + exp(-mathelp));
-                      return log(1.0 + exp(mathelp));
+  default:            if (mathelp > 0) return mathelp + log1p(exp(-mathelp));
+                      return log1p(exp(mathelp));   // (log(1 + exp(x)) is 0 for x < -36.7)
   }
 }
 

@@ -2,10 +2,10 @@
 # fits, and the threaded fill of the simulators (draws do not depend on the number of threads).
 
 ho <- asNamespace("coconots")
-stats <- function(win, K, p, single) {
+stats <- function(win, K, p, deriv) {
   old <- ho$ho_mem_limit(-1e15)   # no limit: the sizes are only read
   on.exit(ho$ho_mem_limit(-old))
-  ho$ho_layout_stats(p + 1L, matrix(as.integer(win), ncol = p + 1L, byrow = TRUE), as.integer(K), as.integer(p), single)
+  ho$ho_layout_stats(p + 1L, matrix(as.integer(win), ncol = p + 1L, byrow = TRUE), as.integer(K), as.integer(p), deriv)
 }
 
 test_that("Poisson windows have a lower bound of the size, at most the size counted, close to it for unequal counts", {
@@ -14,7 +14,7 @@ test_that("Poisson windows have a lower bound of the size, at most the size coun
   for (p in 2:4) for (it in 1:30) {
     h <- sample(0:c(`2` = 40, `3` = 25, `4` = 14)[as.character(p)], p, TRUE)
     if (it %% 4 == 0) h[sample(p, 1)] <- 0L
-    s <- stats(c(h, sample(0:12, 1)), 1, p, TRUE)
+    s <- stats(c(h, sample(0:12, 1)), 1, p, FALSE)
     expect_gt(s[5], 0)
     expect_lte(s[5], s[4] + 1e-9)
     ratio <- c(ratio, s[5] / s[4])
@@ -22,23 +22,23 @@ test_that("Poisson windows have a lower bound of the size, at most the size coun
   expect_gt(median(ratio), 0.5)
   # two prefix coordinates of equal counts: the bound is the closure (the leader steps 2h + 1 prefixes)
   for (h in c(2, 9, 20)) {
-    s <- stats(rep(h, 3), 1, 2, TRUE)
+    s <- stats(rep(h, 3), 1, 2, FALSE)
     expect_equal(s[2], 2 * h + 1)
     expect_equal(s[5], s[4])
   }
 })
 
-test_that("the bounds of rules 0 and 2 are at most the size counted and not below the earlier bound for equal counts", {
+test_that("the bound of rule 2 is at most the size counted and not below the earlier bound for equal counts", {
   for (p in 2:4) for (h in c(4, 9)) {
-    s <- stats(rep(h, p + 1), 170, p, TRUE)
+    s <- stats(rep(h, p + 1), 170, p, FALSE)
     expect_equal(s[5], s[4])
   }
   set.seed(4)
-  for (it in 1:40) {   # unequal counts, shared table (rule 0) and single windows (rule 2)
+  for (it in 1:40) {   # unequal counts, table of the likelihood and single windows
     p <- sample(2:4, 1)
     h <- sample(0:c(`2` = 40, `3` = 20, `4` = 10)[as.character(p)], p, TRUE)
-    for (single in c(TRUE, FALSE)) {
-      s <- stats(c(h, sample(0:9, 1)), 170, p, single)
+    for (deriv in c(FALSE, TRUE)) {
+      s <- stats(c(h, sample(0:9, 1)), 170, p, deriv)
       expect_lte(s[5], s[4] + 1e-9)
     }
   }
@@ -57,7 +57,7 @@ test_that("a table extent above the limit falls back to the largest extent that 
   chk <- function(r) {   # bytes counted for the window (h, r) and, with it held, for the lag window h
     old <- ho$ho_mem_limit(-1e15)
     on.exit(ho$ho_mem_limit(-old))
-    ho$ho_layout_stats(4L, matrix(c(rep(h, 3), r), 1), 170L, 3L, TRUE)[4]
+    ho$ho_layout_stats(4L, matrix(c(rep(h, 3), r), 1), 170L, 3L, FALSE)[4]
   }
   # extents tried by the simulator: 5, 8, 13, 20, 31, 47, 71 (growth by half); the limit admits 47 .. 70 only
   lim <- (chk(60) + chk(71)) / 2

@@ -22,8 +22,8 @@ applyLinkFunctionVec <- function(x, link_function) {
   } else if (link_function == "softplus") {
     out <- numeric(length(x))
     pos <- !is.na(x) & x > 0
-    out[pos] <- x[pos] + log(1 + exp(-x[pos]))
-    out[!pos] <- log(1 + exp(x[!pos]))
+    out[pos] <- x[pos] + log1p(exp(-x[pos]))
+    out[!pos] <- log1p(exp(x[!pos]))   # (log(1 + exp(x)) is 0 for x < -36.7)
     out
   } else {
     stop("Unknown link function")
