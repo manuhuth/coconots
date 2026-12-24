@@ -152,11 +152,14 @@ test_that("adjoint gradient and exact Hessian agree with finite differences for 
     }
     pr <- ho_new(as.integer(x), p)
     z <- coco_ho_nat_to_z(par, p, gp, cov)
-    ev <- function(q, grad, mode) ho_eval(pr, q, mode == "nat", gp, X, "log", grad, 1L, mode == "box")
-    # central differences of the value and of the gradient in the logistic (z),
-    # box (u) and natural coordinates
-    for (nat in c("z", "box", "nat")) {
-      q <- switch(nat, z = z, box = coco_ho_nat_to_z(par, p, gp, cov, box = TRUE), nat = par)
+    ev <- function(q, grad, mode) ho_eval(pr, q, mode %in% c("nat", "mean"), gp, X, "log", grad, 1L, mode == "box", mode == "mean")
+    # central differences of the value and of the gradient in the logistic (z), box (u) and natural coordinates and
+    # in those of the stationary mean (with covariates: log(1 - sum(alpha)) taken out of the constant)
+    s <- sum(alpha)
+    mu <- if (cov) replace(par, length(par) - 1, par[length(par) - 1] - log(1 - s)) else replace(par, 1, par[1] / (1 - s))
+    expect_equal(ev(mu, "none", "mean")$value, ev(par, "none", "nat")$value, tolerance = 1e-12)
+    for (nat in c("z", "box", "nat", "mean")) {
+      q <- switch(nat, z = z, box = coco_ho_nat_to_z(par, p, gp, cov, box = TRUE), nat = par, mean = mu)
       h <- ev(q, "hessian", nat)
       expect_equal(h$value, ev(q, "adjoint", nat)$value, tolerance = 1e-12)
       expect_equal(h$gradient, ev(q, "adjoint", nat)$gradient, tolerance = 1e-12)

@@ -683,16 +683,15 @@ coco_solve_hessian <- function(hes) {
   })
 }
 
-# Evaluations of the likelihood and its gradient of a generic fit (the counts are from fits of order 3 and 4) that finished took 100 to 300 (a
-# value-only evaluation costs about a third of one with gradient); fits that need more exist. Message once
-# per fit if the time of this many evaluations, from the time of the first value-only evaluation, is at least
-# `min_minutes`. Returns the estimate in minutes (invisibly).
-coco_ho_cost_note <- function(sec_value, order, evals = 300, min_minutes = 3) {
-  minutes <- 3 * sec_value * evals / 60
+# Message once per fit if it is expected to take at least `min_minutes`, from the time of the first value-only
+# evaluation. A fit takes the time of about 20 such evaluations or more at orders 3 and 4 (the derivatives cost little
+# more than the value) and of about 900 at orders 1 and 2 (300 with gradient). Returns the minutes (invisibly).
+coco_ho_cost_note <- function(sec_value, order, evals = if (order > 2) 20 else 900, min_minutes = 3) {
+  minutes <- sec_value * evals / 60
   if (is.finite(minutes) && minutes >= min_minutes) {
-    message(sprintf(paste0("An evaluation of the likelihood and its gradient of this order-%d model takes about %.1f s. ",
-                           "A fit needs several hundred evaluations or more: expected time %.0f minutes or longer."),
-                    as.integer(order), 3 * sec_value, minutes))
+    message(sprintf(paste0("An evaluation of the likelihood of this order-%d model takes about %.1f s. ",
+                           "A fit takes the time of about %d evaluations or more: expected time %.0f minutes or longer."),
+                    as.integer(order), sec_value, as.integer(evals), minutes))
   }
   invisible(minutes)
 }

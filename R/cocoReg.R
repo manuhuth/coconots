@@ -9,22 +9,29 @@
 #' @param order integer, 1, 2, 3 or 4 indicating the order of the model. Orders 3 and 4 are the general
 #' window model: independent (Generalized) Poisson components for every nonempty subset of the window
 #' of \code{order + 1} consecutive observations, with one coefficient \code{alpha_L} per nonempty lag set
-#' (7 coefficients for order 3 and 15 for order 4, named by their lags, e.g. \code{alpha_13}). The likelihood is first maximised by box-constrained L-BFGS-B over the fractions of the
-#' component rates, lambda, and eta, with the exact gradient of the recursion. An active-set Newton method in the
-#' natural parameters (the coefficients, lambda, eta and beta), with the exact Hessian, then finishes the fit and
+#' (7 coefficients for order 3 and 15 for order 4, named by their lags, e.g. \code{alpha_13}). The likelihood is maximised by Newton's method with the exact
+#' Hessian: every step goes towards the minimum of the quadratic model over the set of admissible parameters. The
+#' coordinates are those with the stationary mean \code{lambda / (1 - sum(alpha))} (Generalized Poisson: the mean times
+#' \code{1 - eta}) in place of \code{lambda} (with
+#' covariates: \code{beta / (1 - sum(alpha))} for the identity and relu link, and \code{beta} with
+#' \code{log(1 - sum(alpha))} moved into the constant for the log link if the covariates contain a constant), otherwise
+#' the natural parameters. An active-set Newton method in the
+#' natural parameters (the coefficients, lambda, eta and beta) then finishes the fit and
 #' checks optimality (multipliers of the active constraints, positive definite reduced Hessian, Newton decrement);
 #' if this check fails, a warning is issued. The Newton method ends without a certificate, with the reason in the
 #' warning, if it reaches a stationary point whose reduced Hessian is singular (the likelihood is flat in some
 #' direction, e.g. for a series with too little variation; the standard errors are \code{NA}), if the gradient grows to
 #' more than 1e6 times its value at the start of the run (the likelihood has no maximum in the interior of the parameter
-#' set, as for a nearly deterministic series), or after 40 iterations (15 in the natural parameters if the
+#' set, as for a nearly deterministic series), or after 40 iterations (15 in a first run in the natural parameters if the
 #' coordinates with the stationary mean are available); a fit never takes more than five runs of the optimiser, and
-#' a run takes at most 1000 L-BFGS-B iterations, each costing at least one gradient evaluation (a message announces fits expected to
+#' a run takes at most 60 steps before this check (a message announces fits expected to
 #' take minutes). The Newton method continues next to the unit root
 #' (\code{sum(alpha)} close to 1), where the natural parameters are singular, in the coordinates with the stationary
-#' mean \code{lambda / (1 - sum(alpha))} in place of \code{lambda}; with the identity and relu link the rows
-#' \code{X \%*\% beta >= 1e-9} (all rows of the covariate matrix) are constraints, and the fit is repeated from a start with \code{sum(alpha)} close to 1 if
-#' the fit has \code{sum(alpha) >= 0.75} (the likelihood can have a second local maximum there), keeping the better
+#' mean; with the identity and relu link the rows
+#' \code{X \%*\% beta >= 1e-9} are constraints (identity: all rows of the covariate matrix; relu: the rows after the first
+#' \code{order}, and a run that ends on such a constraint continues without them). The likelihood can have a second
+#' local maximum next to the unit root: the fit is repeated from a start with \code{sum(alpha)} close to 1, except for
+#' series with large counts (mean of the product of \code{order} consecutive counts plus one above 5000), keeping the better
 #' result. If constraints of the admissible set are active at the estimate, the
 #' standard errors are those of the model restricted to the active face; coefficients fixed by the face get
 #' \code{NA} standard errors, and a warning is issued. With covariates, \code{b.beta} is used only for the starting
@@ -39,14 +46,14 @@
 #' @param b.beta numeric value indicating the lower bound for the parameters of the explanatory variables for the optimization, used as a bound only with \code{legacy = TRUE} (orders 1 and 2) and in the \proglang{julia} implementation. With the generic implementation (the default, and orders 3 and 4) the covariate coefficients are not bounded and \code{b.beta} only enters the starting values
 #' @param start optional numeric vector of starting values for the optimization, in the order of the fitted parameters: \code{lambda, alpha[, eta]} (order 1), \code{lambda, alpha1, alpha2, alpha3[, eta]} (order 2), \code{lambda, alpha_1, alpha_2, alpha_3, alpha_12, ...[, eta]} (orders 3 and 4, natural parameters), or \code{alpha[s][, eta], beta1, ..., betak} with covariates
 #' @param start.val.adjust logical indicating whether starting values should be adjusted, used only with \code{legacy = TRUE}
-#' @param method_optim character string indicating the optimization method to be used, used only with \code{legacy = TRUE} (the generic implementation always uses L-BFGS-B followed by an active-set Newton method). In the \proglang{julia} implementation this is by default the LBFGS algorithm
+#' @param method_optim character string indicating the optimization method to be used, used only with \code{legacy = TRUE} (the generic implementation always uses Newton's method, at orders 1 and 2 after L-BFGS-B). In the \proglang{julia} implementation this is by default the LBFGS algorithm
 #' @param replace.start.val numeric value indicating the value to replace any invalid starting values, used only with \code{legacy = TRUE}
 #' @param iteration.start.val numeric value indicating the proportion of the interval to use as the new starting value, used only with \code{legacy = TRUE}
-#' @param method.hessian deprecated and ignored. On both backends the gradient and the Hessian of the log-likelihood are computed by forward-mode automatic differentiation (dual numbers in the \proglang{R}/C++ version, ForwardDiff in the \proglang{julia} version).
+#' @param method.hessian deprecated and ignored. On both backends the gradient and the Hessian of the log-likelihood are exact: from formulas in the generic implementation (at orders 1 and 2 the Hessian is the forward-mode automatic derivative of the gradient), by forward-mode automatic differentiation with \code{legacy = TRUE}.
 #' @param cores numeric indicating the number of threads used to evaluate the likelihood of order-2, order-3 and order-4 models on the RCPP backend. Defaults to the number of physical cores minus one, at most the CPUs allocated to the process (\code{SLURM_CPUS_PER_TASK}, \code{NSLOTS}, affinity mask on Linux) (capped at 2 while \code{_R_CHECK_LIMIT_CORES_} is set, e.g. during CRAN checks). On the generic implementation (default) the value is passed to the likelihood evaluations of all orders, but threads are used only for tables of sufficient size, which in practice occur at orders 2 to 4. With \code{legacy = TRUE} only the order-2 kernels use it, and it has no effect on order-1 models. It has no effect on the Julia backend. Results are identical for any number of threads.
 #' @param julia if TRUE, the model is estimated with \proglang{julia}. This can improve computational speed significantly since \proglang{julia} makes use of derivatives using autodiff. All orders are available (Coconots.jl 0.3 or higher, the same model, parameter layout, algorithm and results as the RCPP backend up to numerical precision, standard errors and warnings as there; the status of the optimality check is stored in \code{$status}). Only \code{type}, \code{order}, \code{data}, \code{xreg}, \code{start}, \code{link_function}, \code{b.beta} and \code{legacy} are used as other inputs (default: FALSE). The Julia session uses \code{JULIA_NUM_THREADS} threads; if the variable is not set when the session starts it is set to the default of \code{cores}.
 #' @param julia_installed if TRUE, the model \proglang{R} output will contain a \proglang{julia} compatible output element.
-#' @param legacy logical. If FALSE (default), models of all orders are fitted by the generic implementation: box-constrained L-BFGS-B with the exact gradient, followed by an active-set Newton method with the exact Hessian. If TRUE, models of order 1 and 2 are fitted by the dedicated implementation of earlier versions (Nelder-Mead or BFGS via \code{constrOptim}/\code{optim}, controlled by \code{method_optim}, \code{constrained.optim}, \code{start.val.adjust}, \code{replace.start.val} and \code{iteration.start.val}). \code{legacy = TRUE} is an error for orders 3 and 4. With \code{julia = TRUE} it selects the frozen order 1 and 2 code of Coconots.jl. The fitted object stores the value in \code{$legacy}; \code{cocoScore}, \code{cocoPit} and \code{predict} use the dedicated density code for a legacy fit and the generic code otherwise (a fit without this field is treated as a legacy fit at orders 1 and 2). The simulations of \code{cocoBoot} and of the k-step forecasts use the generic simulator for a non-legacy fit and the dedicated simulators (orders 1 and 2) for a legacy fit; \code{cocoSim} has its own argument \code{legacy}.
+#' @param legacy logical. If FALSE (default), models of all orders are fitted by the generic implementation: an active-set Newton method with the exact Hessian, at orders 1 and 2 after box-constrained L-BFGS-B with the exact gradient. If TRUE, models of order 1 and 2 are fitted by the dedicated implementation of earlier versions (Nelder-Mead or BFGS via \code{constrOptim}/\code{optim}, controlled by \code{method_optim}, \code{constrained.optim}, \code{start.val.adjust}, \code{replace.start.val} and \code{iteration.start.val}). \code{legacy = TRUE} is an error for orders 3 and 4. With \code{julia = TRUE} it selects the frozen order 1 and 2 code of Coconots.jl. The fitted object stores the value in \code{$legacy}; \code{cocoScore}, \code{cocoPit} and \code{predict} use the dedicated density code for a legacy fit and the generic code otherwise (a fit without this field is treated as a legacy fit at orders 1 and 2). The simulations of \code{cocoBoot} and of the k-step forecasts use the generic simulator for a non-legacy fit and the dedicated simulators (orders 1 and 2) for a legacy fit; \code{cocoSim} has its own argument \code{legacy}.
 #' @param link_function Specifies the link function for the conditional mean of the innovation (\eqn{\lambda}). The default is `log`, but other available options include `identity`, `relu`, and `softplus`. This parameter is applicable only when covariates are used. Note that using the `identity` link function may result in \eqn{\lambda} becoming negative. With the default implementation (\code{legacy = FALSE}) the rows \eqn{x_t'\beta \ge 10^{-9}} are constraints of the fit for the identity and the relu link, and \code{b.beta} only enters the starting values. With \code{legacy = TRUE} or \code{julia = TRUE}, the positivity of \eqn{\lambda} can be supported by ensuring that all covariates are positive and by setting \code{b.beta} to a small positive value, which restricts \eqn{\beta} to positive values.
 #' @importFrom JuliaConnectoR juliaGet juliaLet
 #' @importFrom stats nobs rstandard vcov coef residuals fitted extractAIC logLik
@@ -57,7 +64,7 @@
 #' parameter is set to TRUE, the results contain an additional Julia element that is called from the model \proglang{julia}
 #' assessment tools if they are run with the \proglang{julia} implementation.
 #' @details 
-#' Memory at orders 3 and 4: the likelihood evaluations of the fit are limited to 8 GB or 40 percent of the physical memory, whichever is smaller (the Hessian pass has dual numbers and needs twice the table size of the gradient), for all tables together, and use fewer threads when the tables of several threads would exceed it; a window that needs more stops with an error giving the size, checked for the Hessian pass before the optimisation starts. The assessment functions keep the limit of 2 GB; simulation (also in \code{\link{cocoBoot}}) may exceed it for one table, see \code{\link{cocoSim}}.
+#' Memory at orders 3 and 4: the likelihood evaluations of the fit are limited to 8 GB or 40 percent of the physical memory, whichever is smaller, for all tables together, and use fewer threads when the tables of several threads would exceed it; a window that needs more stops with an error giving the size before the optimisation starts. The assessment functions keep the limit of 2 GB; simulation (also in \code{\link{cocoBoot}}) may exceed it for one table, see \code{\link{cocoSim}}.
 #'
 #' A warning is issued if the fitted autoregressive coefficients sum to one (1 - sum(alpha) <= 1e-7, the slack with which the generic fit treats a constraint as active): the implied stationary mean is then not finite and \code{\link{cocoSim}}, \code{\link{cocoBoot}} and \code{predict} with \code{k > 1} stop with an error for the fit.
 #' Let a time series of counts be \eqn{\{X_t\}} and be \eqn{R(\cdot)} a random operator that differs between model specifications.
@@ -88,7 +95,7 @@
 #' An alternative version uses a \proglang{julia} implementation which can be chosen by 
 #' setting the argument \proglang{julia} to TRUE. In order to
 #' use this feature, a running \proglang{julia} installation is required on the system.
-#' The RCPP implementation uses by default box-constrained L-BFGS-B followed by an active-set Newton method (exact derivatives); with \code{legacy = TRUE} (orders 1 and 2) it uses the derivative-free Nelder-Mead optimizer
+#' The RCPP implementation uses by default an active-set Newton method with exact derivatives (orders 1 and 2: after box-constrained L-BFGS-B); with \code{legacy = TRUE} (orders 1 and 2) it uses the derivative-free Nelder-Mead optimizer
 #' to obtain parameter estimates. The \proglang{julia} implementation (default, \code{legacy = FALSE}) runs the same algorithm as the generic RCPP implementation; with \code{legacy = TRUE} it uses \proglang{julia}'s
 #' automatic differentiation in order to obtain gradients such that it can use the LBFGS algorithm for
 #' optimization. This enhances the numeric stability of the optimization and yields 
@@ -133,7 +140,7 @@ cocoReg <- function(type, order, data, xreg = NULL,
   seasonality <- c(1, 2) #will be used as argument in future versions
 
   if (!is.null(method.hessian)) {
-    warning("'method.hessian' is deprecated and ignored: derivatives are computed by automatic differentiation.")
+    warning("'method.hessian' is deprecated and ignored: the derivatives are exact.")
   }
 
   if (is.null(cores)) {
