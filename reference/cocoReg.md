@@ -61,32 +61,39 @@ cocoReg(
   components for every nonempty subset of the window of `order + 1`
   consecutive observations, with one coefficient `alpha_L` per nonempty
   lag set (7 coefficients for order 3 and 15 for order 4, named by their
-  lags, e.g. `alpha_13`). The likelihood is first maximised by
-  box-constrained L-BFGS-B over the fractions of the component rates,
-  lambda, and eta, with the exact gradient of the recursion. An
-  active-set Newton method in the natural parameters (the coefficients,
-  lambda, eta and beta), with the exact Hessian, then finishes the fit
-  and checks optimality (multipliers of the active constraints, positive
-  definite reduced Hessian, Newton decrement); if this check fails, a
-  warning is issued. The Newton method ends without a certificate, with
-  the reason in the warning, if it reaches a stationary point whose
-  reduced Hessian is singular (the likelihood is flat in some direction,
-  e.g. for a series with too little variation; the standard errors are
-  `NA`), if the gradient grows to more than 1e6 times its value at the
-  start of the run (the likelihood has no maximum in the interior of the
-  parameter set, as for a nearly deterministic series), or after 40
-  iterations (15 in the natural parameters if the coordinates with the
-  stationary mean are available); a fit never takes more than five runs
-  of the optimiser, and a run takes at most 1000 L-BFGS-B iterations,
-  each costing at least one gradient evaluation (a message announces
-  fits expected to take minutes). The Newton method continues next to
-  the unit root (`sum(alpha)` close to 1), where the natural parameters
-  are singular, in the coordinates with the stationary mean
-  `lambda / (1 - sum(alpha))` in place of `lambda`; with the identity
-  and relu link the rows `X %*% beta >= 1e-9` (all rows of the covariate
-  matrix) are constraints, and the fit is repeated from a start with
-  `sum(alpha)` close to 1 if the fit has `sum(alpha) >= 0.75` (the
-  likelihood can have a second local maximum there), keeping the better
+  lags, e.g. `alpha_13`). The likelihood is maximised by Newton's method
+  with the exact Hessian: every step goes towards the minimum of the
+  quadratic model over the set of admissible parameters. The coordinates
+  are those with the stationary mean `lambda / (1 - sum(alpha))`
+  (Generalized Poisson: the mean times `1 - eta`) in place of `lambda`
+  (with covariates: `beta / (1 - sum(alpha))` for the identity and relu
+  link, and `beta` with `log(1 - sum(alpha))` moved into the constant
+  for the log link if the covariates contain a constant), otherwise the
+  natural parameters. An active-set Newton method in the natural
+  parameters (the coefficients, lambda, eta and beta) then finishes the
+  fit and checks optimality (multipliers of the active constraints,
+  positive definite reduced Hessian, Newton decrement); if this check
+  fails, a warning is issued. The Newton method ends without a
+  certificate, with the reason in the warning, if it reaches a
+  stationary point whose reduced Hessian is singular (the likelihood is
+  flat in some direction, e.g. for a series with too little variation;
+  the standard errors are `NA`), if the gradient grows to more than 1e6
+  times its value at the start of the run (the likelihood has no maximum
+  in the interior of the parameter set, as for a nearly deterministic
+  series), or after 40 iterations (15 in a first run in the natural
+  parameters if the coordinates with the stationary mean are available);
+  a fit never takes more than five runs of the optimiser, and a run
+  takes at most 60 steps before this check (a message announces fits
+  expected to take minutes). The Newton method continues next to the
+  unit root (`sum(alpha)` close to 1), where the natural parameters are
+  singular, in the coordinates with the stationary mean; with the
+  identity and relu link the rows `X %*% beta >= 1e-9` are constraints
+  (identity: all rows of the covariate matrix; relu: the rows after the
+  first `order`, and a run that ends on such a constraint continues
+  without them). The likelihood can have a second local maximum next to
+  the unit root: the fit is repeated from a start with `sum(alpha)`
+  close to 1, except for series with large counts (mean of the product
+  of `order` consecutive counts plus one above 5000), keeping the better
   result. If constraints of the admissible set are active at the
   estimate, the standard errors are those of the model restricted to the
   active face; coefficients fixed by the face get `NA` standard errors,
@@ -150,7 +157,7 @@ cocoReg(
 
   character string indicating the optimization method to be used, used
   only with `legacy = TRUE` (the generic implementation always uses
-  L-BFGS-B followed by an active-set Newton method). In the julia
+  Newton's method, at orders 1 and 2 after L-BFGS-B). In the julia
   implementation this is by default the LBFGS algorithm
 
 - replace.start.val:
@@ -166,9 +173,10 @@ cocoReg(
 - method.hessian:
 
   deprecated and ignored. On both backends the gradient and the Hessian
-  of the log-likelihood are computed by forward-mode automatic
-  differentiation (dual numbers in the R/C++ version, ForwardDiff in the
-  julia version).
+  of the log-likelihood are exact: from formulas in the generic
+  implementation (at orders 1 and 2 the Hessian is the forward-mode
+  automatic derivative of the gradient), by forward-mode automatic
+  differentiation with `legacy = TRUE`.
 
 - cores:
 
@@ -220,10 +228,10 @@ cocoReg(
 - legacy:
 
   logical. If FALSE (default), models of all orders are fitted by the
-  generic implementation: box-constrained L-BFGS-B with the exact
-  gradient, followed by an active-set Newton method with the exact
-  Hessian. If TRUE, models of order 1 and 2 are fitted by the dedicated
-  implementation of earlier versions (Nelder-Mead or BFGS via
+  generic implementation: an active-set Newton method with the exact
+  Hessian, at orders 1 and 2 after box-constrained L-BFGS-B with the
+  exact gradient. If TRUE, models of order 1 and 2 are fitted by the
+  dedicated implementation of earlier versions (Nelder-Mead or BFGS via
   `constrOptim`/`optim`, controlled by `method_optim`,
   `constrained.optim`, `start.val.adjust`, `replace.start.val` and
   `iteration.start.val`). `legacy = TRUE` is an error for orders 3
@@ -249,12 +257,10 @@ run with the julia implementation.
 
 Memory at orders 3 and 4: the likelihood evaluations of the fit are
 limited to 8 GB or 40 percent of the physical memory, whichever is
-smaller (the Hessian pass has dual numbers and needs twice the table
-size of the gradient), for all tables together, and use fewer threads
-when the tables of several threads would exceed it; a window that needs
-more stops with an error giving the size, checked for the Hessian pass
-before the optimisation starts. The assessment functions keep the limit
-of 2 GB; simulation (also in
+smaller, for all tables together, and use fewer threads when the tables
+of several threads would exceed it; a window that needs more stops with
+an error giving the size before the optimisation starts. The assessment
+functions keep the limit of 2 GB; simulation (also in
 [`cocoBoot`](https://manuhuth.github.io/coconots/reference/cocoBoot.md))
 may exceed it for one table, see
 [`cocoSim`](https://manuhuth.github.io/coconots/reference/cocoSim.md).
@@ -312,11 +318,11 @@ This function is implemented in two versions. The default runs on RCPP.
 An alternative version uses a julia implementation which can be chosen
 by setting the argument julia to TRUE. In order to use this feature, a
 running julia installation is required on the system. The RCPP
-implementation uses by default box-constrained L-BFGS-B followed by an
-active-set Newton method (exact derivatives); with `legacy = TRUE`
-(orders 1 and 2) it uses the derivative-free Nelder-Mead optimizer to
-obtain parameter estimates. The julia implementation (default,
-`legacy = FALSE`) runs the same algorithm as the generic RCPP
+implementation uses by default an active-set Newton method with exact
+derivatives (orders 1 and 2: after box-constrained L-BFGS-B); with
+`legacy = TRUE` (orders 1 and 2) it uses the derivative-free Nelder-Mead
+optimizer to obtain parameter estimates. The julia implementation
+(default, `legacy = FALSE`) runs the same algorithm as the generic RCPP
 implementation; with `legacy = TRUE` it uses julia's automatic
 differentiation in order to obtain gradients such that it can use the
 LBFGS algorithm for optimization. This enhances the numeric stability of
