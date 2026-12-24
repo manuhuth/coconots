@@ -134,8 +134,8 @@ inline Dual<T, N> operator/(double a, const Dual<T, N>& b) {
   Dual<T, N> r;
   const T inv = 1.0 / b.v;
   r.v = a * inv;
-  const T k = -(r.v * inv);
-  for (int i = 0; i < N; ++i) r.d[i] = k * b.d[i];
+  const T k = -r.v;
+  for (int i = 0; i < N; ++i) r.d[i] = k * (b.d[i] * inv);   // not inv^2: it overflows for b below 1e-154
   return r;
 }
 

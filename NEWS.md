@@ -16,6 +16,13 @@
 * The workflow `julia-tests.yaml` installs the registered Coconots.jl; the repository variable `COCONOTS_JL_REF` or the input of a manual run selects a branch or tag of the GitHub repository instead.
 * Generic fit of order 2: the extra run from the start with 0.3 on the lag set {1, 2} when the fitted `alpha3` is at most 1e-8 is made for the Poisson model too (before: Generalized Poisson only), as in Coconots.jl.
 
+## Speed of orders 1 and 2 and of models with covariates
+
+* The likelihood of the generic fit at orders 1 and 2, its gradient and its Hessian are computed by direct sums (`src/order12.h`) instead of the tables of the recursion: for Generalized Poisson models, and for Poisson models with covariates (Poisson models without covariates keep the shared table, which is faster there). The number of operations per window grows with the third power of the counts (Generalized Poisson) or the second (Poisson) instead of the fourth and third at order 2, and time points with the same covariate values up to rounding (e.g. seasonal dummies, or sine and cosine terms with an integer period) share their work. The results agree with those of the tables up to rounding.
+* With covariates the exact Hessian needs 2^p (Poisson) or 2^p + 1 (Generalized Poisson) tangents of the gradient at order p, whatever the number of covariates (before: one per parameter), at all orders.
+* Order 2: the scores, the PIT, the residuals, `predict()`, `dGP()`/`pGP()` and the simulation with covariates use a direct form of the law of the part of the count that is carried over from the past instead of the tables (many paths: outside the table that the paths share). Seeded simulations give the same series as before.
+* The Hessian of the generic fit was `NaN` when the probability of some window was below about 1e-154 (e.g. two counts of 170 in a series with mean 12); it is now finite.
+
 # coconots 2.0.6
 
 ## Fit of orders 3 and 4 (degenerate series and memory, #25)
