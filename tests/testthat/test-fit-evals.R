@@ -29,7 +29,7 @@ test_that("the generic fit never repeats an evaluation at a point already evalua
   expect_lte(sum(vapply(calls, function(cl) cl$lev == 3L, NA)), 3L)   # Hessians
   expect_lte(length(calls), 400L)
   expect_true(is.finite(f$likelihood))
-  # orders 3 and 4: Newton steps from both starts, every one with the Hessian
+  # orders 3 and 4: Newton steps from every start, each with the Hessian
   calls <- list()
   suppressWarnings(f <- cocoReg("GP", 3, y, cores = 1))
   expect_equal(repeated(), 0L)

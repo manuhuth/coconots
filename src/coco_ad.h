@@ -172,6 +172,16 @@ inline Dual<T, N> log(const Dual<T, N>& a) {
   return r;
 }
 
+template <class T, int N>
+inline Dual<T, N> log1p(const Dual<T, N>& a) {
+  using std::log1p;
+  Dual<T, N> r;
+  r.v = log1p(a.v);
+  const T inv = 1.0 / (1.0 + a.v);
+  for (int i = 0; i < N; ++i) r.d[i] = a.d[i] * inv;
+  return r;
+}
+
 // a^n for an integer constant n; d/da a^0 = 0 also where a = 0.
 template <class T, int N>
 inline Dual<T, N> pow(const Dual<T, N>& a, int n) {

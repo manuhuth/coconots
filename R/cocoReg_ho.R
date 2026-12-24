@@ -28,9 +28,9 @@
 # with 1 - sum(alpha) >= 1e-8 and mu >= 1e-8 (natural parameters: lambda >= 1e-8), and standard errors are mapped back by the
 # delta method. With the identity and relu link the rows x_t' beta >= 1e-9 are constraints.
 #
-# Further runs from other starts (at orders 3 and 4 the centre of the box, shrunk alphas after a failed
-# certificate, a persistent start with sum(alpha) close to 1, and at order 2 a start with mass on the lag set
-# {1, 2}) are made by run_start(), which calls fit_from(); the best end point is kept (pick()).
+# Further runs from other starts (the centre of the box, shrunk alphas after a failed certificate, a persistent start with
+# sum(alpha) close to 1, and at order 2 a start with mass on the lag set {1, 2}; see the end of the fit) are made by
+# run_start(), which calls fit_from(); the best end point is kept (pick()).
 
 # L-BFGS-B memory (optim's default is 5): the likelihood is flat towards the
 # boundary of the admissible set (coefficients near zero); a longer memory needs
@@ -658,9 +658,12 @@ cocoReg_ho <- function(type, order, data, xreg = NULL, start = NULL, b.beta = -1
   # accuracy of the certificate (Newton decrement 1e-6)
   pick <- function(nt, nt1) {
     if (is.null(nt) || is.null(nt1)) return(if (is.null(nt)) nt1 else nt)
-    tol <- max(1e-6, 1e-8 * abs(nt$value))
-    if (nt1$value < nt$value - tol || (nt1$status == "ok" && nt$status != "ok" && nt1$value <= nt$value + tol)) nt1 else nt
+    tol <- max(1e-6, 1e-8 * abs(nt1$value))
+    if (isTRUE(nt1$value < nt$value - tol || (nt1$status == "ok" && nt$status != "ok" && nt1$value <= nt$value + tol))) nt1 else nt
   }
+  # a step towards the coefficients at the centre of the box, an interior point: it raises every rate that is 0 or negative
+  centre <- coco_ho_z_to_nat(rep(0.5, n_par), p, gp, cov, box = TRUE)[ia]
+  inwards <- function(x, e) replace(x, ia, x[ia] + e * (centre - x[ia]))
   # The end of a run as an estimate, an exactly admissible point in the natural parameters `pars` with its derivatives
   # `fit` (value: that of this point); NULL if the likelihood cannot be evaluated there. First choice: the end point
   # projected onto the face of the active rows and of the rows violated there (the active-set steps leave slacks of order
@@ -687,9 +690,7 @@ cocoReg_ho <- function(type, order, data, xreg = NULL, start = NULL, b.beta = -1
     ra <- setdiff(which(rowSums(con$A[, ia, drop = FALSE] != 0) > 0), sumrow)
     inside <- function(x) {   # rates that are still negative: a step of that order towards an interior point
       low <- function(x) min(drop(con$A[ra, , drop = FALSE] %*% x + con$b[ra]))
-      if (low(x) >= -1e-12) return(x)
-      mid <- replace(x, ia, coco_ho_z_to_nat(rep(0.5, length(x)), p, gp, cov, box = TRUE)[ia])
-      x + low(x) / (low(x) - low(mid)) * (mid - x)
+      if (low(x) >= -1e-12) x else inwards(x, low(x) / (low(x) - low(inwards(x, 1))))
     }
     # Next to the unit root, and where active rows contradict each other (a vertex with 1 - sum(alpha) = 1e-8), the
     # projection can cost likelihood: then the end point itself, if it is better.
@@ -751,15 +752,16 @@ cocoReg_ho <- function(type, order, data, xreg = NULL, start = NULL, b.beta = -1
       r$con <- cn
       if (is.finite(r$value)) r
     }
-    # the natural parameters are singular at the unit root: start in xi when the first stage ends next to it
+    # where the likelihood is 0 in the natural parameters (rates that the differences of the coefficients do not resolve next to
+    # the unit root): steps towards the centre until it is not
+    for (e in 10^(-11:-6)) if (is.infinite(f_nat(nat1))) nat1 <- inwards(nat1, e)
+    # The natural parameters are singular at the unit root: start in xi when the first stage ends next to it. A run that
+    # ends above its start is not taken.
+    nt1 <- list(par = nat1, status = "no_decrease", active = integer(0), value = f_nat(nat1), xi = FALSE, con = cn)
     xi1 <- if (use_xi) nat_to_xi(nat1)
     near <- !is.null(xi1) && (xi_first || 1 - sum(nat1[ia]) < 1e-4)
-    nt <- if (near) run(cn, xi1, TRUE)
-    if (is.null(nt)) {
-      near <- FALSE
-      nt <- run(cn, nat1, FALSE)
-    }
-    if (is.null(nt)) nt <- list(par = nat1, status = "no_decrease", active = integer(0), value = f_nat(nat1), xi = FALSE, con = cn)
+    nt <- pick(if (near) run(cn, xi1, TRUE), nt1)
+    if (identical(nt, nt1)) nt <- pick(run(cn, nat1, FALSE), nt1)
     if (nt$status != "ok" && !near && !is.null(xi1)) nt <- pick(nt, run(cn, xi1, TRUE))
     # relu: the rows x_t' beta >= 0 restrict the fit to the region where the link is the identity; if some
     # of them are active, continue without them (the likelihood is continuous at the kink)
@@ -773,15 +775,17 @@ cocoReg_ho <- function(type, order, data, xreg = NULL, start = NULL, b.beta = -1
   # singular where several component rates are 0 (series that hardly vary). Without a certificate the run is repeated with
   # L-BFGS-B on the box coordinates, which are regular there (an extra run only if it ends below `gate`, the value so far).
   fit_from <- function(q0, maxit = 1000L, gate = NULL, xi_first = FALSE) {
-    nt <- if (p > 2L) tryCatch(run_from(q0, TRUE, maxit, xi_first), error = function(e) NULL)
+    try_run <- function(newton) tryCatch(run_from(q0, newton, maxit, xi_first), error = function(e) NULL)
+    nt <- if (p > 2L) try_run(TRUE)
     if (p > 2L && (identical(nt$status, "ok") || (!is.null(gate) && !isTRUE(nt$value < gate)))) return(nt)
-    pick(nt, run_from(q0, FALSE, maxit, xi_first))
+    pick(nt, try_run(FALSE))
   }
   nt <- fit_from(q0)
   # Further runs from other starting values (only when the tables are small: mean over t of prod(window + 1)
   # at most 5000; a fit with large counts at order 3 or 4 costs minutes per run). The best result is kept (pick()).
-  # (1) Orders 3 and 4: the likelihood often has several local maxima (one run finds the best of all runs in about 8 of
-  # 10 series that vary little or are short). A run from the centre of the box and, as in (3), a persistent one.
+  # (1) The likelihood can have several local maxima, often at orders 3 and 4 (one run finds the best of all runs in about 8
+  # of 10 series that vary little or are short) and in series that grow or fall steadily. A run from the centre of the box:
+  # always at orders 3 and 4, else unless the first run is certified, with all coefficients positive and sum(alpha) < 0.75.
   # (2) No certificate: near the unit root (sum of the alphas close to 1, innovation rate close to 0) the
   # likelihood has plateaus where the first run can stop. Restart from starting values with the alphas
   # shrunk (at most two runs).
@@ -795,11 +799,12 @@ cocoReg_ho <- function(type, order, data, xreg = NULL, start = NULL, b.beta = -1
   }
   start_at <- function(...) tryCatch(coco_ho_start(y, p, gp, X, link_function, b.beta, ...), error = function(e) NULL)
   if (is.null(start) && cost <= 5000) {
-    if (p > 2L) nt <- pick(nt, run_start(start_at(centre = TRUE), gate = nt$value))
-    for (shrink in c(0.5, 0.1)) if (!identical(nt$status, "ok")) nt <- pick(nt, run_start(start_at(shrink)))
-    if (p > 2L || sum(nt$pars[ia]) >= 0.75) {
-      nt <- pick(nt, run_start(start_at(persistent = TRUE), maxit = 200L, gate = nt$value))
+    persistent <- function() p > 2L || sum(nt$pars[ia]) >= 0.75
+    if (persistent() || !identical(nt$status, "ok") || any(nt$pars[ia] <= 1e-8)) {
+      nt <- pick(nt, run_start(start_at(centre = TRUE), gate = nt$value))
     }
+    for (shrink in c(0.5, 0.1)) if (!identical(nt$status, "ok")) nt <- pick(nt, run_start(start_at(shrink)))
+    if (persistent()) nt <- pick(nt, run_start(start_at(persistent = TRUE), maxit = 200L, gate = nt$value))
     # (4) Order 2 (Generalized Poisson and Poisson) with the coefficient of the lag set {1, 2} at 0: for the Generalized
     # Poisson model a second local maximum with that coefficient and eta positive occurred in 2 of 102 such fits of a
     # simulation experiment (and none in the other 456 fits); the run is made for the Poisson model too. One more run

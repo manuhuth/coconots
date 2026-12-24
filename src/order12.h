@@ -154,47 +154,50 @@ struct O12Work {
   O12Work(const O12Work&) = delete;      // p, ... point into buf
   O12Work& operator=(const O12Work&) = delete;
 
-  // tables of the rates th[0..nr) for k = 0..n[l]; L >= nr: number of rates computed together
+  // tables of the rates th[0..nr) for k = 0..n[l], the entry k times rho[l]^k; L >= nr: number of rates computed together
   template <int L>
-  void tables(const S* th, int nr, const S& et, bool gp, const int* n, bool wantg) {
+  void tables(const S* th, int nr, const S& et, bool gp, const int* n, const double* rho, bool wantg) {
     const bool dual = sizeof(S) > sizeof(double);
     const int nmax = *std::max_element(n, n + nr);
     reserve(nmax);
     for (int l = 0; l < nr; ++l) { p[l][0] = S(1.0); pt[l][0] = pe[l][0] = S(0.0); }
     if (!gp) {
-      for (int l = 0; l < nr; ++l)
-        for (int k = 1; k <= n[l]; ++k) { pt[l][k] = p[l][k - 1]; p[l][k] = p[l][k - 1] * th[l] * inv[k]; }
+      for (int l = 0; l < nr; ++l) {
+        const S t = th[l] * rho[l];
+        for (int k = 1; k <= n[l]; ++k) { pt[l][k] = p[l][k - 1] * rho[l]; p[l][k] = p[l][k - 1] * t * inv[k]; }
+      }
       return;
     }
     const double e = coco_ad::value_of(et);
     constants(e, nmax);
-    double t[L], u[L], b[L], r[L], d0[L], d1[L], d2[L], d3[L], d4[L], d5[L];
+    double t[L], u[L], b[L], r[L], h[L], d0[L], d1[L], d2[L], d3[L], d4[L], d5[L];
     const double* const d[6] = {d0, d1, d2, d3, d4, d5};
-    for (int l = 0; l < L; ++l) t[l] = l < nr ? coco_ad::value_of(th[l]) : 0.0;
+    for (int l = 0; l < L; ++l) { t[l] = l < nr ? coco_ad::value_of(th[l]) : 0.0; h[l] = l < nr ? rho[l] : 1.0; }
     for (int k = 1; k <= nmax; ++k) {
       const double K = k, c = tk[k], ke = K * e;
       if (k == 1) {
         for (int l = 0; l < L; ++l) {
-          d0[l] = t[l] * c; d1[l] = c; d2[l] = -t[l] * c; d3[l] = 0.0; d4[l] = -c; d5[l] = t[l] * c;
+          const double f = c * h[l];
+          d0[l] = t[l] * f; d1[l] = f; d2[l] = -t[l] * f; d3[l] = 0.0; d4[l] = -f; d5[l] = t[l] * f;
         }
       } else if (k == 2) {
         for (int l = 0; l < L; ++l) {
-          const double v = t[l] + ke;
-          d0[l] = t[l] * v * c; d1[l] = 2.0 * (t[l] + e) * c; d2[l] = 2.0 * t[l] * (1.0 - v) * c;
-          d3[l] = 2.0 * c; d4[l] = 2.0 * (1.0 - 2.0 * (t[l] + e)) * c; d5[l] = 4.0 * t[l] * (v - 2.0) * c;
+          const double v = t[l] + ke, f = c * (h[l] * h[l]);
+          d0[l] = t[l] * v * f; d1[l] = 2.0 * (t[l] + e) * f; d2[l] = 2.0 * t[l] * (1.0 - v) * f;
+          d3[l] = 2.0 * f; d4[l] = 2.0 * (1.0 - 2.0 * (t[l] + e)) * f; d5[l] = 4.0 * t[l] * (v - 2.0) * f;
         }
       } else {
-        // r = u^(k-3) exp(-k eta) / k!, u = th + k eta, by squaring for all rates at once
-        const int q = k - 3;
+        // r = u^(k-3) exp(-k eta) / k! rho^k, u = th + k eta, by squaring for all rates at once
+        const int q = (k - 3) / 2;
         const double s = sk[k];
-        for (int l = 0; l < L; ++l) { u[l] = t[l] + ke; b[l] = u[l] * s; r[l] = q ? b[l] : 1.0; }
+        for (int l = 0; l < L; ++l) { u[l] = t[l] + ke; b[l] = u[l] * s * h[l]; r[l] = q ? b[l] : 1.0; }
         int bit = 1;
         while (2 * bit <= q) bit *= 2;
         for (bit /= 2; bit > 0; bit /= 2) {
           if (q & bit) for (int l = 0; l < L; ++l) r[l] = r[l] * r[l] * b[l];
           else for (int l = 0; l < L; ++l) r[l] = r[l] * r[l];
         }
-        for (int l = 0; l < L; ++l) { r[l] *= c; d0[l] = t[l] * (u[l] * u[l] * r[l]); }
+        for (int l = 0; l < L; ++l) { r[l] *= c; r[l] *= r[l]; if (k % 2 == 0) r[l] *= b[l]; r[l] *= h[l] * h[l] * h[l]; d0[l] = t[l] * (u[l] * u[l] * r[l]); }
         if (wantg || dual) for (int l = 0; l < L; ++l) {
           const double ur = K * (u[l] * r[l]);
           d1[l] = (t[l] + e) * ur; d2[l] = t[l] * (K - 1.0 - u[l]) * ur;
@@ -213,7 +216,9 @@ struct O12Work {
 
 private:
   double eta; int nk;                    // value of eta and largest k of the constants
-  std::vector<double> sk, tk;            // u^(k-3) exp(-k eta) / k! = tk (u sk)^(k-3), sk a power of 2, tk <= 1 (k > 3): no overflow
+  // k > 2: u^(k-3) exp(-k eta) / k! = tk^2 (u sk)^(k-3), sk a power of 2, tk <= 1; as the square of tk (u sk)^((k-3)/2), which
+  // leaves the range of double only if the entry does; k = 1, 2: tk = exp(-k eta) / k!
+  std::vector<double> sk, tk;
   int cap; std::vector<S> buf;
 
   void reserve(int n) {
@@ -235,10 +240,10 @@ private:
       int ex; m = std::frexp(m * k, &ex); E += ex;
       if (k < from) continue;
       const double f = std::exp(-k * e) / m;
-      if (k <= 3) { sk[k] = 1.0; tk[k] = std::ldexp(f, -E); continue; }
-      const int s = static_cast<int>(std::floor((E - std::log2(f)) / (k - 3)));
+      const int s = k <= 3 ? 0 : static_cast<int>(std::floor((E - std::log2(f)) / (k - 3)));
       sk[k] = std::ldexp(1.0, -s);
       tk[k] = std::ldexp(f, s * (k - 3) - E);
+      if (k > 2) tk[k] = std::sqrt(tk[k]);
     }
   }
 };
@@ -251,6 +256,7 @@ struct O12Units {
   struct Pair { int lo, hi, n; };        // order 2: the unordered lag pair (denominator); order 1: the unordered window
   std::vector<Win> w; std::vector<Pair> d;
   std::vector<int> row, ow, od;          // unit u: covariate row row[u], windows w[ow[u]..ow[u+1]), pairs d[od[u]..od[u+1])
+  std::vector<double> sn, sd; std::vector<int> top;   // sum of all counts of the windows, of those without x_t; largest count
   int size() const { return static_cast<int>(row.size()); }
 
   // X: nr x nc covariates (column-major) or null; win: the nt windows (rows of p + 1); kept while X is the same
@@ -258,18 +264,27 @@ struct O12Units {
     const std::size_t nx = static_cast<std::size_t>(nr) * nc;
     if (built && nc == ncx && nx == x.size() && (!nx || !std::memcmp(x.data(), X, nx * sizeof(double)))) return;
     built = true; ncx = nc; x.assign(X, X + nx);
-    w.clear(); d.clear(); row.clear(); ow.assign(1, 0); od.assign(1, 0);
+    w.clear(); d.clear(); row.clear(); sn.clear(); sd.clear(); top.clear(); ow.assign(1, 0); od.assign(1, 0);
     std::vector<std::vector<int> > units(nc ? 0 : 1);
     if (!nc) { row.push_back(p); for (int i = 0; i < nt; ++i) units[0].push_back(i); }
-    // rows equal up to rounding (2^-36 of the largest entry of the column in the rows used): sin(2 pi t / 12) at
-    // t = 1, 13, ... differs in the last bits
-    std::vector<double> top(nc, 0.0);
-    for (int j = 0; j < nc; ++j) for (int i = p; i < p + nt; ++i) top[j] = std::max(top[j], std::fabs(X[i + static_cast<std::size_t>(j) * nr]));
+    // rows equal up to rounding (2^-36 of the median size of the entries of the column in the rows used, without zeros, exact
+    // or up to rounding; not of the largest one, which can be a code for a missing value): sin(2 pi t / 12) at t = 1, 13, ...
+    // differs in the last bits
+    std::vector<double> typ(nc, 0.0), a;
+    for (int j = 0; j < nc; ++j) {
+      a.clear();
+      for (int i = p; i < p + nt; ++i) { const double v = std::fabs(X[i + static_cast<std::size_t>(j) * nr]); if (v > 0.0) a.push_back(v); }
+      if (a.empty()) continue;
+      auto at = [&](std::size_t i) { std::nth_element(a.begin(), a.begin() + i, a.end()); return a[i]; };
+      const double noise = 1e-12 * at(3 * a.size() / 4);
+      a.erase(std::remove_if(a.begin(), a.end(), [&](double v) { return v < noise; }), a.end());
+      typ[j] = at(a.size() / 2);
+    }
     std::unordered_map<std::string, int> seen;
     for (int i = 0; nc && i < nt; ++i) {
       std::string key(nc * sizeof(double), '\0');
       for (int j = 0; j < nc; ++j) {
-        const double v = top[j] > 0.0 ? std::nearbyint(X[p + i + static_cast<std::size_t>(j) * nr] / top[j] * 68719476736.0) + 0.0 : 0.0;   // + 0.0: no -0
+        const double v = typ[j] > 0.0 ? std::nearbyint(X[p + i + static_cast<std::size_t>(j) * nr] / typ[j] * 68719476736.0) + 0.0 : 0.0;   // + 0.0: no -0
         std::memcpy(&key[j * sizeof(double)], &v, sizeof(double));
       }
       const int u = seen.insert(std::make_pair(key, static_cast<int>(units.size()))).first->second;
@@ -278,9 +293,11 @@ struct O12Units {
     }
     for (std::size_t u = 0; u < units.size(); ++u) {
       std::map<std::vector<int>, int> mw, md;
+      sn.push_back(0.0); sd.push_back(0.0); top.push_back(0);
       for (std::size_t s = 0; s < units[u].size(); ++s) {
         const int *v = win + static_cast<std::size_t>(units[u][s]) * (p + 1), y0 = v[0], y1 = v[p - 1], xt = v[p];
         const int e = p == 1 ? xt : y1;
+        for (int j = 0; j <= p; ++j) { sn.back() += v[j]; if (j < p) sd.back() += v[j]; top.back() = std::max(top.back(), v[j]); }
         ++md[std::vector<int>{std::min(y0, e), std::max(y0, e)}];
         ++mw[p == 1 ? std::vector<int>{0, 0, y0} : std::vector<int>{std::min(xt, y0), std::max(xt, y0), y1}];
       }
@@ -305,10 +322,22 @@ private:
   std::vector<double> x;
 };
 
-// sum_i n_i log D_i over the pairs (lo, hi), D = sum_s p1[lo-s] p1[hi-s] p3[s] with p1, p3 the tables of the rates l1, l3;
-// wantg: g1, g3, ge = its derivatives with respect to the two rates and eta
+// Range of a sum P of products of nonnegative table entries, by lp = log P and the log of the product of the largest
+// entries: what is lost below the range of double is at most about 1e-317 of that product. As p(k; th) <= exp(th), the sum
+// of the rates of all factors is an upper bound of it: the first test (the probability of the window is above 1e-300).
+inline bool o12_in_range(double lp, double ltop) { return lp > ltop - 690.0 && std::isfinite(lp); }
 template <class S>
-S o12_pairs(const O12Units& X, int u, int l1, int l3, const O12Work<S>& wk, bool gp, bool wantg, S& g1, S& g3, S& ge) {
+inline double o12_log_max(const S* p, int n) {   // log of the largest entry k = 0..n of a table
+  double m = 1.0;
+  for (int k = 1; k <= n; ++k) m = std::max(m, coco_ad::value_of(p[k]));
+  return std::log(m);
+}
+
+// sum_i n_i log D_i over the pairs (lo, hi), D = sum_s p1[lo-s] p1[hi-s] p3[s] with p1, p3 the tables of the rates l1, l3
+// (rates: twice the first and the second one); wantg: g1, g3, ge = its derivatives with respect to the two rates and eta.
+// NaN if terms have left the range of double
+template <class S>
+S o12_pairs(const O12Units& X, int u, int l1, int l3, double rates, const O12Work<S>& wk, bool gp, bool wantg, S& g1, S& g3, S& ge) {
   const S *p1 = wk.p[l1], *p3 = wk.p[l3], *t1 = wk.pt[l1], *t3 = wk.pt[l3], *e1 = wk.pe[l1], *e3 = wk.pe[l3];
   S val = S(0.0);
   g1 = g3 = ge = S(0.0);
@@ -325,22 +354,39 @@ S o12_pairs(const O12Units& X, int u, int l1, int l3, const O12Work<S>& wk, bool
       o12_ma(a1, t1[m - s], gk); o12_ma(a1, t1[m - s + h], fk); o12_ma(a3, t3[s], fg);
       if (gp) { o12_ma(ae, e1[m - s], gk); o12_ma(ae, e1[m - s + h], fk); o12_ma(ae, e3[s], fg); }
     }
-    val = val + n * log(D);
+    const S lD = log(D);
+    if (!o12_in_range(coco_ad::value_of(lD), rates) && coco_ad::value_of(D) != 0.0 &&
+        !o12_in_range(coco_ad::value_of(lD), 2.0 * o12_log_max(p1, m + h) + o12_log_max(p3, m))) return S(std::numeric_limits<double>::quiet_NaN());
+    val = val + n * lD;
     if (wantg) { const S f = n / D; g1 = g1 + a1 * f; g3 = g3 + a3 * f; ge = ge + ae * f; }
   }
   return val;
 }
 
+// Scaling of the tables, for means far above the counts or rates close to 0, whose entries p(k; th) or products of them leave
+// the range of double. The entries k of a component that belongs to s elements of the window times rho^(s k) give every
+// term of a window or lag sum the same factor rho^(sum of its counts). The power of 2 rho with a mean count of about y:
+inline double o12_scale(double c1, double c2, double c3, double y) {   // c: rates of the components of one count by s
+  double r = 1.0;
+  if (!(c1 > 1e-150 && c2 >= 0.0 && c3 >= 0.0 && std::isfinite(c1 + c2 + c3))) return r;   // (1e-150: range of the derivatives)
+  auto mean = [&](double r) { return r * (c1 + r * (c2 + r * c3)); };
+  while (mean(r) > y) r *= 0.5;
+  while (mean(2.0 * r) <= y) r *= 2.0;
+  return r;
+}
+
 // ------------------------------------------------------------ order 1
+// rho: scaling of the sums in the numerator and in the denominator of q (1: none); its factors stay in the result
 template <class S>
-S o12_one(const O12Units& X, int u, const S* th, const S& eta, bool gp, O12Work<S>& wk, bool wantg, S* gth, S& geta) {
+S o12_one(const O12Units& X, int u, const S* th, const S& eta, bool gp, const double* rho, O12Work<S>& wk, bool wantg, S* gth, S& geta) {
   const S r[3] = {th[2], th[3], th[2] + th[3]};
   int n[3] = {0, 0, 0};
   for (int i = X.od[u]; i < X.od[u + 1]; ++i) { n[0] = std::max(n[0], X.d[i].hi); n[1] = std::max(n[1], X.d[i].lo); }
   n[2] = X.w[X.ow[u + 1] - 1].m;         // sorted: the largest lag
-  wk.template tables<4>(r, 3, eta, gp, n, wantg);
+  const double rh[3] = {rho[0], rho[0] * rho[0], rho[1]};
+  wk.template tables<4>(r, 3, eta, gp, n, rh, wantg);
   S g1, g3, gm = S(0.0);
-  S val = o12_pairs(X, u, 0, 1, wk, gp, wantg, g1, g3, geta);
+  S val = o12_pairs(X, u, 0, 1, rho[0] == 1.0 ? coco_ad::value_of(2.0 * r[0] + r[1]) : HUGE_VAL, wk, gp, wantg, g1, g3, geta);
   double nt = 0.0;
   for (int i = X.ow[u]; i < X.ow[u + 1]; ++i) {
     const int y = X.w[i].m;
@@ -366,7 +412,7 @@ inline void o12_mix_adj(const S* a, const S* b, int n, const S* bf, int nf, S* b
 }
 
 template <class S>
-S o12_two_gp(const O12Units& X, int u, const S* th, const S& eta, O12Work<S>& wk, bool wantg, S* gth, S& geta) {
+S o12_two_gp(const O12Units& X, int u, const S* th, const S& eta, const double* rho, O12Work<S>& wk, bool wantg, S* gth, S& geta) {
   enum { LAM, ZET, B1, B2, B3, M1, M3 };
   const int i0 = X.ow[u], i1 = X.ow[u + 1];
   int C = X.w[i1 - 1].c, N = 0, R = 0, H = 0, L = 0;   // largest c, a, m and lags
@@ -374,7 +420,8 @@ S o12_two_gp(const O12Units& X, int u, const S* th, const S& eta, O12Work<S>& wk
   for (int i = X.od[u]; i < X.od[u + 1]; ++i) { H = std::max(H, X.d[i].hi); L = std::max(L, X.d[i].lo); }
   const S r[7] = {th[4], th[2], th[6], th[5], th[7], th[4] + th[5], th[6] + th[7]};
   const int n[7] = {N, R, std::min(R, N), C, std::min(C, R), H, L};
-  wk.template tables<8>(r, 7, eta, true, n, wantg);
+  const double s1 = rho[0], s2 = s1 * s1, rh[7] = {s1, s1, s2, s2, s1 * s2, rho[1], rho[1] * rho[1]};
+  wk.template tables<8>(r, 7, eta, true, n, rh, wantg);
   const S *lam = wk.p[LAM], *zet = wk.p[ZET], *b1 = wk.p[B1], *b2 = wk.p[B2], *b3 = wk.p[B3];
   std::vector<int> &lo = wk.lo, &hi = wk.hi;   // V_n[B] is needed for lo[n] <= B <= hi[n]
   lo.assign(N + 1, R + 1); hi.assign(N + 1, -1);
@@ -404,6 +451,7 @@ S o12_two_gp(const O12Units& X, int u, const S* th, const S& eta, O12Work<S>& wk
   }
   S val = S(0.0);
   double nt = 0.0;
+  const double rates = s1 == 1.0 ? coco_ad::value_of(2.0 * (r[LAM] + r[B1]) + r[ZET] + r[B2] + r[B3]) : HUGE_VAL;
   for (int i = i0, j; i < i1; i = j) {   // the windows with the same c share U_A
     const int c = X.w[i].c;
     int nu = 0;
@@ -417,7 +465,11 @@ S o12_two_gp(const O12Units& X, int u, const S* th, const S& eta, O12Work<S>& wk
       const double mult = X.w[s].n;
       S P = S(0.0);
       for (int A = 0; A <= c; ++A) P = P + o12_dot(U + st * A, V + st * (a - A) + (R - m), q);
-      val = val + mult * log(P);
+      const S lP = log(P);
+      if (!o12_in_range(coco_ad::value_of(lP), rates) && coco_ad::value_of(P) != 0.0 &&
+          !o12_in_range(coco_ad::value_of(lP), o12_log_max(lam, c) + o12_log_max(lam, a) + o12_log_max(b1, q) + o12_log_max(b1, std::min(a, m)) +
+                          o12_log_max(b2, c) + o12_log_max(b3, q) + o12_log_max(zet, m))) return S(std::numeric_limits<double>::quiet_NaN());
+      val = val + mult * lP;
       nt += mult;
       if (!wantg) continue;
       const S f = mult / P;
@@ -434,7 +486,7 @@ S o12_two_gp(const O12Units& X, int u, const S* th, const S& eta, O12Work<S>& wk
     }
   }
   S g1, g3, ge;
-  val = val - o12_pairs(X, u, M1, M3, wk, true, wantg, g1, g3, ge) - nt * th[4];
+  val = val - o12_pairs(X, u, M1, M3, rho[1] == 1.0 ? coco_ad::value_of(2.0 * r[M1] + r[M3]) : HUGE_VAL, wk, true, wantg, g1, g3, ge) - nt * th[4];
   if (!wantg) return val;
   for (int l = 0; l < M1; ++l) o12_zero(wk.bar[l], n[l] + 1);
   S* bz = wk.aux[1];
@@ -471,28 +523,28 @@ S o12_two_gp(const O12Units& X, int u, const S* th, const S& eta, O12Work<S>& wk
 enum { P2_LAM, P2_B1, P2_B2, P2_B3, P2_ZET, P2_N };
 const int P2_MASK[P2_N] = {4, 6, 5, 7, 2};
 
-inline double o12_pois_tab(double th, int n, const double* inv, double* out) {   // th^k / k!, k = 0..n; returns the largest
+inline void o12_pois_tab(double th, int n, const double* inv, double* out) {   // th^k / k!, k = 0..n
   out[0] = 1.0;
   for (int k = 1; k <= n; ++k) out[k] = out[k - 1] * (th * inv[k]);
-  return out[static_cast<int>(std::min<double>(n, th))];
 }
-// Range of a sum P of products of nonnegative entries of tables whose largest entries have the product `top`: what is lost
-// below the range of double is at most about 1e-317 top, and what leaves it above gives Inf or NaN.
-inline bool o12_in_range(double P, double top) { return P > 1e-300 * top && std::isfinite(P); }
+inline double o12_pois_log_max(double th, int n) {   // log of the largest of them
+  double s = 0.0;
+  for (int k = 1; k <= n && k <= th; ++k) s += std::log(th / k);
+  return s;
+}
 
-// P3 of the window (c, a, m) with its first (DER >= 1) and second (DER = 2, upper triangle) derivatives in r; NaN if terms
-// can have left the range of double (means far above the counts)
+// P3 of the window (c, a, m) with its first (DER >= 1) and second (DER = 2, upper triangle) derivatives in r
 template <int DER, class S>
 double o12_pois_window(int c, int a, int m, const double* r, O12Work<S>& wk, double* g, double (*h)[P2_N]) {
   const int Q = 2 * DER, NK = 3 * DER + 1;
   const double kap = r[P2_LAM] + r[P2_B1], ik = 1.0 / kap, u0 = r[P2_LAM] * ik, u1 = r[P2_B1] * ik;
   const double k0 = u0 * u0, k1 = 2.0 * u0 * u1, k2 = u1 * u1;
   double *pk = wk.pk, *p2 = wk.p2, *p3 = wk.p3, *R = wk.row[0] + O12_PAD, *R2 = wk.row[1] + O12_PAD;
-  double top = o12_pois_tab(kap, a, wk.inv, pk);
-  top *= pk[static_cast<int>(std::min<double>(c, kap))] * o12_pois_tab(r[P2_B2], c, wk.inv, p2) *
-    o12_pois_tab(r[P2_B3], std::min(c, m), wk.inv, p3);
+  o12_pois_tab(kap, a, wk.inv, pk);
+  o12_pois_tab(r[P2_B2], c, wk.inv, p2);
+  o12_pois_tab(r[P2_B3], std::min(c, m), wk.inv, p3);
   for (int i = 1; i <= O12_PAD; ++i) R[-i] = R2[-i] = 0.0;
-  top *= o12_pois_tab(r[P2_ZET], m, wk.inv, R);
+  o12_pois_tab(r[P2_ZET], m, wk.inv, R);
   int nr = 0;                                             // R = R_nr
   double G[3] = {0, 0, 0}, X[3] = {0, 0, 0}, W[3] = {0, 0, 0}, XX[3] = {0, 0, 0}, XW[3] = {0, 0, 0}, WW[3] = {0, 0, 0};
   double q1 = 0.0, q2 = 0.0;                              // factors of the levels A + 1, A + 2
@@ -538,17 +590,23 @@ double o12_pois_window(int c, int a, int m, const double* r, O12Work<S>& wk, dou
                                   {0, 0, WW[0], WW[1], W[1]}, {0, 0, 0, WW[2], W[2]}, {0, 0, 0, 0, G[2]}};
     for (int i = 0; i < P2_N; ++i) for (int j = i; j < P2_N; ++j) h[i][j] = u[i][j];
   }
-  return o12_in_range(G[0], top) ? G[0] : std::numeric_limits<double>::quiet_NaN();
+  return G[0];
 }
 
-// log-likelihood of the unit (NaN as above); g and h (symmetric) as above
+// log-likelihood of the unit, NaN if terms can have left the range of double (means far above the counts); g and h
+// (symmetric) as above
 template <int DER, class S>
 double o12_pois_unit(const O12Units& X, int u, const double* r, O12Work<S>& wk, double* g, double (*h)[P2_N]) {
   double val = 0.0, nt = 0.0, gw[P2_N], hw[P2_N][P2_N];
   for (int i = 0; i < P2_N; ++i) { g[i] = 0.0; if (DER == 2) for (int j = 0; j < P2_N; ++j) h[i][j] = 0.0; }
+  const double kap = r[P2_LAM] + r[P2_B1], rates = 2.0 * kap + r[P2_B2] + r[P2_B3] + r[P2_ZET];
   for (int s = X.ow[u]; s < X.ow[u + 1]; ++s) {
-    const double P = o12_pois_window<DER>(X.w[s].c, X.w[s].a, X.w[s].m, r, wk, gw, hw), n = X.w[s].n, ip = 1.0 / P;
-    val += n * std::log(P); nt += n;
+    const int c = X.w[s].c, a = X.w[s].a, m = X.w[s].m;
+    const double P = o12_pois_window<DER>(c, a, m, r, wk, gw, hw), n = X.w[s].n, ip = 1.0 / P, lP = std::log(P);
+    if (!o12_in_range(lP, rates) &&
+        !o12_in_range(lP, o12_pois_log_max(kap, c) + o12_pois_log_max(kap, a) + o12_pois_log_max(r[P2_B2], c) +
+                        o12_pois_log_max(r[P2_B3], std::min(c, m)) + o12_pois_log_max(r[P2_ZET], m))) return std::numeric_limits<double>::quiet_NaN();
+    val += n * lP; nt += n;
     for (int i = 0; i < P2_N && DER >= 1; ++i) {
       gw[i] *= ip; g[i] += n * gw[i];
       for (int j = 0; j <= i && DER == 2; ++j) h[j][i] += n * (hw[j][i] * ip - gw[j] * gw[i]);
@@ -557,7 +615,9 @@ double o12_pois_unit(const O12Units& X, int u, const double* r, O12Work<S>& wk, 
   double *A = wk.pk, *B = wk.p3;                          // P2 and its shifts by the lags: the derivatives in m1 and m3
   int H = 0, L = 0;
   for (int s = X.od[u]; s < X.od[u + 1]; ++s) { H = std::max(H, X.d[s].hi); L = std::max(L, X.d[s].lo); }
-  const double tA = o12_pois_tab(r[P2_LAM] + r[P2_B2], H, wk.inv, A), tB = o12_pois_tab(r[P2_B1] + r[P2_B3], L, wk.inv, B);
+  const double m1 = r[P2_LAM] + r[P2_B2], m3 = r[P2_B1] + r[P2_B3];
+  o12_pois_tab(m1, H, wk.inv, A);
+  o12_pois_tab(m3, L, wk.inv, B);
   double g1 = 0.0, g3 = 0.0, h11 = 0.0, h13 = 0.0, h33 = 0.0;
   for (int s = X.od[u]; s < X.od[u + 1]; ++s) {
     const int y0 = X.d[s].lo, y1 = X.d[s].hi;
@@ -567,9 +627,10 @@ double o12_pois_unit(const O12Units& X, int u, const double* r, O12Work<S>& wk, 
       for (int k = std::min(y0 - i, y1 - j); k >= 0; --k) v += A[y0 - i - k] * A[y1 - j - k] * B[k];
       return v;
     };
-    const double D = P2(0, 0), id = 1.0 / D;
-    if (!o12_in_range(D, tA * tA * tB)) return std::numeric_limits<double>::quiet_NaN();
-    val -= n * std::log(D);
+    const double D = P2(0, 0), id = 1.0 / D, lD = std::log(D);
+    if (!o12_in_range(lD, 2.0 * m1 + m3) && !o12_in_range(lD, 2.0 * o12_pois_log_max(m1, y1) + o12_pois_log_max(m3, y0)))
+      return std::numeric_limits<double>::quiet_NaN();
+    val -= n * lD;
     if (DER == 0) continue;
     const double p11 = P2(1, 1) * id, d1 = (P2(1, 0) + P2(0, 1)) * id;
     g1 += n * d1; g3 += n * p11;
@@ -767,13 +828,26 @@ private:
 // overwritten by the derivatives with respect to th and eta
 template <class S>
 S o12_loglik(int p, bool gp, const O12Units& X, int u, const S* th, const S& eta, O12Work<S>& wk, bool wantg, S* gth, S& geta) {
-  if (p == 1) return o12_one(X, u, th, eta, gp, wk, wantg, gth, geta);
   // the Poisson kernel divides by (th[4] + th[6])^2, which can be 0 at the unit root of the scaled rates
-  if (!gp && coco_ad::value_of(th[4] + th[6]) > 1e-150) {
+  if (p == 2 && !gp && coco_ad::value_of(th[4] + th[6]) > 1e-150) {
     const S val = o12_two_pois(X, u, th, wk, wantg, gth);
     if (!std::isnan(coco_ad::value_of(val))) { geta = S(0.0); return val; }
   }
-  return o12_two_gp(X, u, th, eta, wk, wantg, gth, geta);
+  auto run = [&](const double* rho) {
+    return p == 1 ? o12_one(X, u, th, eta, gp, rho, wk, wantg, gth, geta) : o12_two_gp(X, u, th, eta, rho, wk, wantg, gth, geta);
+  };
+  double rho[2] = {1.0, 1.0};
+  S val = run(rho);
+  if (!std::isfinite(coco_ad::value_of(val))) {
+    const double y = std::max(X.top[u], 1);
+    double r[8];
+    for (int m = 0; m < 4 * p; ++m) r[m] = coco_ad::value_of(th[m]);
+    rho[0] = p == 1 ? o12_scale(r[2], r[3], 0.0, y) : o12_scale(r[4], r[5] + r[6], r[7], y);
+    rho[1] = p == 1 ? o12_scale(r[2] + r[3], 0.0, 0.0, y) : o12_scale(r[4] + r[5], r[6] + r[7], 0.0, y);
+    if (rho[0] != 1.0 || rho[1] != 1.0) val = run(rho) - (X.sn[u] * std::log(rho[0]) - X.sd[u] * std::log(rho[1]));
+    if (!(coco_ad::value_of(val) < HUGE_VAL)) return S(std::numeric_limits<double>::quiet_NaN());   // (Inf: a denominator of 0, out of range)
+  }
+  return val;
 }
 
 } // namespace

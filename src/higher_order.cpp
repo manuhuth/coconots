@@ -434,11 +434,11 @@ struct Layout {
   }
 
   // closure of nw observed windows of length d_ (row-major) of the order-ord
-  // model; K as in ho_close; single: one window (simulators), filled in one chunk. The prefix index is dense
-  // while that is small, else hashed (size proportional to the closure). extra:
+  // model; K as in ho_close; single: one window (simulators), filled in level order without chunks. The prefix index is
+  // dense while that is small, else hashed (size proportional to the closure). extra:
   // bytes already held by the caller, counted against the memory cap.
   // deriv: the closure also has the cells read by the derivatives (ho_unit). For K > 1 these need nearly all
-  // cells below a window, so all are taken, and the recursion can use the rule with the shortest sums.
+  // cells below a window, so all are taken.
   void build(int d_, const int* win, std::size_t nw, int K, int ord, bool single = false, double extra = 0.0,
              bool deriv = false) {
     d = d_; dense = false; rule = ho_rule_for(K);
@@ -966,7 +966,7 @@ struct WinSet {
 // ------------------------------------------------------- derivatives from the table
 // b_k = exp(-k eta) (k eta)^(k-1) / k!, k = 1..K: the derivative of the scaled component probability of the count k in
 // its rate, at rate 0 (Poisson, eta = 0: 1, 0, 0, ...); b1, b2: its derivatives in eta; w_k = k b_k: the weights of
-// the recursion. Written in powers of e eta, so eta = 0 is not special and no factor is far larger or smaller than b_k.
+// the recursion. Written in powers of e eta: eta = 0 is not special, and a power underflows only if b_k does.
 struct HoWeights {
   std::vector<double> w, b, b1, b2;
   HoWeights(double eta, int K) : w(K + 1), b(K + 1), b1(K + 1), b2(K + 1) {
@@ -1321,13 +1321,20 @@ void ho_small_map_n(int p, int mode, const S* blk, std::vector<S>& c, std::vecto
     c[m] = cd[m].v;
     for (int i = 0; i < N; ++i) J[static_cast<std::size_t>(m) * N + i] = cd[m].d[i];
   }
+  double mu = 0.0;   // stationary mean (lambda = 1)
+  for (int m = nth / 2; m < nth; ++m) mu += coco_ad::value_of(c[m]);
+  // the box reaches beyond the bound 1 - sum(alpha) >= 1e-8 of all estimates: no value there
+  if (mode == 2 && mu > 1.000001e8) c[nth / 2] = S(std::numeric_limits<double>::quiet_NaN());
   if (mode == 1 || mode == 2) return;
   // Rates that are 0 in exact arithmetic come out of the differences as +-1e-17, and the ratio of a window and a lag
-  // probability that are both 0 as any number: rates below 1e-12 times the stationary mean (the tolerance of the
-  // admissibility check) count as 0. Only their values, the derivatives are those of the face.
-  double mu = 0.0;
-  for (int m = nth / 2; m < nth; ++m) mu += coco_ad::value_of(c[m]);
-  for (int m = 1; m < nth; ++m) if (coco_ad::value_of(c[m]) < 1e-12 * mu) c[m] = c[m] - coco_ad::value_of(c[m]);
+  // probability that are both 0 as any number: rates below 1e-14 times the stationary mean count as 0 (in complete fits
+  // the rounding errors are below that, up to a few at orders 3 and 4), also negative ones down to -1e-8 times it (steps
+  // of the optimiser leave the bounds by up to 1e-9). Only their values, the derivatives are those of the face. The
+  // innovation rate (the masks 1 and 2^p) is not 0 next to the unit root, however small it is against the mean.
+  for (int m = 2; m < nth; ++m) {
+    const double v = coco_ad::value_of(c[m]);
+    if (m != nth / 2 && v < 1e-14 * mu && v > -1e-8 * mu) c[m] = c[m] - v;
+  }
 }
 template <class S>
 void ho_small_map(int p, int mode, const S* blk, std::vector<S>& c, std::vector<S>& J) {

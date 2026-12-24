@@ -56,10 +56,42 @@ test_that("large counts at order 3 and 4: estimates on their bounds are admissib
   expect_gt(f$par[["lambda"]], 0)
 })
 
-test_that("a run that ends without an admissible estimate is dropped, with an error only if none is left", {
-  # lambda_t = log(1 + exp(x_t' beta)) underflows to 0 at the first time points, which the likelihood does not use
+test_that("a run that ends without an admissible estimate is dropped, the fit goes on with the others", {
+  # lambda_t is far below the smallest number at the first time points, which the likelihood does not use, in some runs
   y <- c(2, 3, 3, 0, 0, 3, 0, 3, 3)
-  X <- cbind(1, sin(2 * pi * (1:9) / 12))
-  f <- tryCatch(fit_v("Poisson", 3, y, X, "softplus"), error = function(e) conditionMessage(e))
-  if (is.character(f)) expect_match(f, "No run of the fit ended") else expect_gte(f$likelihood, -1)
+  expect_gte(fit_v("Poisson", 3, y, cbind(1, sin(2 * pi * (1:9) / 12)), "softplus")$likelihood, -.1)
+})
+
+test_that("orders 1 and 2: the run from the centre finds the best maximum of series that grow steadily or repeat", {
+  expect_gte(fit_v("GP", 2, rep(0:9, each = 5))$likelihood, -24.07)          # (first run: -30.21)
+  expect_gte(fit_v("Poisson", 2, rep(0:9, each = 3))$likelihood, -18.94)     # (first run: -24.43)
+  expect_gte(fit_v("Poisson", 2, c(rep(0:4, each = 5), rep(5, 4), 6))$likelihood, -15.25)   # (first run, certified: -21.10)
+  expect_gte(fit_v("GP", 1, rep(c(2, 3, 2, 3, 3), 30))$likelihood, -193.59)  # (first run, certified: -218.82)
+})
+
+test_that("order 1: a growing series with large counts, whose mean is far above them next to the unit root", {
+  f <- fit_v("GP", 1, cumsum(rep(c(1, 2, 0, 3, 1, 2, 2, 1, 3, 1), 10)))
+  expect_identical(f$status, "ok")
+  expect_gte(f$likelihood, -140.2980)
+})
+
+test_that("order 2 next to the unit root: the estimate keeps the bound of sum(alpha), its likelihood is that of cocoScore", {
+  y <- c(2, 2, 2, 2, 2, 3, 3, 3, 3, 4, 5, 6, 6, 7, 7)
+  f <- fit_v("Poisson", 2, y)
+  expect_gte(1 - sum(f$par[2:4]), 1e-8 * (1 - 1e-6))
+  expect_equal(-13 * cocoScore(f)$log.score, f$likelihood, tolerance = 1e-6)
+})
+
+test_that("order 2 with covariates: small rates next to the unit root, and a Newton run that ends above its start", {
+  t <- 1:25
+  y <- c(0,0,1,1,1,2,2,2,3,3,4,3,4,4,5,5,5,6,6,6,6,7,7,8,8)
+  expect_gte(fit_v("GP", 2, y, cbind(1, t / 25, cos(2 * pi * t / 7)))$likelihood, -17.20)
+  y <- c(0,0,1,1,1,1,1,1,1,1,2,2,2,2,2,2,2,3,3,3,3,3,3,4,4,4,4,4,5,5,5,5,5,5,6,6,6,6,6,6,7,6,7,7,7,7,8,8,8,8)
+  expect_gte(fit_v("Poisson", 2, y, cbind(1, 1:50 > 25), "identity")$likelihood, -25.30)
+})
+
+test_that("order 4: without a certificate the run is repeated with L-BFGS-B", {
+  s <- function(n) sin(2 * pi * seq_len(n) / 12)
+  expect_gte(fit_v("GP", 4, c(0,1,1,0,4,2,1,3,3,4), cbind(1, s(10)), "softplus")$likelihood, -4.01)   # (else: -4.27)
+  expect_gte(fit_v("GP", 4, c(4,3,0,2,5,2,4,2,3,2,1,1,1,2,2,1,5,2,3,2,1,2,1,1,2,3,2,1,0,2), cbind(1, s(30)), "relu")$likelihood, -33.93)
 })
